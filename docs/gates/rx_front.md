@@ -4633,3 +4633,23 @@ the fork's scratch, not in the repository.)
 - The deadline's cut (unreachable from the search; no input).
 - Resets in the middle of a decision (gate `decide` has them on the chain's values).
 - The sums and phase words on this bench (the history is not a frame).
+
+## 2026-11-28 · G3 · `rx_handoff`: the adds behind the history's read, each mapped by itself
+
+For the silicon probe (`silicon_probe.md`, this date: with the history as the PDK's
+512 × 32 SRAM macro `rx_handoff` alone missed 160 MHz by 0.96 ns, the macro's 3.9 ns read
+followed in the same cycle by the offset's sums and by the replay's subtraction). No change
+of function, model, schedule or vectors: the four adds `s1/s2 += w` and the two
+subtractions `y0 = w − dc` are now instances of `hw/rtl/lib/add_alone.sv` (the subtraction
+as an add of `−dc`, which is registered long before the word; the same 13 bits), as
+`rx_channel`'s adds are since 2026-11-27. `hw/Makefile` lists `add_alone.sv` for the two
+gates.
+
+**Gates** (working tree on e87bec3 plus this change): `make -C hw handoff`: the six
+configurations, 0 mismatches (R = 8, W = 12: 53 segments, 9 000 080 cycles, 645 277 beats);
+`make -C hw handoff_forced`: 240 cases, 0 differ; `make -C hw lint` clean.
+
+**Mutants** (each fails `make -C hw handoff`, R = 8, W = 12; restored by copy and the gate
+rerun, 0 mismatches): `u_s1_re`'s operand `w_im` for `w_re` (430 723 mismatches); `ndc_re`
+without its sign (422 323); `u_s2_im` adding to `s1_im` (433 417). A fourth, `u_y0_im`
+taking `ndc_re`, does not pass lint (`ndc_im` unused) and so was not simulated.

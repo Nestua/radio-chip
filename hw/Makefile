@@ -91,9 +91,9 @@ SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
 SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic.sv rtl/cordic_arb.sv \
                  rtl/nco.sv rtl/ltf_corr1.sv rtl/rx_decide.sv tb/decide_alone.sv
 SRC_dc_estimate := $(GEN_RTL) rtl/dc_estimate.sv
-SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/dc_estimate.sv rtl/rx_handoff.sv \
+SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/lib/add_alone.sv rtl/dc_estimate.sv rtl/rx_handoff.sv \
                  tb/handoff_alone.sv
-SRC_handoff   := $(SRC_front) rtl/dc_estimate.sv rtl/rx_handoff.sv tb/handoff_chain.sv
+SRC_handoff   := $(SRC_front) rtl/lib/add_alone.sv rtl/dc_estimate.sv rtl/rx_handoff.sv tb/handoff_chain.sv
 
 .PHONY: all lint vectors clean $(BLOCKS)
 

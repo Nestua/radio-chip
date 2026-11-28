@@ -12,8 +12,9 @@
 // the address written in the same cycle illegal, rdata undefined after a cycle without re)
 // is the subset these macros provide (docs/gates/memory.md, 2026-11-19).
 //
-// Only DEPTH ≤ 64 is built from macros (every store of the data path, rx_data); a deeper
-// memory keeps the behavioural body (flip-flops), as before. The width is covered by macros of
+// DEPTH ≤ 64 is built from the 64-word macros (every store of the data path, rx_data); a
+// memory of up to 512 words and 32 bits is one RM_IHPSG13_2P_512x32_c2_bm_bist (rx_handoff's
+// history, 2026-11-28); anything else keeps the behavioural body (flip-flops). The width is covered by macros of
 // 32 and 22 bits, the cheapest mix: ≤ 22 one 22; ≤ 32 one 32; ≤ 44 two 22; ≤ 54 32 + 22;
 // ≤ 64 two 32 (the unused bits tied off).
 
@@ -33,12 +34,27 @@ module ram_1w1r #(
     input  wire logic [AW-1:0] raddr,
     output logic [W-1:0]       rdata
 );
-    if (DEPTH > 64 || W > 64) begin : g_flops
+    if (DEPTH > 512 || W > 64 || (DEPTH > 64 && W > 32)) begin : g_flops
         logic [W-1:0] mem [0:DEPTH-1];
         always_ff @(posedge clk) begin
             if (re) rdata <= mem[raddr];
             if (we) mem[waddr] <= wdata;
         end
+    end else if (DEPTH > 64) begin : g_macro512
+        // One 512 × 32 macro (rx_handoff's history, 512 × 24): the unused bits tied off.
+        logic [31:0] din, dout;
+        assign din = 32'(wdata);
+        RM_IHPSG13_2P_512x32_c2_bm_bist u_m (
+            .A_CLK(clk), .A_MEN(we), .A_WEN(we), .A_REN(1'b0), .A_ADDR(9'(waddr)),
+            .A_DIN(din), .A_DLY(1'b1), .A_DOUT(), .A_BM({32{1'b1}}),
+            .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0),
+            .A_BIST_REN(1'b0), .A_BIST_ADDR(9'b0), .A_BIST_DIN(32'b0), .A_BIST_BM(32'b0),
+            .B_CLK(clk), .B_MEN(re), .B_WEN(1'b0), .B_REN(re), .B_ADDR(9'(raddr)),
+            .B_DIN(32'b0), .B_DLY(1'b1), .B_DOUT(dout), .B_BM({32{1'b1}}),
+            .B_BIST_CLK(1'b0), .B_BIST_EN(1'b0), .B_BIST_MEN(1'b0), .B_BIST_WEN(1'b0),
+            .B_BIST_REN(1'b0), .B_BIST_ADDR(9'b0), .B_BIST_DIN(32'b0), .B_BIST_BM(32'b0)
+        );
+        assign rdata = dout[W-1:0];
     end else begin : g_macros
         // n32 macros of 32 bits, then n22 of 22.
         localparam int N32 = W <= 22 ? 0 : W <= 32 ? 1 : W <= 44 ? 0 : W <= 54 ? 1 : 2;
