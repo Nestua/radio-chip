@@ -96,6 +96,13 @@ module dc_estimate
     logic signed [PA_W-1:0] pa_re, pa_im, pe_re, pe_im;
     logic signed [SS_W-1:0] ss_re, ss_im;
     logic signed [N_W-1:0]  m_rr, m_ii, m_ir, m_ri, num_re, num_im;
+    // The four products of S·d*, each a module the synthesis tool maps by itself
+    // (lib/smul_alone.sv): exact, then to the numerator's width as before.
+    wire signed [SS_W+Q+1:0] m_rr_w, m_ii_w, m_ir_w, m_ri_w;
+    smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_rr (.a(ss_re), .b(d_re), .y(m_rr_w));
+    smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ii (.a(ss_im), .b(d_im), .y(m_ii_w));
+    smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ir (.a(ss_im), .b(d_re), .y(m_ir_w));
+    smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ri (.a(ss_re), .b(d_im), .y(m_ri_w));
     always_ff @(posedge clk) begin
         pa_re  <= PA_W'(s2_re) * PA_W'(AMP);
         pa_im  <= PA_W'(s2_im) * PA_W'(AMP);
@@ -103,10 +110,10 @@ module dc_estimate
         pe_im  <= PA_W'(e_re) * PA_W'(s1_im) + PA_W'(e_im) * PA_W'(s1_re);
         ss_re  <= SS_W'(pa_re) - SS_W'(pe_re);
         ss_im  <= SS_W'(pa_im) - SS_W'(pe_im);
-        m_rr   <= N_W'(ss_re) * N_W'(d_re);
-        m_ii   <= N_W'(ss_im) * N_W'(d_im);
-        m_ir   <= N_W'(ss_im) * N_W'(d_re);
-        m_ri   <= N_W'(ss_re) * N_W'(d_im);
+        m_rr   <= N_W'(m_rr_w);
+        m_ii   <= N_W'(m_ii_w);
+        m_ir   <= N_W'(m_ir_w);
+        m_ri   <= N_W'(m_ri_w);
         num_re <= m_rr + m_ii;
         num_im <= m_ir - m_ri;
     end

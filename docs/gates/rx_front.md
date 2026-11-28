@@ -4653,3 +4653,21 @@ configurations, 0 mismatches (R = 8, W = 12: 53 segments, 9 000 080 cycles, 645 
 rerun, 0 mismatches): `u_s1_re`'s operand `w_im` for `w_re` (430 723 mismatches); `ndc_re`
 without its sign (422 323); `u_s2_im` adding to `s1_im` (433 417). A fourth, `u_y0_im`
 taking `ndc_re`, does not pass lint (`ndc_im` unused) and so was not simulated.
+
+## 2026-11-28 · G3 · `dc_estimate`: the four products of S·d*, each mapped by itself
+
+For the silicon probe (`silicon_probe.md`, this date: inside the flattened `rx_handoff`
+with `rx_data` the paths into `m_ri`, `m_rr`, `m_ir` and `m_ii` were 1.16 ns short of
+160 MHz after placement, where `rx_handoff` alone closes on them by 0.26 ns). No change of
+function, model, schedule or vectors: the four 31 × 13 signed products are instances of
+the new `hw/rtl/lib/smul_alone.sv` (`y = a · b`, signed, exact in 44 bits, kept as a
+module through synthesis), sign-extended to the numerator's 45 bits as before.
+`hw/Makefile` lists it wherever `dc_estimate.sv` is.
+
+**Gates** (working tree on cb1191a plus this change): `make -C hw dc_estimate`: 1736
+vectors, 0 mismatches; `make -C hw handoff`: the six configurations, 0 mismatches;
+`make -C hw handoff_forced`: 240 cases, 0 differ; `make -C hw lint` clean.
+
+**Mutants** (each fails `make -C hw dc_estimate`; restored by copy and the gate rerun, 0
+mismatches): `u_m_ri` with `d_re` for `d_im` (2704 mismatches); `u_m_ii` with `ss_re` for
+`ss_im` (2642); `smul_alone` taking `a` as unsigned (3253).
