@@ -882,3 +882,77 @@ placeholder, not a neighbour; the macros are where the flow put them, not where
 `div_serial`, the two arbiters and `rx_octets` were not run alone (not asked; about 0.02 mm² of named cells,
 mostly flip-flops, between them in `rx_data` P1). **Open:** a hold margin above zero for the runs
 with macros (it cost nothing here); the founder's call with the next run of `rx_data`.
+
+## 2026-11-28 · probe · `rx_handoff` with its history as a macro, and with `rx_data`
+
+The block above `rx_data` in the receiver is `rx_handoff` (with `dc_estimate`); the two
+were run through the open flow, first `rx_handoff` alone, then both joined at their ports.
+Two changes of RTL came out of it, neither of function, model, schedule or vectors; their
+gates and mutants are in `rx_front.md` (this date, two entries).
+
+**What was run.** The image, platform, corner (typical), clock (6.25 ns), 40 % utilisation
+and density 0.60 of the entries above; `HOLD_SLACK_MARGIN = 0.1` in every run here; every
+port with the placeholder of 20 % of the period as external delay a side. Started with
+`probe_run.sh`, kept in `/data/radio-chip/asic-<run>-keep`; slack by kind of path from
+`/data/radio-chip/tools/blk_paths.sh` on each final database.
+- `rx_handoff` alone: `b_ho_f` (main e87bec3, the history as flip-flops), `b_ho_m` (the
+  same RTL, the history as the PDK's `RM_IHPSG13_2P_512x32_c2_bm_bist` through
+  `tools/syn/ihp_sg13g2/ram_1w1r.sv`, which now builds one for a memory of 65 to 512 words
+  and up to 32 bits), `b_ho_m2` (cb1191a: the four adds `s1/s2 += w` and the two
+  subtractions `y0 = w − dc` as `add_alone`).
+- Both blocks: `tools/syn/ihp_sg13g2/rx_handoff_data.sv` (new; the two modules joined by
+  their own port names, nothing between them; for the probe only, not the chip's RTL and
+  not simulated), ten macros placed by `rx_handoff_data_macros.tcl` (`rx_data`'s nine as
+  before, the history on the left edge at mid height), `rx_age`'s 16 pins one ordered
+  group (`rx_handoff_data_io.tcl`). `HD1`: cb1191a, seed 1. `HE1` to `HE3`: 75e896b
+  (`dc_estimate`'s four products of S·d* as `smul_alone`), seeds 1 to 3. The four at once,
+  8 threads each, 3.6 to 4.2 h by the wall clock. The server's trees were checked against
+  the commits by the hash of `dc_estimate.sv` and `rx_handoff.sv` (and `smul_alone.sv`).
+
+| Run | Design area, routed | of it macros | Flip-flops | Worst slack, flip-flop to flip-flop | its path | Failing endpoints (sum) | Flip-flop to output | Worst hold | Power (flow's estimate) |
+|---|---|---|---|---|---|---|---|---|---|
+| `b_ho_f` | 1.659 mm² | none | 13 767 | **+0.26 ns** | `d_im` → `m_ri` | 0 | n/a | +0.19 | 479 mW |
+| `b_ho_m` | 0.604 mm² | 0.151 (1) | 1455 | **−0.96 ns** | the history's read → `s1_re` | 38 (−23.7 ns) | n/a | +0.09 | 181 mW |
+| `b_ho_m2` | 0.615 mm² | 0.151 (1) | 1455 | **+0.26 ns** | the history's read → `s1_im`; `ss_re` → `m_ri` | 0 | n/a | +0.17 | 168 mW |
+| `HD1` | 3.664 mm² | 0.558 (10) | 16 249 | **−0.73 ns** | `d_re` → `m_rr` | 30 (−10.1 ns) | +0.42 (`rx_age`) | +0.00 | 564 mW |
+| `HE1` | 3.684 mm² | 0.558 (10) | 16 251 | **−0.05 ns** | `e_im` → `pe_im[29]` | 1 (−0.05 ns) | +0.46 (`rx_age`) | +0.08 | 512 mW |
+| `HE2` | 3.675 mm² | 0.558 (10) | 16 251 | **+0.16 ns** | `s1_im` → `pe_im[29]` | 0 | +0.32 (`rx_age`) | +0.05 | 512 mW |
+| `HE3` | 3.677 mm² | 0.558 (10) | 16 251 | **+0.19 ns** | `s1_im` → `pe_im[29]` | 0 | +0.64 (`rx_age`) | +0.11 | 514 mW |
+
+(The port figures of the three runs of `rx_handoff` alone were not read. Inputs to
+flip-flops in the four joint runs: +1.94 to +2.28 ns, all from `rst_n`.)
+
+**What the runs say**
+- **The history as a macro takes `rx_handoff` from 1.66 to 0.60 mm²** (12 312 flip-flops
+  become one macro of 0.15 mm²) **and its power estimate from 479 to 181 mW.** With the
+  RTL as it was the macro's read (about 3.9 ns) and the add behind it in the same cycle
+  miss by 0.96 ns (38 endpoints, all `s1`, `s2`, `y1`); with the adds mapped by themselves
+  the block closes by 0.26 ns. The same finding as `Hs`'s add in `rx_channel`
+  (2026-11-27).
+- **Joined with `rx_data`, `dc_estimate`'s products fail where they closed alone.** `HD1`:
+  30 endpoints, all but one in `m_rr`, `m_ri`, `m_ii`, `m_ir` (31 × 13 signed), 56 to 63
+  cells on the path, where `b_ho_m2` closes the same RTL's products by 0.26 ns. Mapped by
+  themselves (`smul_alone`, `HE1` to `HE3`) no endpoint of the four fails in any seed.
+- **What is left is `pe_im`, within 0.2 ns either way:** `pe = e · s1`, two products and
+  an add in one cycle, still in `dc_estimate`'s flattened body. One endpoint, `pe_im[29]`,
+  is the worst path of all three seeds: −0.05, +0.16 and +0.19 ns. It was −0.08 ns in
+  `HD1` too. **Two seeds of three close 160 MHz with both blocks; the third misses by
+  0.05 ns on that one endpoint.**
+- Everything else holds: the next paths are the history's read into `s1`/`s2`/`y1` (+0.24
+  to +0.36 ns) and the decoder's compare-select (+0.32 to +0.33 ns), as in `rx_data`
+  alone. `rx_age`, now from `rx_handoff`'s registers to the pins, has +0.32 to +0.64 ns
+  against the placeholder's 1.25 ns outside. No hold violation with the margin of 0.1 ns;
+  `HD1`'s worst hold is +0.001 ns at the history's read address.
+- **Area of both: 3.68 mm²**, 0.56 of it the ten macros (`rx_data` alone 3.05 mm², the
+  hand-off alone 0.61). Other violations, none of timing: fanout 20 to 25, capacitance 4
+  to 6, slew 0 to 2.
+- The estimate after global routing was 0.3 to 0.5 ns below the final figure here
+  (`HE1` −0.35, `HE2` −0.17, `HE3` −0.32, `HD1` −1.26 against −0.73).
+- The power figures are the flow's default-activity estimates and rank only; the joint
+  512 mW is more than the two blocks' separate estimates together (239 + 168 mW), not
+  looked into.
+
+**Not shown.** One corner, three seeds, no sign-off; the ports are against a placeholder,
+`rx_front` is not in the run; `rx_handoff_data.sv` is the probe's wiring and no decision
+about the block above `rx_data`. **Open:** `pe`'s products mapped by themselves, as the
+four of S·d* are, and the three seeds again.
