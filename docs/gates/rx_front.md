@@ -4671,3 +4671,26 @@ vectors, 0 mismatches; `make -C hw handoff`: the six configurations, 0 mismatche
 **Mutants** (each fails `make -C hw dc_estimate`; restored by copy and the gate rerun, 0
 mismatches): `u_m_ri` with `d_re` for `d_im` (2704 mismatches); `u_m_ii` with `ss_re` for
 `ss_im` (2642); `smul_alone` taking `a` as unsigned (3253).
+
+## 2026-11-28 · G3 · `dc_estimate`: the four products of e·Σ₁, each mapped by itself
+
+For the silicon probe (`silicon_probe.md`, this date, the entry on `rx_handoff` with
+`rx_data`: with the four products of S·d* mapped by themselves the worst path of all three
+seeds ends at `pe_im[29]`, −0.05, +0.16 and +0.19 ns at 160 MHz). No change of function,
+model, schedule or vectors: the four 11 × 18 signed products of `pe = e · Σ₁` are instances
+of `hw/rtl/lib/smul_alone.sv` (exact in 29 bits), and `pe_re`, `pe_im` are their
+difference and sum in 30 bits as before. Two products and an add are still one cycle.
+
+**Gates** (working tree on e16278c plus this change): `make -C hw dc_estimate`: 1736
+vectors, 0 mismatches; `make -C hw handoff`: the six configurations, 0 mismatches (R = 8,
+W = 12: 53 segments, 9 000 080 cycles, 645 277 beats); `make -C hw handoff_forced`: 240
+cases, 0 differ; `make -C hw lint` clean.
+
+**Mutants** (each on a private copy of `hw/`, each fails `make -C hw dc_estimate`):
+`u_e_rr` with `s1_im` for `s1_re` (3848 mismatches); `u_e_ir` with `e_re` for `e_im`
+(3768); `pe_im` as a difference (3769). A fourth, `pe_re` taking `e_ri_w` for `e_ii_w`,
+does not pass lint (`e_ii_w` unused) and so was not simulated.
+
+**Not shown here:** whether it closes the path. Runs `HF1` to `HF3` (seeds 1 to 3, the
+set-up of `HE1` to `HE3`) were started on the server with this tree; their result goes to
+`silicon_probe.md`.

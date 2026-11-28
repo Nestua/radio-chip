@@ -103,11 +103,18 @@ module dc_estimate
     smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ii (.a(ss_im), .b(d_im), .y(m_ii_w));
     smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ir (.a(ss_im), .b(d_re), .y(m_ir_w));
     smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ri (.a(ss_re), .b(d_im), .y(m_ri_w));
+    // The four products of e·Σ₁ likewise (two of them and an add are one cycle); each is
+    // exact in Q + S_W bits, one less than their sum's width.
+    wire signed [PA_W-2:0] e_rr_w, e_ii_w, e_ri_w, e_ir_w;
+    smul_alone #(.AW(Q), .BW(S_W)) u_e_rr (.a(e_re), .b(s1_re), .y(e_rr_w));
+    smul_alone #(.AW(Q), .BW(S_W)) u_e_ii (.a(e_im), .b(s1_im), .y(e_ii_w));
+    smul_alone #(.AW(Q), .BW(S_W)) u_e_ri (.a(e_re), .b(s1_im), .y(e_ri_w));
+    smul_alone #(.AW(Q), .BW(S_W)) u_e_ir (.a(e_im), .b(s1_re), .y(e_ir_w));
     always_ff @(posedge clk) begin
         pa_re  <= PA_W'(s2_re) * PA_W'(AMP);
         pa_im  <= PA_W'(s2_im) * PA_W'(AMP);
-        pe_re  <= PA_W'(e_re) * PA_W'(s1_re) - PA_W'(e_im) * PA_W'(s1_im);
-        pe_im  <= PA_W'(e_re) * PA_W'(s1_im) + PA_W'(e_im) * PA_W'(s1_re);
+        pe_re  <= PA_W'(e_rr_w) - PA_W'(e_ii_w);
+        pe_im  <= PA_W'(e_ri_w) + PA_W'(e_ir_w);
         ss_re  <= SS_W'(pa_re) - SS_W'(pe_re);
         ss_im  <= SS_W'(pa_im) - SS_W'(pe_im);
         m_rr   <= N_W'(m_rr_w);
