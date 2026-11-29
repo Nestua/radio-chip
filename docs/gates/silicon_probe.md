@@ -995,3 +995,36 @@ wall clock; the server's `dc_estimate.sv` checked against the commit by hash. Ke
 sign-off. **Open, started 2026-11-29:** `HG3` (seed 3 with
 `SETUP_MOVE_SEQUENCE = unbuffer,sizeup,swap,clone,split`, the repair forbidden to insert
 buffers, as run B of 2026-11-27) and seeds 4 and 5 (`HF4`, `HF5`).
+
+## 2026-11-29 · probe · `rx_handoff` with `rx_data`: seed 3 without the repair's buffers, seeds 4 and 5
+
+The three runs the entry above left open; the same RTL (c0f1f53) and set-up, three at
+once, 3.2 to 3.5 h. Kept in `/data/radio-chip/asic-{HG3,HF4,HF5}-keep`.
+
+| Run | Seed | Change | Worst slack, flip-flop to flip-flop | its path | Failing endpoints (sum) | Flip-flop to output | Worst hold | After global routing |
+|---|---|---|---|---|---|---|---|---|
+| `HG3` | 3 | `SETUP_MOVE_SEQUENCE = unbuffer,sizeup,swap,clone,split` | **−0.41 ns** | `r3_ii` → `r4_re[3]` (`rx_symbol`) | 4 (−0.81 ns), all `r4_re` | +0.44 | +0.13 | −1.23 |
+| `HF4` | 4 | none | **−0.14 ns** | `r3_ii` → `r4_re[8]` | 1 (−0.14 ns) | +0.23 | +0.04 | −0.62 |
+| `HF5` | 5 | none | **+0.25 ns** | the decoder's compare-select | 0 | +0.45 | +0.15 | −0.25 |
+
+**What the runs say**
+- **Three seeds of five close 160 MHz at c0f1f53** (1, 2, 5: +0.22, +0.29, +0.25 ns); 3
+  and 4 fail, both on `rx_symbol`'s rotation, `r3_ii` → `r4_re`.
+- **That path is slow by itself, not only by the repair's chains.** With buffer insertion
+  forbidden (`HG3`) `pe_re` closes and `r4_re` still fails by 0.41 ns with no `rebuffer`
+  cell on it: 34 cells, 6.20 ns, the multiplexer-and-carry cells of a ripple chain
+  (11 `o21ai`, 6 `a21oi`, 5 `a221oi`). `HF4`'s is the same path, 3 `rebuffer` cells on it.
+  It is a 28-bit subtraction and `round_sat` behind it in one cycle, in `rx_symbol`'s
+  flattened body. It was not among the nine worst paths of any earlier run with macros
+  (`I`, `P1` to `P4`, `HE1` to `HE3`, `HF1`, `HF2`, `HF5`): the netlist of the flattened
+  design is mapped anew with every change of RTL, and how this path came out before
+  c0f1f53 was not read.
+- Forbidding the repair's buffers is no setting to keep on this evidence: `HG3` is no
+  better than `HF3` (−0.41 against −0.42 ns) and its next paths are closer (+0.14 ns the
+  decoder, +0.17 ns `rx_track`'s `mlh`, against +0.27 ns in `HF3`).
+- No hold violation in the three.
+
+**Not shown.** One corner; no sign-off; why seed 3 built the chains in `HF3`. **Open,
+started 2026-11-29:** the rotation's sums and narrowing mapped by themselves
+(`hw/rtl/lib/addround_alone.sv`; `rx_symbol.md`, this date), seeds 1, 3, 4, 5 as `HH1`,
+`HH3`, `HH4`, `HH5`.
