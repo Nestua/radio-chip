@@ -1,9 +1,9 @@
 # ADR 0011 — Wide adds and products in modules of their own
 
-Status: **the rule accepted by the founder 2026-11-29** (asked as "a standing rule, or
-accept N of M placement seeds for the probe"; the rule was chosen) · **the threshold and
-the wording below proposed by Claude, waiting for the founder's approval with this PR** ·
-an RTL convention, so `CLAUDE.md` changes with it.
+Status: **accepted** · the rule chosen by the founder 2026-11-29 (asked as "a standing
+rule, or accept N of M placement seeds for the probe"); the threshold and the wording
+below proposed by Claude and approved by the founder the same day with PR #103 · an RTL
+convention, so `CLAUDE.md` changes with it.
 
 ## Context
 
