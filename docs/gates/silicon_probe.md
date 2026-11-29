@@ -1199,3 +1199,42 @@ derived from the output's width, the same value, the same logic.
 **Not shown.** One corner; no sign-off; seed 2; the nine flip-flops over `HH`; `HL3`'s
 area; whether 0.2 ns of hold margin holds on other seeds and corners. The receiver front
 (`rx_front.md`) has not been through the flow since its products moved to modules.
+
+## 2026-11-29 · probe · four blocks of the receiver front, each alone, before and after their products moved to modules
+
+`nco`, `ltf_corr`, `ltf_corr1` and `det_a` (the front's blocks without memories), each
+alone through the flow at 160 MHz, the typical corner, 40 % utilisation, every port with
+the placeholder of 20 % of the period: `tools/syn/ihp_sg13g2/front_blocks.sh` (as run,
+from the server's `tools/`). Twice: `f0_*`, the files as at fb15ff3 (products in the
+blocks' bodies; md5 of the four files equal to that commit's), and `f1_*`, as at 134b06a
+(ADR 0011: each product an `smul_alone` or `mul_alone`; md5 equal). Eight at once, four
+threads each, 9 to 80 min. Kept in `/data/radio-chip/asic-{f0,f1}_{nco,ltf_corr,ltf_corr1,det_a}-keep`.
+
+| Block | Worst slack between flip-flops, before | after | Cells, before | after | Cell area, before | after | Flip-flops |
+|---|---|---|---|---|---|---|---|
+| `nco` | +0.91 ns | **+1.10 ns** | 18 790 | 19 471 | 0.075 mm² | 0.079 mm² | 194 |
+| `ltf_corr` | +1.23 ns | **+1.95 ns** | 125 737 | 114 741 | 0.58 mm² | 0.60 mm² | 4507 |
+| `ltf_corr1` | +1.03 ns | **+1.56 ns** | 210 773 | 135 705 | 0.60 mm² | 0.63 mm² | 3577 |
+| `det_a` | −2.46 ns | **−1.40 ns** | 273 660 | 204 985 | 0.81 mm² | 0.89 mm² | 2166 |
+
+**What the runs say**
+- The three that closed close with more margin, +0.19 to +0.72 ns more, for 3 to 6 % of
+  area; hold is met in all eight (+0.11 to +0.20 ns). The worst path of each is a product
+  into its register, before and after.
+- **`det_a` does not close 160 MHz either way**: −2.46 ns and 88 failing endpoints before
+  (the same −2.46 ns as on 2026-11-19), −1.40 ns and 59 after, all of them now in stage 3.
+  After: `p1` → `rhs3` is 76 pins and 7.52 ns (P1·P2, 31 × 31 bits, then the product by
+  `THETA_NUM` in the same cycle), `c_re` → `lhs3` 62 pins and 6.91 ns (a 32 × 32 square and
+  the sum of the two). Before, stage 1 failed too (`an1`, `a_re1`, `sq1`, `p1`, `c_im`, `ak1`: −0.59 to
+  −0.03 ns, the worst from an input port, against the placeholder); after, the worst from
+  an input is +0.58 ns.
+- So a module of its own is not enough for stage 3: one product of this size takes most
+  of a cycle here, and stage 3 has two operators in series on each side. It needs another
+  register (the product, then the constant multiply and the sum), or two cycles for the
+  path (the sums it reads change once a sample, eight clocks apart in the front).
+
+**Not shown.** One seed each, one corner, no sign-off. The front's blocks with memories
+(`rx_search`, `rx_decide`, `rx_latch`) and the front whole have not been through the flow
+in their present form. `rx_decide`'s four products of the second commit of #106 were not
+in these runs' blocks.
+**Open:** `det_a`'s stage 3 at 160 MHz.
