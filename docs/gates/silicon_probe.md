@@ -1012,7 +1012,7 @@ once, 3.2 to 3.5 h. Kept in `/data/radio-chip/asic-{HG3,HF4,HF5}-keep`.
   and 4 fail, both on `rx_symbol`'s rotation, `r3_ii` → `r4_re`.
 - **That path is slow by itself, not only by the repair's chains.** With buffer insertion
   forbidden (`HG3`) `pe_re` closes and `r4_re` still fails by 0.41 ns with no `rebuffer`
-  cell on it: 34 cells, 6.20 ns, the multiplexer-and-carry cells of a ripple chain
+  cell on it: about 35 cells, 6.20 ns, the multiplexer-and-carry cells of a ripple chain
   (11 `o21ai`, 6 `a21oi`, 5 `a221oi`). `HF4`'s is the same path, 3 `rebuffer` cells on it.
   It is a 28-bit subtraction and `round_sat` behind it in one cycle, in `rx_symbol`'s
   flattened body. It was not among the nine worst paths of any earlier run with macros
