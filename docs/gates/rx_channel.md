@@ -253,3 +253,22 @@ synthesis). Nothing else changed: no latency, no width. At branch commit 8f9cbb8
 | `mul_alone`: `b ^ 1` for `b` | FAIL |
 | `rx_channel`: the two instances' bytes of `mqb` swapped | FAIL |
 | `mul_alone`: `a` cast to one bit fewer than the product | PASS, equivalent: `a` is 37 bits and the product is still taken in 45 |
+
+## 2026-11-29 · G3 · the two squares of |Hs|², each mapped by itself (ADR 0011)
+
+Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
+`*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
+itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf plus the
+sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+
+`rx_channel`: `s2_re²` and `s2_im²` (18 × 18 signed) are `smul_alone`, exact in 36
+bits; the register takes the low 34 as before (G0: at most 2^32).
+
+**Gates:** `make -C hw rx_channel`: 338 packets × 3 passes, 809 457 edges, 0 mismatches;
+`make -C hw rx_data`: 0 mismatches.
+
+**Mutants** (each fails `make -C hw rx_channel`): `u_sq_re` as `s2_re · s2_im` (92 265
+mismatches); `u_sq_im` likewise (90 049).
+
+**Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.

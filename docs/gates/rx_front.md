@@ -4694,3 +4694,26 @@ does not pass lint (`e_ii_w` unused) and so was not simulated.
 **Not shown here:** whether it closes the path. Runs `HF1` to `HF3` (seeds 1 to 3, the
 set-up of `HE1` to `HE3`) were started on the server with this tree; their result goes to
 `silicon_probe.md`.
+
+## 2026-11-29 · G3 · `rx_handoff`'s rotator and `dc_estimate`'s |d|², each product mapped by itself (ADR 0011)
+
+Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
+`*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
+itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf plus the
+sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+
+`rx_handoff`: the rotator's four products (`u_m_rc`, `u_m_is`, `u_m_rs`, `u_m_ic`,
+13 × 11 signed) are `smul_alone`. `dc_estimate`: the two squares of |d|² (`u_dq_re`,
+`u_dq_im`, 13 × 13 signed) likewise; `pa = Σ₂ · A` is a product by a constant and stays.
+
+**Gates:** `make -C hw dc_estimate`: 1736 vectors, 0 mismatches; `make -C hw handoff`:
+the six configurations, 0 mismatches; `make -C hw handoff_forced`: 240 cases, 0 differ.
+
+**Mutants:** `make -C hw handoff` fails on `u_m_rc` with `s2` (223 385 mismatches),
+`u_m_ic` with `y2_re` (223 814), `p3_re` as a sum (223 287), `p3_im` as a difference
+(223 755); `make -C hw dc_estimate` fails on `u_dq_re` as `d_re · d_im` (3695) and on
+|d|² as a difference (3975). Two that made a wire unused did not pass lint and were
+not simulated.
+
+**Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.

@@ -297,3 +297,25 @@ the twiddle one stage ahead, with no change of latency.
 | stage s reads stage s − 1's twiddle | dies, 43 005 |
 | stage 0's `wi` with stage 1's index | dies, 50 736 |
 | stage 0's `wr` with stage 1's index | survives: equivalent, because stages 0 and 1 choose 1 or −j by `wi` alone and never read `wr` |
+
+## 2026-11-29 · G3 · stages 4 and 5: the twiddle's four products, each mapped by itself (ADR 0011)
+
+Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
+`*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
+itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf plus the
+sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+
+`fft64`: in the two stages that multiply (4 and 5) the four products of w·b (12 × 16
+signed) are `smul_alone`; their difference and sum stay in the stage's body. The
+stage's `later`, `br`, `bi`, `wr`, `wi` became continuous assignments so that the
+instances do not sit inside the block that reads them.
+
+**Gates:** `make -C hw fft64`: 236 windows, 4 passes, 57 989 bins, 250 179 edges, 0
+mismatches; `make -C hw rx_data`: 0 mismatches.
+
+**Mutants** (each fails `make -C hw fft64`): `u_rr` with `bi` (41 804 mismatches);
+`u_ir` with `wr` (41 887); `mr` as a sum (40 623); the products built for stage 5 only
+(42 137).
+
+**Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.

@@ -75,6 +75,11 @@ module dc_estimate
     logic signed [Q+1:0] d_re, d_im;                  // |d| < 2^Q
     logic [2*Q+1:0]      d2;
     logic                skip;
+    // The two squares of |d|², each a module the synthesis tool maps by itself
+    // (lib/smul_alone.sv, ADR 0011); |d| < 2^Q, so their sum's low 2Q + 2 bits hold it.
+    wire signed [2*Q+3:0] dq_re_w, dq_im_w;
+    smul_alone #(.AW(Q + 2), .BW(Q + 2)) u_dq_re (.a(d_re), .b(d_re), .y(dq_re_w));
+    smul_alone #(.AW(Q + 2), .BW(Q + 2)) u_dq_im (.a(d_im), .b(d_im), .y(dq_im_w));
     assign e_ph = {cfo[P-7:0], 6'b0} + (P'(1) << (P - L - 1));
     assign e_tc = nco_cos(int'(e_ph[P-3 -: L-2]));
     assign e_ts = nco_sin(int'(e_ph[P-3 -: L-2]));
@@ -87,7 +92,7 @@ module dc_estimate
         endcase
         d_re <= (Q+2)'(AMP) - (Q+2)'(e_re);
         d_im <= -(Q+2)'(e_im);
-        d2   <= (2*Q+2)'(d_re) * (2*Q+2)'(d_re) + (2*Q+2)'(d_im) * (2*Q+2)'(d_im);
+        d2   <= (2*Q+2)'(dq_re_w) + (2*Q+2)'(dq_im_w);
         skip <= {d2, 8'b0} < (2*Q+10)'(AMP * AMP);
     end
 
@@ -177,7 +182,8 @@ module dc_estimate
 
     // Bits that only feed a table address or a comparison elsewhere.
     logic unused;
-    assign unused = &{1'b0, e_ph[P-L-1:0], d2[2*Q+1:2*Q], cfo[P-1:P-6]};
+    assign unused = &{1'b0, e_ph[P-L-1:0], d2[2*Q+1:2*Q], cfo[P-1:P-6],
+                      dq_re_w[2*Q+3:2*Q+2], dq_im_w[2*Q+3:2*Q+2]};
 endmodule
 
 `default_nettype wire

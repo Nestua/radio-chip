@@ -212,12 +212,31 @@ module fft64
         logic signed [T_BITS-1:0] wr, wi;
         logic signed [PW-1:0]  mr, mi;
         logic signed [FFT_W_BITS-1:0] br, bi;
+        assign later = st[s].lab[5-s];
+        assign br    = st[s].re;
+        assign bi    = st[s].im;
+        assign wr    = tw_r[s];
+        assign wi    = tw_i[s];
+        // Stages 4 and 5: the four products of w·b, each a module the synthesis tool maps
+        // by itself (lib/smul_alone.sv, ADR 0011): exact in T_BITS + FFT_W_BITS bits.
+        logic signed [PW-1:0] m_rr, m_ii, m_ri, m_ir;
+        if (s >= 4) begin : g_mul
+            wire signed [PW-2:0] rr_w, ii_w, ri_w, ir_w;
+            smul_alone #(.AW(T_BITS), .BW(FFT_W_BITS)) u_rr (.a(wr), .b(br), .y(rr_w));
+            smul_alone #(.AW(T_BITS), .BW(FFT_W_BITS)) u_ii (.a(wi), .b(bi), .y(ii_w));
+            smul_alone #(.AW(T_BITS), .BW(FFT_W_BITS)) u_ri (.a(wr), .b(bi), .y(ri_w));
+            smul_alone #(.AW(T_BITS), .BW(FFT_W_BITS)) u_ir (.a(wi), .b(br), .y(ir_w));
+            assign m_rr = PW'(rr_w);
+            assign m_ii = PW'(ii_w);
+            assign m_ri = PW'(ri_w);
+            assign m_ir = PW'(ir_w);
+        end else begin : g_no_mul
+            assign m_rr = '0;
+            assign m_ii = '0;
+            assign m_ri = '0;
+            assign m_ir = '0;
+        end
         always_comb begin
-            later = st[s].lab[5-s];
-            br    = st[s].re;
-            bi    = st[s].im;
-            wr    = tw_r[s];
-            wi    = tw_i[s];
             if (s < 2) begin
                 // w is 1 or −j (exact in Q(T, T − 2)): w·b by shifts.
                 if (wi == '0) begin
@@ -231,8 +250,8 @@ module fft64
                 mr = mulc(br, wr) - mulc(bi, wi);
                 mi = mulc(bi, wr) + mulc(br, wi);
             end else begin
-                mr = PW'(wr) * PW'(br) - PW'(wi) * PW'(bi);
-                mi = PW'(wr) * PW'(bi) + PW'(wi) * PW'(br);
+                mr = m_rr - m_ii;
+                mi = m_ri + m_ir;
             end
             if (!later) begin
                 mr = PW'(br);

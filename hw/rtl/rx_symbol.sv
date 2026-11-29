@@ -291,15 +291,23 @@ module rx_symbol
         else                                   narrow_u = r[U-1:0];
     endfunction
 
+    // The four products of Z·Hs*, each a module the synthesis tool maps by itself
+    // (lib/smul_alone.sv, ADR 0011): exact in W + HS_BITS bits.
+    wire signed [ZH-2:0] p2_rr_w, p2_ii_w, p2_ir_w, p2_ri_w;
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_rr (.a(pq_zre), .b(pq_hre), .y(p2_rr_w));
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ii (.a(pq_zim), .b(pq_him), .y(p2_ii_w));
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ir (.a(pq_zim), .b(pq_hre), .y(p2_ir_w));
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ri (.a(pq_zre), .b(pq_him), .y(p2_ri_w));
+
     always_ff @(posedge clk) begin
         pq_zre <= z_re;
         pq_zim <= z_im;
         pq_hre <= hs_rdata_re;
         pq_him <= hs_rdata_im;
-        p2_rr <= (ZH-1)'(pq_zre) * (ZH-1)'(pq_hre);
-        p2_ii <= (ZH-1)'(pq_zim) * (ZH-1)'(pq_him);
-        p2_ir <= (ZH-1)'(pq_zim) * (ZH-1)'(pq_hre);
-        p2_ri <= (ZH-1)'(pq_zre) * (ZH-1)'(pq_him);
+        p2_rr <= p2_rr_w;
+        p2_ii <= p2_ii_w;
+        p2_ir <= p2_ir_w;
+        p2_ri <= p2_ri_w;
         p3_re <= ZH'(p2_rr) + ZH'(p2_ii);
         p3_im <= ZH'(p2_ir) - ZH'(p2_ri);
         p4_re <= narrow_u(p3_re, shift_r);
@@ -360,11 +368,17 @@ module rx_symbol
     wire signed [Q-1:0] tc = nco_cos(int'(tab[L-3:0]));
     wire signed [Q-1:0] ts = nco_sin(int'(tab[L-3:0]));
 
-    logic signed [RW-1:0] ar, ai, cr2, ci2;
-    assign ar  = RW'(r2_are);
-    assign ai  = RW'(r2_aim);
-    assign cr2 = RW'(r2_cr);
-    assign ci2 = RW'(r2_ci);
+    // The rotation's four products and the two thresholds g·κ, each a module the synthesis
+    // tool maps by itself (lib/smul_alone.sv, lib/mul_alone.sv, ADR 0011): exact in PB + Q
+    // and in GW + KAPPA_BITS bits.
+    wire signed [RW-1:0] r3_rr_w, r3_ii_w, r3_ri_w, r3_ir_w;
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_rr (.a(r2_are), .b(r2_cr), .y(r3_rr_w));
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_ii (.a(r2_aim), .b(r2_ci), .y(r3_ii_w));
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_ri (.a(r2_are), .b(r2_ci), .y(r3_ri_w));
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_ir (.a(r2_aim), .b(r2_cr), .y(r3_ir_w));
+    wire [TW-1:0] r3_thi_w, r3_tlo_w;
+    mul_alone #(.AW(GW), .BW(KAPPA_BITS)) u_r3_thi (.a(r2_g), .b(k_hi(cur_mod)), .y(r3_thi_w));
+    mul_alone #(.AW(GW), .BW(KAPPA_BITS)) u_r3_tlo (.a(r2_g), .b(k_lo(cur_mod)), .y(r3_tlo_w));
     // The rotation's sums and their narrowing, each a module the synthesis tool maps by
     // itself (lib/addround_alone.sv): rr − ii and ri + ir, rounded and saturated to U bits.
     logic signed [U-1:0] v_re, v_im;
@@ -420,12 +434,12 @@ module rx_symbol
         r2_j   <= r1_j;
         r2_pil <= r1_pil;
         // r3
-        r3_rr  <= ar * cr2;
-        r3_ii  <= ai * ci2;
-        r3_ri  <= ar * ci2;
-        r3_ir  <= ai * cr2;
-        r3_thi <= TW'(r2_g) * TW'(k_hi(cur_mod));
-        r3_tlo <= TW'(r2_g) * TW'(k_lo(cur_mod));
+        r3_rr  <= r3_rr_w;
+        r3_ii  <= r3_ii_w;
+        r3_ri  <= r3_ri_w;
+        r3_ir  <= r3_ir_w;
+        r3_thi <= r3_thi_w;
+        r3_tlo <= r3_tlo_w;
         r3_j   <= r2_j;
         r3_pil <= r2_pil;
         // r4

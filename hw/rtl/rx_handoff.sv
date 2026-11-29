@@ -407,7 +407,10 @@ module rx_handoff
     logic [1:0]               q1;
     logic [L-3:0]             r1;
     logic signed [Q-1:0]      c2, s2, tc, ts;
-    logic signed [PW-1:0]     yr, yi, cc, ss, p3_re, p3_im;
+    logic signed [PW-1:0]     p3_re, p3_im;
+    // The rotator's four products, each a module the synthesis tool maps by itself
+    // (lib/smul_alone.sv, ADR 0011): exact in Y_BITS + Q bits.
+    wire signed [PW-1:0]      m_rc, m_is, m_rs, m_ic;
     // The word less the offset: two 12-bit values, no saturation.
     // (As an add of the offset's negative, which is ready before the word: the same 13 bits.)
     wire signed [Y_BITS-1:0] ndc_re = -Y_BITS'(dc_re);
@@ -416,10 +419,10 @@ module rx_handoff
     add_alone #(.W(Y_BITS)) u_y0_im (.a(Y_BITS'(w_im)), .b(ndc_im), .y(y0_im));
     assign tc = nco_cos(int'(r1));
     assign ts = nco_sin(int'(r1));
-    assign yr = PW'(y2_re);
-    assign yi = PW'(y2_im);
-    assign cc = PW'(c2);
-    assign ss = PW'(s2);
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_rc (.a(y2_re), .b(c2), .y(m_rc));
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_is (.a(y2_im), .b(s2), .y(m_is));
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_rs (.a(y2_re), .b(s2), .y(m_rs));
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_ic (.a(y2_im), .b(c2), .y(m_ic));
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Y_BITS)) u_rs_re (.in(p3_re), .out(n_re));
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Y_BITS)) u_rs_im (.in(p3_im), .out(n_im));
     always_ff @(posedge clk) begin
@@ -448,8 +451,8 @@ module rx_handoff
         endcase
         // stage 3: the product; stage 4: narrowed
         f3    <= f2;
-        p3_re <= yr * cc - yi * ss;
-        p3_im <= yr * ss + yi * cc;
+        p3_re <= m_rc - m_is;
+        p3_im <= m_rs + m_ic;
         f4    <= f3;
         z_re  <= n_re;
         z_im  <= n_im;
