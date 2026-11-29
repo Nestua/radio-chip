@@ -344,3 +344,25 @@ latency is unchanged. `make -C hw rx_track` and `make -C hw rx_data` show 0 mism
 Three mutants die: the high-high shift one less (38 373 mismatches), bl signed (the
 divider's bound assertion), and mlh shifted by MAL (42 175). Through the open flow it is no
 longer on the worst paths.
+
+## 2026-11-29 · G3 · the multiplier's four products, each mapped by itself (ADR 0011)
+
+Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
+`*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
+itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf (the
+branch of PR #104 before its squash into 5021747; `hw/` equal to it but for one comment
+line) plus the sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+
+`rx_track`: `mhh`, `mhl`, `mlh`, `mll` (12 × 22, 12 × 23, 13 × 22, 13 × 23 signed) are
+`smul_alone`, exact and sign-extended to the product's 68 bits as before.
+
+**Gates:** `make -C hw rx_track`: 157 packets × 2 passes, 2 426 443 edges, 0 mismatches;
+`make -C hw rx_data`: 0 mismatches.
+
+**Mutants** (each fails `make -C hw rx_track`): `mhl` and `mlh` exchanged (42 674
+mismatches); `mhh` negated (23 868); `mll` plus one (3276); `mlh` doubled (stopped by
+`div_serial`'s assertion on its operands). Four that made a product's wire unused did
+not pass lint and were not simulated.
+
+**Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.

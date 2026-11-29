@@ -291,15 +291,23 @@ module rx_symbol
         else                                   narrow_u = r[U-1:0];
     endfunction
 
+    // The four products of Z·Hs*, each a module the synthesis tool maps by itself
+    // (lib/smul_alone.sv, ADR 0011): exact in W + HS_BITS bits.
+    wire signed [ZH-2:0] p2_rr_w, p2_ii_w, p2_ir_w, p2_ri_w;
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_rr (.a(pq_zre), .b(pq_hre), .y(p2_rr_w));
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ii (.a(pq_zim), .b(pq_him), .y(p2_ii_w));
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ir (.a(pq_zim), .b(pq_hre), .y(p2_ir_w));
+    smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ri (.a(pq_zre), .b(pq_him), .y(p2_ri_w));
+
     always_ff @(posedge clk) begin
         pq_zre <= z_re;
         pq_zim <= z_im;
         pq_hre <= hs_rdata_re;
         pq_him <= hs_rdata_im;
-        p2_rr <= (ZH-1)'(pq_zre) * (ZH-1)'(pq_hre);
-        p2_ii <= (ZH-1)'(pq_zim) * (ZH-1)'(pq_him);
-        p2_ir <= (ZH-1)'(pq_zim) * (ZH-1)'(pq_hre);
-        p2_ri <= (ZH-1)'(pq_zre) * (ZH-1)'(pq_him);
+        p2_rr <= p2_rr_w;
+        p2_ii <= p2_ii_w;
+        p2_ir <= p2_ir_w;
+        p2_ri <= p2_ri_w;
         p3_re <= ZH'(p2_rr) + ZH'(p2_ii);
         p3_im <= ZH'(p2_ir) - ZH'(p2_ri);
         p4_re <= narrow_u(p3_re, shift_r);
@@ -360,11 +368,17 @@ module rx_symbol
     wire signed [Q-1:0] tc = nco_cos(int'(tab[L-3:0]));
     wire signed [Q-1:0] ts = nco_sin(int'(tab[L-3:0]));
 
-    logic signed [RW-1:0] ar, ai, cr2, ci2;
-    assign ar  = RW'(r2_are);
-    assign ai  = RW'(r2_aim);
-    assign cr2 = RW'(r2_cr);
-    assign ci2 = RW'(r2_ci);
+    // The rotation's four products and the two thresholds g·κ, each a module the synthesis
+    // tool maps by itself (lib/smul_alone.sv, lib/mul_alone.sv, ADR 0011): exact in PB + Q
+    // and in GW + KAPPA_BITS bits.
+    wire signed [RW-1:0] r3_rr_w, r3_ii_w, r3_ri_w, r3_ir_w;
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_rr (.a(r2_are), .b(r2_cr), .y(r3_rr_w));
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_ii (.a(r2_aim), .b(r2_ci), .y(r3_ii_w));
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_ri (.a(r2_are), .b(r2_ci), .y(r3_ri_w));
+    smul_alone #(.AW(PB), .BW(Q)) u_r3_ir (.a(r2_aim), .b(r2_cr), .y(r3_ir_w));
+    wire [TW-1:0] r3_thi_w, r3_tlo_w;
+    mul_alone #(.AW(GW), .BW(KAPPA_BITS)) u_r3_thi (.a(r2_g), .b(k_hi(cur_mod)), .y(r3_thi_w));
+    mul_alone #(.AW(GW), .BW(KAPPA_BITS)) u_r3_tlo (.a(r2_g), .b(k_lo(cur_mod)), .y(r3_tlo_w));
     // The rotation's sums and their narrowing, each a module the synthesis tool maps by
     // itself (lib/addround_alone.sv): rr − ii and ri + ir, rounded and saturated to U bits.
     logic signed [U-1:0] v_re, v_im;
@@ -393,12 +407,15 @@ module rx_symbol
     end
 
     // The scale and the clip: (|m|·q + 2^(down−1)) >> down, at most SOFT_MAX.
-    function automatic logic [SOFT_BITS-2:0] clip(input logic [MG-1:0] mag,
-                                                 input logic [4:0] down);
-        logic [MG:0] r;
-        r = ((MG+1)'(mag) + ((MG+1)'(1) << (down - 5'd1))) >> down;
-        clip = r > (MG+1)'(SOFT_MAX) ? (SOFT_BITS-1)'(SOFT_MAX) : r[SOFT_BITS-2:0];
-    endfunction
+    // Each of the six in a module of its own (lib/shclip_alone.sv, ADR 0011), its sign with it.
+    logic signed [SOFT_BITS-1:0] r7_w [6];
+    if (SOFT_MAX != (1 << (SOFT_BITS - 1)) - 1) begin : g_soft_max
+        $error("shclip_alone clips at 2^(SOFT_BITS-1) - 1, the package's SOFT_MAX is another");
+    end
+    for (genvar gi = 0; gi < 6; gi++) begin : g_clip
+        shclip_alone #(.W(MG), .OUT_W(SOFT_BITS)) u_c (
+            .mag(r6_mag[gi]), .down(cur_down), .neg(r6_neg[gi]), .y(r7_w[gi]));
+    end
 
     always_ff @(posedge clk) begin
         // r1
@@ -420,12 +437,12 @@ module rx_symbol
         r2_j   <= r1_j;
         r2_pil <= r1_pil;
         // r3
-        r3_rr  <= ar * cr2;
-        r3_ii  <= ai * ci2;
-        r3_ri  <= ar * ci2;
-        r3_ir  <= ai * cr2;
-        r3_thi <= TW'(r2_g) * TW'(k_hi(cur_mod));
-        r3_tlo <= TW'(r2_g) * TW'(k_lo(cur_mod));
+        r3_rr  <= r3_rr_w;
+        r3_ii  <= r3_ii_w;
+        r3_ri  <= r3_ri_w;
+        r3_ir  <= r3_ir_w;
+        r3_thi <= r3_thi_w;
+        r3_tlo <= r3_tlo_w;
         r3_j   <= r2_j;
         r3_pil <= r2_pil;
         // r4
@@ -456,11 +473,7 @@ module rx_symbol
         end
         r6_j <= r5_j;
         // r7
-        for (int i = 0; i < 6; i++) begin
-            logic [SOFT_BITS-2:0] c;
-            c = clip(r6_mag[i], cur_down);
-            soft_v[i] <= r6_neg[i] ? -SOFT_BITS'(c) : SOFT_BITS'(c);
-        end
+        for (int i = 0; i < 6; i++) soft_v[i] <= r7_w[i];
         soft_j    <= r6_j;
         soft_last <= r6_j == 6'd47;
         soft_mod  <= cur_mod;

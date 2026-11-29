@@ -157,11 +157,21 @@ module rx_track
     wire signed [MB-MBL-1:0] bh = $signed(mb[MB-1:MBL]);
     wire signed [MBL:0]    bl = $signed({1'b0, mb[MBL-1:0]});
     logic signed [MP-1:0] mhh, mhl, mlh, mll;
+    // Each of the four a module the synthesis tool maps by itself (lib/smul_alone.sv,
+    // ADR 0011): exact, then sign-extended to the product's width as before.
+    wire signed [MA-MAL+MB-MBL-1:0] mhh_w;
+    wire signed [MA-MAL+MBL:0]      mhl_w;
+    wire signed [MAL+MB-MBL:0]      mlh_w;
+    wire signed [MAL+MBL+1:0]       mll_w;
+    smul_alone #(.AW(MA - MAL), .BW(MB - MBL)) u_mhh (.a(ah), .b(bh), .y(mhh_w));
+    smul_alone #(.AW(MA - MAL), .BW(MBL + 1))  u_mhl (.a(ah), .b(bl), .y(mhl_w));
+    smul_alone #(.AW(MAL + 1),  .BW(MB - MBL)) u_mlh (.a(al), .b(bh), .y(mlh_w));
+    smul_alone #(.AW(MAL + 1),  .BW(MBL + 1))  u_mll (.a(al), .b(bl), .y(mll_w));
     always_ff @(posedge clk) begin
-        mhh <= MP'(ah) * MP'(bh);
-        mhl <= MP'(ah) * MP'(bl);
-        mlh <= MP'(al) * MP'(bh);
-        mll <= MP'(al) * MP'(bl);
+        mhh <= MP'(mhh_w);
+        mhl <= MP'(mhl_w);
+        mlh <= MP'(mlh_w);
+        mll <= MP'(mll_w);
         mp  <= (mhh <<< (MAL + MBL)) + (mhl <<< MAL) + (mlh <<< MBL) + mll;
     end
 

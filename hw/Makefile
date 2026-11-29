@@ -25,6 +25,9 @@ GEN_FFT   := rtl/gen/fft64_rom_pkg.sv
 GEN_CHAN  := rtl/gen/rx_channel_pkg.sv
 GEN_SYM   := rtl/gen/rx_symbol_pkg.sv
 GEN_TRK   := rtl/gen/rx_track_pkg.sv
+# The operators mapped by themselves (ADR 0011); addround_alone needs round_sat and is named
+# where it is used.
+ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
 TOP_scrambler := scrambler
@@ -58,18 +61,18 @@ SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
 SRC_viterbi   := rtl/viterbi.sv
-SRC_fft64     := $(GEN_FFT) rtl/fft64.sv
-SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/rx_channel.sv tb/channel_chain.sv
+SRC_fft64     := $(GEN_FFT) $(ALONE) rtl/fft64.sv
+SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_channel.sv tb/channel_chain.sv
 SRC_rx_symbol := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/cordic_iter.sv \
-                 rtl/lib/absmul_alone.sv rtl/lib/addround_alone.sv rtl/rx_symbol.sv tb/symbol_chain.sv
+                 $(ALONE) rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/rx_symbol.sv tb/symbol_chain.sv
 SRC_rx_track  := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/cordic_iter.sv rtl/cordic_share.sv \
-                 rtl/div_serial.sv rtl/div_share.sv rtl/rx_track.sv tb/track_chain.sv
+                 rtl/div_serial.sv rtl/div_share.sv $(ALONE) rtl/rx_track.sv tb/track_chain.sv
 SRC_rx_deint  := $(GEN_SYM) rtl/lib/ram_1w1r.sv rtl/rx_deint.sv
 SRC_rx_signal := rtl/viterbi.sv rtl/conv_encoder.sv rtl/rx_signal.sv tb/signal_chain.sv
 SRC_rx_octets := rtl/rx_octets.sv
 SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/round_sat.sv rtl/lib/ram_1w1r.sv \
-                 rtl/fft64.sv rtl/div_serial.sv rtl/div_share.sv rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/rx_channel.sv rtl/cordic_iter.sv \
-                 rtl/cordic_share.sv rtl/lib/absmul_alone.sv rtl/lib/addround_alone.sv rtl/rx_symbol.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
+                 $(ALONE) rtl/fft64.sv rtl/div_serial.sv rtl/div_share.sv rtl/rx_channel.sv rtl/cordic_iter.sv \
+                 rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/rx_symbol.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
                  rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
 SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv rtl/ltf_corr.sv
@@ -90,10 +93,10 @@ SRC_decide   := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r
 SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
 SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic.sv rtl/cordic_arb.sv \
                  rtl/nco.sv rtl/ltf_corr1.sv rtl/rx_decide.sv tb/decide_alone.sv
-SRC_dc_estimate := $(GEN_RTL) rtl/lib/smul_alone.sv rtl/dc_estimate.sv
-SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/lib/add_alone.sv rtl/lib/smul_alone.sv rtl/dc_estimate.sv rtl/rx_handoff.sv \
+SRC_dc_estimate := $(GEN_RTL) $(ALONE) rtl/dc_estimate.sv
+SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/rx_handoff.sv \
                  tb/handoff_alone.sv
-SRC_handoff   := $(SRC_front) rtl/lib/add_alone.sv rtl/lib/smul_alone.sv rtl/dc_estimate.sv rtl/rx_handoff.sv tb/handoff_chain.sv
+SRC_handoff   := $(SRC_front) $(ALONE) rtl/dc_estimate.sv rtl/rx_handoff.sv tb/handoff_chain.sv
 
 .PHONY: all lint vectors clean $(BLOCKS)
 

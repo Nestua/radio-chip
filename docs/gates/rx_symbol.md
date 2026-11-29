@@ -258,3 +258,56 @@ more (64 743); the module's difference as `b − a` (70 393). A fifth, `u_rv_im`
 **Not shown here:** whether it closes the path. Runs `HH1`, `HH3`, `HH4`, `HH5` (seeds 1,
 3, 4, 5) were started on the server with this tree; their result goes to
 `silicon_probe.md`.
+
+## 2026-11-29 · G3 · the remaining products, each mapped by itself (ADR 0011)
+
+Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
+`*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
+itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf (the
+branch of PR #104 before its squash into 5021747; `hw/` equal to it but for one comment
+line) plus the sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+
+`rx_symbol`: the four products of Z·Hs* (`u_p2_*`, 16 × 18 signed) and the rotation's
+four (`u_r3_rr` … `u_r3_ir`, 17 × 11 signed) are `smul_alone`; the two thresholds g·κ
+(`u_r3_thi`, `u_r3_tlo`, 15 × 9 unsigned) are `mul_alone`. `c_theta` (a 6-bit factor)
+stays as it is: under the rule's width.
+
+**Gates:** `make -C hw rx_symbol`: 127 packets × 2 passes, 326 661 edges, 0 mismatches;
+`make -C hw rx_data`: 58 runs, 590 038 cycles, 0 mismatches.
+
+**Mutants** (each fails `make -C hw rx_symbol`): `u_p2_rr` with `pq_him` (67 181
+mismatches); `u_p2_ir` with `pq_zre` (66 628); `u_r3_rr` with `r2_ci` (67 907);
+`u_r3_ir` with `r2_are` (61 335); `u_r3_thi` with κ_lo (31 974); `u_r3_tlo` with κ_hi
+(4194); `r3_tlo` one threshold step up (294). **One passes:** `r3_tlo` plus one unit of
+the product's last place, below the rounding (0 mismatches): the vectors hold no
+g·κ_lo within one unit of a rounding tie. Not an equivalent mutant; the gate does not
+bind that bit. A lint-only one (`r3_tlo` taking `r3_thi_w`, `r3_tlo_w` unused) was not
+simulated.
+
+**Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.
+
+## 2026-11-29 · G3 · the soft pass's round, shift and clip, each of the six mapped by itself (ADR 0011)
+
+For the silicon probe (`silicon_probe.md`, this date, run `HK1`: `cur_down` →
+`soft_v` was 44 cells and 6.0 ns with no repair buffer on it, +0.09 ns at 160 MHz; it
+is `HJ3`'s worst path too, +0.10 ns). No
+change of function, model, schedule or vectors: the function `clip` and the sign behind it
+are six instances of the new `hw/rtl/lib/shclip_alone.sv`
+(`y = ± min((mag + 2^(down−1)) >> down, 2^(OUT_W−1) − 1)`, the sum in 37 bits as before,
+kept as a module through synthesis; its parameters are widths only, and `rx_symbol`
+stops elaboration if the package's `SOFT_MAX` is not that clip). `hw/Makefile`,
+`blocks.sh` and `rx_data_sram.mk` name it; `rx_handoff_data.mk` with `HL`'s config.
+
+**Gates** (working tree on b1dc44e plus this change; `make -C hw lint` clean):
+`make -C hw rx_symbol`: 127 packets × 2 passes, 326 661 edges, 0 mismatches;
+`make -C hw rx_data`: 58 runs, 590 038 cycles, 0 mismatches.
+
+**Mutants** (each on a private copy of `hw/`; each fails `make -C hw rx_symbol`), in the
+module: the rounding term 2^down (166 186 mismatches); the shift by down − 1 (196 784);
+the term subtracted (196 991); the clip at MAX − 1 (45 781); the comparison against
+2·MAX (12 253); the sign inverted (105 930); the one's complement for the negation
+(55 112). At the instances: the sign of value 5 − i (52 365); the magnitude of value
+5 − i (137 988); `cur_down` + 1 (70 447). Ten of ten.
+
+**Not shown here:** what it does to timing; runs `HL` go to `silicon_probe.md`.

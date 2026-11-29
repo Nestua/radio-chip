@@ -150,6 +150,13 @@ module rx_channel
     logic                      s2_v, s2_p1;
     logic [5:0]                s2_k;
     logic signed [HS_BITS-1:0] s2_re, s2_im;
+    // The two squares of |Hs|², each a module the synthesis tool maps by itself
+    // (lib/smul_alone.sv, ADR 0011): exact in 2·HS_BITS bits.
+    wire signed [2*HS_BITS-1:0] sq_re_w, sq_im_w;
+    smul_alone #(.AW(HS_BITS), .BW(HS_BITS)) u_sq_re (.a(s2_re), .b(s2_re), .y(sq_re_w));
+    smul_alone #(.AW(HS_BITS), .BW(HS_BITS)) u_sq_im (.a(s2_im), .b(s2_im), .y(sq_im_w));
+    logic sq_unused;   // a square's two top bits are zero (G0: ≤ 2^32)
+    assign sq_unused = &{1'b0, sq_re_w[2*HS_BITS-1:FULL_BITS], sq_im_w[2*HS_BITS-1:FULL_BITS]};
     logic                      s3_v, s3_p1;
     logic [5:0]                s3_k;
     logic [FULL_BITS-1:0]      s3_pr, s3_pi;
@@ -277,8 +284,8 @@ module rx_channel
             s3_v  <= s2_v;
             s3_p1 <= s2_p1;
             s3_k  <= s2_k;
-            s3_pr <= FULL_BITS'(s2_re * s2_re);   // ≤ 2^32 (G0)
-            s3_pi <= FULL_BITS'(s2_im * s2_im);
+            s3_pr <= FULL_BITS'(sq_re_w);   // ≤ 2^32 (G0)
+            s3_pi <= FULL_BITS'(sq_im_w);
             s4_v    <= s3_v;
             s4_p1   <= s3_p1;
             s4_k    <= s3_k;
