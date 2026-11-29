@@ -407,12 +407,12 @@ module rx_symbol
     end
 
     // The scale and the clip: (|m|·q + 2^(down−1)) >> down, at most SOFT_MAX.
-    function automatic logic [SOFT_BITS-2:0] clip(input logic [MG-1:0] mag,
-                                                 input logic [4:0] down);
-        logic [MG:0] r;
-        r = ((MG+1)'(mag) + ((MG+1)'(1) << (down - 5'd1))) >> down;
-        clip = r > (MG+1)'(SOFT_MAX) ? (SOFT_BITS-1)'(SOFT_MAX) : r[SOFT_BITS-2:0];
-    endfunction
+    // Each of the six in a module of its own (lib/shclip_alone.sv, ADR 0011), its sign with it.
+    logic signed [SOFT_BITS-1:0] r7_w [6];
+    for (genvar gi = 0; gi < 6; gi++) begin : g_clip
+        shclip_alone #(.W(MG), .MAX(SOFT_MAX), .OUT_W(SOFT_BITS)) u_c (
+            .mag(r6_mag[gi]), .down(cur_down), .neg(r6_neg[gi]), .y(r7_w[gi]));
+    end
 
     always_ff @(posedge clk) begin
         // r1
@@ -470,11 +470,7 @@ module rx_symbol
         end
         r6_j <= r5_j;
         // r7
-        for (int i = 0; i < 6; i++) begin
-            logic [SOFT_BITS-2:0] c;
-            c = clip(r6_mag[i], cur_down);
-            soft_v[i] <= r6_neg[i] ? -SOFT_BITS'(c) : SOFT_BITS'(c);
-        end
+        for (int i = 0; i < 6; i++) soft_v[i] <= r7_w[i];
         soft_j    <= r6_j;
         soft_last <= r6_j == 6'd47;
         soft_mod  <= cur_mod;

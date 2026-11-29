@@ -1090,3 +1090,60 @@ constraints are `orfs_block.sh`'s placeholder alone. The slack by kind of path i
 short after placement" of `rx_front.md` (2026-11-28, S·d*) and of `smul_alone.sv`'s
 header is `HD1`'s estimate after placement (`probe_run.sh status`: −1.16, −0.64 after
 the clock tree, −1.26 after global routing, −0.73 ns final), not written in that entry.
+
+## 2026-11-29 · probe · `rx_handoff` with `rx_data`: without the repair's buffers, and with every product mapped by itself
+
+Two sets of runs the entry above left open, the same set-up (ten macros,
+`HOLD_SLACK_MARGIN = 0.1`, 160 MHz, the typical corner), up to six runs at once on the
+server's 32 threads, 4.5 to 5 h each. Kept in `/data/radio-chip/asic-{HK1,HK4,HJ1,HJ3,HJ4,HJ5}-keep`.
+
+- `HK1`, `HK4`: be01b00 (`src-ho5`), as `HH1` and `HH4`, with
+  `SETUP_MOVE_SEQUENCE = unbuffer,sizeup,swap,clone,split`.
+- `HJ1`, `HJ3`, `HJ4`, `HJ5`: every remaining product of the data path and of `rx_handoff`
+  in a module of its own (ADR 0011; the RTL of this branch before `shclip_alone`,
+  `src-ho6`, the six changed files' md5 equal to the tree's), the repair as the flow has it.
+
+| Run | Seed | Worst slack, flip-flop to flip-flop | its path | `rebuffer` cells on it | Failing endpoints | Flip-flop to output | Worst hold | After global routing |
+|---|---|---|---|---|---|---|---|---|
+| `HK1` | 1 | **+0.09 ns** | `cur_down` → `soft_v[19]` (`rx_symbol`) | 0 | 0 | +0.45 | +0.17 | −0.47 |
+| `HK4` | 4 | **+0.19 ns** | history macro → `s2_re[16]` (`rx_handoff`) | 0 | 0 | +0.42 | +0.05 | −0.40 |
+| `HJ1` | 1 | **+0.18 ns** | history macro → `s2_re[14]` | 1 | 0 | +0.57 | +0.02 | −0.12 |
+| `HJ3` | 3 | **+0.10 ns** | `cur_down` → `soft_v[23]` | 3 | 0 | +0.45 | +0.02 | −0.21 |
+| `HJ4` | 4 | **+0.25 ns** | history macro → `s2_im[14]` | 1 | 0 | +0.28 | **−0.008** | −0.11 |
+| `HJ5` | 5 | **+0.19 ns** | history macro → `s2_im[15]` | 0 | 0 | +0.47 | **−0.044** | −0.28 |
+
+**What the runs say**
+- **A correction to the entry above.** It said that without its chain each of `HH`'s worst
+  paths would have 2 ns and more to spare. That was a subtraction, and `HK1` shows it
+  wrong for the soft pass: with no buffer inserted, `cur_down` → `soft_v` is 44 cells of
+  logic and 6.02 ns, +0.09 ns (13 `o21ai`, 5 `a21oi`, 4 `a221oi`: a ripple chain). The
+  soft pass's rounding add, shift and clip is slow as mapped; in `HH` the listed path was
+  another branch of the same cone, padded by the chain to about the same arrival. What
+  the chains cost is the difference of the runs, not the chain's delay: seed 1 +0.03 →
+  +0.09 ns, seed 4 +0.01 → +0.19 ns.
+- **With every product mapped by itself all four seeds close with more margin**: +0.10 to
+  +0.25 ns against +0.01 to +0.09 ns (`HH`), and the estimate after global routing is
+  −0.11 to −0.28 ns against −0.29 to −0.45. The repair inserted 612 to 692 buffers
+  against 1102 (`HH4`), and the worst paths carry 0 to 3 `rebuffer` cells against 31 to
+  45: the chains did not form. This is the first set of this probe in which the worst
+  path is the same kind in three seeds of four and is not an operator: the history
+  macro's read (its clock-to-output, then `rx_handoff`'s `s1`/`s2` sums through
+  `add_alone`), +0.18 to +0.25 ns. The soft pass is the worst of `HJ3` (+0.10) and
+  within +0.29 to +0.35 in the others.
+- **Hold fails in two of the four**: `HJ4` −0.008 ns at `rx_deint`'s bank 1 data input
+  (`A_DIN[5]`), `HJ5` −0.044 ns at the gain store's write address (`A_ADDR[2]`), 1 and 2
+  endpoints; `HJ1` and `HJ3` hold by 0.02 ns. All at macro pins. The repair after global
+  routing left `HJ5`'s endpoint at +0.107 ns by its estimate (the margin asked is 0.1);
+  after detailed routing it is −0.044: the estimate was 0.15 ns optimistic there. So a
+  margin of 0.1 ns does not cover this design's macro pins on every seed. In `HH` and `HK`
+  the worst hold was +0.05 to +0.17 ns, so 0.1 was near its edge there too.
+- Cost of the modules: 3.80 to 3.81 mm² against 3.68 to 3.69 (+3 %), the power estimate
+  476 to 478 mW against 402 to 409 (ranks only), 16 260 flip-flops against 16 251. The
+  nine more are not explained (no register was added in the RTL; the gates are bit-exact).
+- Other violations, none of timing: fanout 24 to 33, capacitance 3 to 12, slew 0 to 1.
+
+**Not shown.** One corner; no sign-off; seed 2; where the nine flip-flops come from;
+whether the chains' absence in `HJ` is the modules' doing or chance over four seeds.
+**Open, started 2026-11-29:** the soft pass's round, shift and clip in a module of its own
+(`hw/rtl/lib/shclip_alone.sv`; `rx_symbol.md`, this date) and `HOLD_SLACK_MARGIN = 0.2`,
+seeds 1, 3, 4, 5 as `HL1`, `HL3`, `HL4`, `HL5` (`src-ho7`).

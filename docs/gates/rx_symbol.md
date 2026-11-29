@@ -285,3 +285,25 @@ bind that bit. A lint-only one (`r3_tlo` taking `r3_thi_w`, `r3_tlo_w` unused) w
 simulated.
 
 **Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.
+
+## 2026-11-29 · G3 · the soft pass's round, shift and clip, each of the six mapped by itself (ADR 0011)
+
+For the silicon probe (`silicon_probe.md`, this date, runs `HK1` and `HJ3`: `cur_down` →
+`soft_v` was 44 cells and 6.0 ns with no repair buffer on it, +0.09 ns at 160 MHz). No
+change of function, model, schedule or vectors: the function `clip` and the sign behind it
+are six instances of the new `hw/rtl/lib/shclip_alone.sv`
+(`y = ± min((mag + 2^(down−1)) >> down, MAX)`, the sum in 37 bits as before, kept as a
+module through synthesis). `hw/Makefile` and the probe's file lists name it.
+
+**Gates** (working tree on 02b07a9 plus this change; `make -C hw lint` clean):
+`make -C hw rx_symbol`: 127 packets × 2 passes, 326 661 edges, 0 mismatches;
+`make -C hw rx_data`: 58 runs, 590 038 cycles, 0 mismatches.
+
+**Mutants** (each on a private copy of `hw/`; each fails `make -C hw rx_symbol`), in the
+module: the rounding term 2^down (166 186 mismatches); the shift by down − 1 (196 784);
+the term subtracted (196 991); the clip at MAX − 1 (45 781); the comparison against
+2·MAX (12 253); the sign inverted (105 930); the one's complement for the negation
+(55 112). At the instances: the sign of value 5 − i (52 365); the magnitude of value
+5 − i (137 988); `cur_down` + 1 (70 447). Ten of ten.
+
+**Not shown here:** what it does to timing; runs `HL` go to `silicon_probe.md`.
