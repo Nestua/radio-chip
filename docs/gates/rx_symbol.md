@@ -295,7 +295,7 @@ are six instances of the new `hw/rtl/lib/shclip_alone.sv`
 (`y = ± min((mag + 2^(down−1)) >> down, MAX)`, the sum in 37 bits as before, kept as a
 module through synthesis). `hw/Makefile` and the probe's file lists name it.
 
-**Gates** (working tree on 02b07a9 plus this change; `make -C hw lint` clean):
+**Gates** (working tree on b1dc44e plus this change; `make -C hw lint` clean):
 `make -C hw rx_symbol`: 127 packets × 2 passes, 326 661 edges, 0 mismatches;
 `make -C hw rx_data`: 58 runs, 590 038 cycles, 0 mismatches.
 
