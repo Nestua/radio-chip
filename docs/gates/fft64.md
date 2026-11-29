@@ -303,8 +303,9 @@ the twiddle one stage ahead, with no change of latency.
 Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
 `*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
 itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
-modules once (`ALONE`) for every block that uses them. Working tree on b1533bf plus the
-sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf (the
+branch of PR #104 before its squash into 5021747; `hw/` equal to it but for one comment
+line) plus the sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
 
 `fft64`: in the two stages that multiply (4 and 5) the four products of w·b (12 × 16
 signed) are `smul_alone`; their difference and sum stay in the stage's body. The

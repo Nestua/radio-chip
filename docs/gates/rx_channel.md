@@ -259,8 +259,9 @@ synthesis). Nothing else changed: no latency, no width. At branch commit 8f9cbb8
 Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
 `*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
 itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
-modules once (`ALONE`) for every block that uses them. Working tree on b1533bf plus the
-sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf (the
+branch of PR #104 before its squash into 5021747; `hw/` equal to it but for one comment
+line) plus the sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
 
 `rx_channel`: `s2_re²` and `s2_im²` (18 × 18 signed) are `smul_alone`, exact in 36
 bits; the register takes the low 34 as before (G0: at most 2^32).

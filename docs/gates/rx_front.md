@@ -4700,8 +4700,9 @@ set-up of `HE1` to `HE3`) were started on the server with this tree; their resul
 Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
 `*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
 itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
-modules once (`ALONE`) for every block that uses them. Working tree on b1533bf plus the
-sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf (the
+branch of PR #104 before its squash into 5021747; `hw/` equal to it but for one comment
+line) plus the sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
 
 `rx_handoff`: the rotator's four products (`u_m_rc`, `u_m_is`, `u_m_rs`, `u_m_ic`,
 13 × 11 signed) are `smul_alone`. `dc_estimate`: the two squares of |d|² (`u_dq_re`,

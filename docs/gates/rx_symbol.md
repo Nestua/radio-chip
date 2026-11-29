@@ -264,8 +264,9 @@ more (64 743); the module's difference as `b − a` (70 393). A fifth, `u_rv_im`
 Under ADR 0011 (the founder, 2026-11-29: wide adds and products as instances of the
 `*_alone` modules of `hw/rtl/lib/`, so that the open flow's synthesis maps each by
 itself). No change of function, model, schedule or vectors. `hw/Makefile` names the four
-modules once (`ALONE`) for every block that uses them. Working tree on b1533bf plus the
-sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
+modules once (`ALONE`) for every block that uses them. Working tree on b1533bf (the
+branch of PR #104 before its squash into 5021747; `hw/` equal to it but for one comment
+line) plus the sweep; `make -C hw lint` clean. Mutants each on a private copy of `hw/`.
 
 `rx_symbol`: the four products of Z·Hs* (`u_p2_*`, 16 × 18 signed) and the rotation's
 four (`u_r3_rr` … `u_r3_ir`, 17 × 11 signed) are `smul_alone`; the two thresholds g·κ
@@ -288,12 +289,15 @@ simulated.
 
 ## 2026-11-29 · G3 · the soft pass's round, shift and clip, each of the six mapped by itself (ADR 0011)
 
-For the silicon probe (`silicon_probe.md`, this date, runs `HK1` and `HJ3`: `cur_down` →
-`soft_v` was 44 cells and 6.0 ns with no repair buffer on it, +0.09 ns at 160 MHz). No
+For the silicon probe (`silicon_probe.md`, this date, run `HK1`: `cur_down` →
+`soft_v` was 44 cells and 6.0 ns with no repair buffer on it, +0.09 ns at 160 MHz; it
+is `HJ3`'s worst path too, +0.10 ns). No
 change of function, model, schedule or vectors: the function `clip` and the sign behind it
 are six instances of the new `hw/rtl/lib/shclip_alone.sv`
-(`y = ± min((mag + 2^(down−1)) >> down, MAX)`, the sum in 37 bits as before, kept as a
-module through synthesis). `hw/Makefile` and the probe's file lists name it.
+(`y = ± min((mag + 2^(down−1)) >> down, 2^(OUT_W−1) − 1)`, the sum in 37 bits as before,
+kept as a module through synthesis; its parameters are widths only, and `rx_symbol`
+stops elaboration if the package's `SOFT_MAX` is not that clip). `hw/Makefile`,
+`blocks.sh` and `rx_data_sram.mk` name it; `rx_handoff_data.mk` with `HL`'s config.
 
 **Gates** (working tree on b1dc44e plus this change; `make -C hw lint` clean):
 `make -C hw rx_symbol`: 127 packets × 2 passes, 326 661 edges, 0 mismatches;

@@ -409,8 +409,11 @@ module rx_symbol
     // The scale and the clip: (|m|·q + 2^(down−1)) >> down, at most SOFT_MAX.
     // Each of the six in a module of its own (lib/shclip_alone.sv, ADR 0011), its sign with it.
     logic signed [SOFT_BITS-1:0] r7_w [6];
+    if (SOFT_MAX != (1 << (SOFT_BITS - 1)) - 1) begin : g_soft_max
+        $error("shclip_alone clips at 2^(SOFT_BITS-1) - 1, the package's SOFT_MAX is another");
+    end
     for (genvar gi = 0; gi < 6; gi++) begin : g_clip
-        shclip_alone #(.W(MG), .MAX(SOFT_MAX), .OUT_W(SOFT_BITS)) u_c (
+        shclip_alone #(.W(MG), .OUT_W(SOFT_BITS)) u_c (
             .mag(r6_mag[gi]), .down(cur_down), .neg(r6_neg[gi]), .y(r7_w[gi]));
     end
 
