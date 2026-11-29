@@ -69,16 +69,16 @@ module nco
         y2_im <= y1_im;
     end
 
-    // ---- stage 3: complex product (exact). Operands sign-extended to PW first, so the
-    // products do not depend on a tool's handling of cast-widened multiplies.
-    logic signed [PW-1:0] yr, yi, cc, ss, p3_re, p3_im;
-    assign yr = PW'(y2_re);
-    assign yi = PW'(y2_im);
-    assign cc = PW'(c2);
-    assign ss = PW'(s2);
+    // ---- stage 3: complex product (exact). Each of the four products in a module of its
+    // own (lib/smul_alone.sv, ADR 0011), exact in PW bits; their sum and difference here.
+    logic signed [PW-1:0] m_rc, m_is, m_rs, m_ic, p3_re, p3_im;
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_rc (.a(y2_re), .b(c2), .y(m_rc));
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_is (.a(y2_im), .b(s2), .y(m_is));
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_rs (.a(y2_re), .b(s2), .y(m_rs));
+    smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_ic (.a(y2_im), .b(c2), .y(m_ic));
     always_ff @(posedge clk) begin
-        p3_re <= yr * cc - yi * ss;
-        p3_im <= yr * ss + yi * cc;
+        p3_re <= m_rc - m_is;
+        p3_im <= m_rs + m_ic;
     end
 
     // ---- stage 4: narrow to Z bits

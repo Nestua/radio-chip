@@ -4718,3 +4718,49 @@ the six configurations, 0 mismatches; `make -C hw handoff_forced`: 240 cases, 0 
 not simulated.
 
 **Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.
+
+## 2026-11-29 · G3 · the receiver front's products, each mapped by itself (ADR 0011)
+
+Under ADR 0011 (accepted 2026-11-29): every product of the front whose narrower operand
+is 8 bits or more is an instance of `hw/rtl/lib/smul_alone.sv` or `mul_alone.sv`. No
+change of function, model, schedule or vectors. Working tree on 2ecc867 plus the sweep;
+`make -C hw lint` clean. `hw/Makefile` names the modules (`ALONE`) for the front's targets.
+
+- `nco`: the rotation's four products (13 × 11 signed); their sum and difference stay.
+- `det_a`: the sixteen products of stage 1 (D × D signed, exact in 2D bits and
+  sign-extended where they are summed; the function `mul` is gone), the two squares of
+  C and P1·P2 (unsigned). `THETA_NUM · pp` is a product by a constant and stays.
+- `ltf_corr`, `ltf_corr1`: the 4 · SLOTS products of a sum by a tap, in a generate loop.
+- `rx_search`: the two squares of |c|².
+- `rx_decide`: the six squares of the tail's sums and the two of the energy; `en ·
+  LTF_TAP_ENERGY` is a product by a constant and stays.
+
+**Gates** (0 mismatches each): `make -C hw nco` (8554 outputs), `ltf_corr` (9517
+outputs), `det` (18 943 samples), `latch`, `search`, `search_alone`, `decide`,
+`decide_t1` (240 candidates, both widths), `front` (78 810 samples, both configurations),
+`handoff` (the six configurations); `handoff_forced`: 240 cases, 0 differ.
+
+**Mutants** (each on a private copy of `hw/`):
+- `make -C hw nco` fails on `u_m_rc` with `s2` (8199 mismatches), `u_m_ic` with `y2_re`
+  (7869), `p3_re` as a sum (6881), `p3_im` as a difference (8430).
+- `make -C hw det` fails on `u_m_kr_xr` with `x_im` (8813), `u_m_oi_qr` with `o_re`
+  (7248), `u_m_kr_kr` with `k_im` (5081), `u_m_qi_qi` with `q_re` (5141), `a_im1` as a sum
+  (9570), `u_sq_re` with `c_im` (7510), `u_pp` as P1² (1205). **One passes:** `so1` summed
+  in 2D bits before its extension (0 mismatches). It differs only when both components of
+  a sample are −2^(D−1), the one case in which the sum of the squares needs bit 2D; the
+  vectors hold no such sample. Not an equivalent mutant; the gate does not bind that case.
+- `make -C hw ltf_corr` fails on `u_ra` with the other tap (9498), `u_ia` with the other
+  tap (9502), `u_ib` with its sum negated (9500).
+- `make -C hw search_alone` fails on `u_sq_re` with `c_im` (5474), `u_sq_im` with `c_re`
+  (4822).
+- `make -C hw decide` fails on `ltf_corr1`'s `u_ra` and `u_rb` with the other tap (342,
+  296), its `u_ia` with the sum negated (169), `rx_decide`'s `u_qa_re` with `ta_im` (306),
+  `u_qb_im` with `tb_re` (306), `u_qs_re` with `ts_im` (68), `u_ez_re` with `z_im` (305),
+  the energy as a difference (1531). The gate `decide_t1` passes these of `rx_decide` and
+  `ltf_corr1`'s first (run by mistake against it first): it compares T1's words, not the
+  tail's sums; they are `decide`'s.
+- Three that made a wire unused did not pass lint and were rerun in the forms above.
+
+**Not shown here:** what it does to timing; the front has not been through the open flow
+since (`silicon_probe.md`). The front's wide adds are not swept: the ADR keeps an add
+behind products in the body until a probe shows it failing.
