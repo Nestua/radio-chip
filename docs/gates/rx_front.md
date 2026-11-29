@@ -4633,3 +4633,64 @@ the fork's scratch, not in the repository.)
 - The deadline's cut (unreachable from the search; no input).
 - Resets in the middle of a decision (gate `decide` has them on the chain's values).
 - The sums and phase words on this bench (the history is not a frame).
+
+## 2026-11-28 · G3 · `rx_handoff`: the adds behind the history's read, each mapped by itself
+
+For the silicon probe (`silicon_probe.md`, this date: with the history as the PDK's
+512 × 32 SRAM macro `rx_handoff` alone missed 160 MHz by 0.96 ns, the macro's 3.9 ns read
+followed in the same cycle by the offset's sums and by the replay's subtraction). No change
+of function, model, schedule or vectors: the four adds `s1/s2 += w` and the two
+subtractions `y0 = w − dc` are now instances of `hw/rtl/lib/add_alone.sv` (the subtraction
+as an add of `−dc`, which is registered long before the word; the same 13 bits), as
+`rx_channel`'s adds are since 2026-11-27. `hw/Makefile` lists `add_alone.sv` for the two
+gates.
+
+**Gates** (working tree on e87bec3 plus this change): `make -C hw handoff`: the six
+configurations, 0 mismatches (R = 8, W = 12: 53 segments, 9 000 080 cycles, 645 277 beats);
+`make -C hw handoff_forced`: 240 cases, 0 differ; `make -C hw lint` clean.
+
+**Mutants** (each fails `make -C hw handoff`, R = 8, W = 12; restored by copy and the gate
+rerun, 0 mismatches): `u_s1_re`'s operand `w_im` for `w_re` (430 723 mismatches); `ndc_re`
+without its sign (422 323); `u_s2_im` adding to `s1_im` (433 417). A fourth, `u_y0_im`
+taking `ndc_re`, does not pass lint (`ndc_im` unused) and so was not simulated.
+
+## 2026-11-28 · G3 · `dc_estimate`: the four products of S·d*, each mapped by itself
+
+For the silicon probe (`silicon_probe.md`, this date: inside the flattened `rx_handoff`
+with `rx_data` the paths into `m_ri`, `m_rr`, `m_ir` and `m_ii` were 1.16 ns short of
+160 MHz after placement, where `rx_handoff` alone closes on them by 0.26 ns). No change of
+function, model, schedule or vectors: the four 31 × 13 signed products are instances of
+the new `hw/rtl/lib/smul_alone.sv` (`y = a · b`, signed, exact in 44 bits, kept as a
+module through synthesis), sign-extended to the numerator's 45 bits as before.
+`hw/Makefile` lists it wherever `dc_estimate.sv` is.
+
+**Gates** (working tree on cb1191a plus this change): `make -C hw dc_estimate`: 1736
+vectors, 0 mismatches; `make -C hw handoff`: the six configurations, 0 mismatches;
+`make -C hw handoff_forced`: 240 cases, 0 differ; `make -C hw lint` clean.
+
+**Mutants** (each fails `make -C hw dc_estimate`; restored by copy and the gate rerun, 0
+mismatches): `u_m_ri` with `d_re` for `d_im` (2704 mismatches); `u_m_ii` with `ss_re` for
+`ss_im` (2642); `smul_alone` taking `a` as unsigned (3253).
+
+## 2026-11-28 · G3 · `dc_estimate`: the four products of e·Σ₁, each mapped by itself
+
+For the silicon probe (`silicon_probe.md`, this date, the entry on `rx_handoff` with
+`rx_data`: with the four products of S·d* mapped by themselves the worst path of all three
+seeds ends at `pe_im[29]`, −0.05, +0.16 and +0.19 ns at 160 MHz). No change of function,
+model, schedule or vectors: the four 11 × 18 signed products of `pe = e · Σ₁` are instances
+of `hw/rtl/lib/smul_alone.sv` (exact in 29 bits), and `pe_re`, `pe_im` are their
+difference and sum in 30 bits as before. Two products and an add are still one cycle.
+
+**Gates** (working tree on e16278c plus this change): `make -C hw dc_estimate`: 1736
+vectors, 0 mismatches; `make -C hw handoff`: the six configurations, 0 mismatches (R = 8,
+W = 12: 53 segments, 9 000 080 cycles, 645 277 beats); `make -C hw handoff_forced`: 240
+cases, 0 differ; `make -C hw lint` clean.
+
+**Mutants** (each on a private copy of `hw/`, each fails `make -C hw dc_estimate`):
+`u_e_rr` with `s1_im` for `s1_re` (3848 mismatches); `u_e_ir` with `e_re` for `e_im`
+(3768); `pe_im` as a difference (3769). A fourth, `pe_re` taking `e_ri_w` for `e_ii_w`,
+does not pass lint (`e_ii_w` unused) and so was not simulated.
+
+**Not shown here:** whether it closes the path. Runs `HF1` to `HF3` (seeds 1 to 3, the
+set-up of `HE1` to `HE3`) were started on the server with this tree; their result goes to
+`silicon_probe.md`.

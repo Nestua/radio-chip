@@ -358,6 +358,7 @@ module rx_handoff
     logic                    w_v, w_second;
     logic signed [X_W-1:0]   w_re, w_im;
     logic signed [S_W-1:0]   s1_re, s1_im, s2_re, s2_im;
+    wire signed [S_W-1:0]    s1n_re, s1n_im, s2n_re, s2n_im;
     assign w_re = signed'(rd_word[2*X_W-1:X_W]);
     assign w_im = signed'(rd_word[X_W-1:0]);
     always_ff @(posedge clk) begin
@@ -371,13 +372,20 @@ module rx_handoff
             s2_re <= '0;
             s2_im <= '0;
         end else if (w_v && !w_second) begin
-            s1_re <= s1_re + S_W'(w_re);
-            s1_im <= s1_im + S_W'(w_im);
+            s1_re <= s1n_re;
+            s1_im <= s1n_im;
         end else if (w_v) begin
-            s2_re <= s2_re + S_W'(w_re);
-            s2_im <= s2_im + S_W'(w_im);
+            s2_re <= s2n_re;
+            s2_im <= s2n_im;
         end
     end
+    // Each add is behind the history's read in the same cycle (an SRAM macro's read is most
+    // of a cycle on 130 nm), so each is a module the synthesis tool maps by itself
+    // (lib/add_alone.sv), as rx_channel's are; so is the replay's subtraction below.
+    add_alone #(.W(S_W)) u_s1_re (.a(s1_re), .b(S_W'(w_re)), .y(s1n_re));
+    add_alone #(.W(S_W)) u_s1_im (.a(s1_im), .b(S_W'(w_im)), .y(s1n_im));
+    add_alone #(.W(S_W)) u_s2_re (.a(s2_re), .b(S_W'(w_re)), .y(s2n_re));
+    add_alone #(.W(S_W)) u_s2_im (.a(s2_im), .b(S_W'(w_im)), .y(s2n_im));
 
     // The offset from the sums (dc_estimate.sv): started when both are registered, in
     // t + 130; registered 17 cycles later, in EST_LEN.
@@ -394,14 +402,18 @@ module rx_handoff
     localparam int DROP = Q - 1;                      // Y + Q − 1 down to Y bits
     logic                     v0, v1, v2, v3, v4, f0, f1, f2, f3, f4;
     logic [P-1:0]             ph0;
-    logic signed [Y_BITS-1:0] y0_re, y0_im, y1_re, y1_im, y2_re, y2_im, z_re, z_im, n_re, n_im;
+    wire signed [Y_BITS-1:0]  y0_re, y0_im;
+    logic signed [Y_BITS-1:0] y1_re, y1_im, y2_re, y2_im, z_re, z_im, n_re, n_im;
     logic [1:0]               q1;
     logic [L-3:0]             r1;
     logic signed [Q-1:0]      c2, s2, tc, ts;
     logic signed [PW-1:0]     yr, yi, cc, ss, p3_re, p3_im;
     // The word less the offset: two 12-bit values, no saturation.
-    assign y0_re = Y_BITS'(w_re) - Y_BITS'(dc_re);
-    assign y0_im = Y_BITS'(w_im) - Y_BITS'(dc_im);
+    // (As an add of the offset's negative, which is ready before the word: the same 13 bits.)
+    wire signed [Y_BITS-1:0] ndc_re = -Y_BITS'(dc_re);
+    wire signed [Y_BITS-1:0] ndc_im = -Y_BITS'(dc_im);
+    add_alone #(.W(Y_BITS)) u_y0_re (.a(Y_BITS'(w_re)), .b(ndc_re), .y(y0_re));
+    add_alone #(.W(Y_BITS)) u_y0_im (.a(Y_BITS'(w_im)), .b(ndc_im), .y(y0_im));
     assign tc = nco_cos(int'(r1));
     assign ts = nco_sin(int'(r1));
     assign yr = PW'(y2_re);

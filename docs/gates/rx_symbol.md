@@ -235,3 +235,26 @@ instances. Nothing else changed: no latency, no width. At branch commit 8f9cbb8:
 - `absmul_alone`: `~m` for `−m` (the magnitude one short for a negative value);
 - `absmul_alone`: `q >> 1` for `q`;
 - `rx_symbol`: the six instances fed `r5_m` in reverse order.
+
+## 2026-11-29 · G3 · the rotation's sums and their narrowing, each mapped by itself
+
+For the silicon probe (`silicon_probe.md`, this date, second entry: inside the flattened
+`rx_handoff` with `rx_data` the path `r3_ii` → `r4_re` missed 160 MHz in two placement
+seeds of five, about 35 cells and 6.2 ns with no repair buffer on it). No change of
+function, model, schedule or vectors: `rr − ii` and `ri + ir` with their `round_sat` to U
+bits are two instances of the new `hw/rtl/lib/addround_alone.sv` (`round_sat(a ± b)`, the
+sum modulo 2^W as before, kept as a module through synthesis). `hw/Makefile`,
+`tools/syn/ihp_sg13g2/blocks.sh` and `rx_data_sram.mk` list it beside `rx_symbol.sv`.
+
+**Gates** (working tree on d34f836 plus this change): `make -C hw rx_symbol`: 127 packets
+× 2 passes, 40 462 soft subcarriers, 326 661 edges, 0 mismatches; `make -C hw rx_data`: 58
+runs, 590 038 cycles, 189 793 beats, 0 mismatches; `make -C hw lint` clean.
+
+**Mutants** (each on a private copy of `hw/`, each fails `make -C hw rx_symbol`): `u_rv_re`
+as a sum (65 832 mismatches); `u_rv_im` as a difference (64 150); the module's shift one
+more (64 743); the module's difference as `b − a` (70 393). A fifth, `u_rv_im` taking
+`r3_rr` for `r3_ir`, does not pass lint (`r3_ir` unused) and so was not simulated.
+
+**Not shown here:** whether it closes the path. Runs `HH1`, `HH3`, `HH4`, `HH5` (seeds 1,
+3, 4, 5) were started on the server with this tree; their result goes to
+`silicon_probe.md`.
