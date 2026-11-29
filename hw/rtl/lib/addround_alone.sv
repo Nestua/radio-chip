@@ -4,7 +4,7 @@
 // in one cycle (the sum, then the rounding's increment) and the saturation behind them.
 // Measured through the open flow (yosys with ABC, IHP SG13G2; docs/gates/silicon_probe.md,
 // 2026-11-29): rx_symbol's rotation, r3 → r4, inside the flattened rx_handoff with rx_data
-// was about 30 cells and 6.2 ns with no repair buffer on it, and missed 160 MHz in two
+// was about 35 cells and 6.2 ns with no repair buffer on it, and missed 160 MHz in two
 // placement seeds of five.
 // No function of its own: y = round_sat(a ± b) with the sum modulo 2^W, as the caller had
 // it. A tool that does not know the attribute ignores it.

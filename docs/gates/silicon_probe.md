@@ -888,7 +888,7 @@ with macros (it cost nothing here); the founder's call with the next run of `rx_
 The block above `rx_data` in the receiver is `rx_handoff` (with `dc_estimate`); the two
 were run through the open flow, first `rx_handoff` alone, then both joined at their ports.
 Two changes of RTL came out of it, neither of function, model, schedule or vectors; their
-gates and mutants are in `rx_front.md` (this date, two entries).
+gates and mutants are in `rx_front.md` (this date, the entries on `rx_handoff`'s history and on S·d*).
 
 **What was run.** The image, platform, corner (typical), clock (6.25 ns), 40 % utilisation
 and density 0.60 of the entries above; `HOLD_SLACK_MARGIN = 0.1` in every run here; every
@@ -1054,8 +1054,17 @@ The runs the entry above left open: be01b00 (`rx_symbol`'s `v_re`, `v_im` throug
   `cur_down` → `soft_v`, 64 to 69 output pins and 5.98 to 6.08 ns; `HH3`'s is the product
   Z·Hs* (`pq_hre` → `p2_rr`, 67 pins). Neither was touched by the change; the flattened
   design was mapped anew. So the pattern of the entries above holds: one operator taken
-  out, another comes up. Whether the two are slow by their mapping or by the repair's
-  buffers was not read here.
+  out, another comes up.
+- **These four worst paths are the repair's buffers, not slow logic.** Each carries a
+  chain of `rebuffer` cells (`buf_1`) in series: 45, 31, 38 and 37 of them, 3.23, 2.22,
+  2.82 and 2.71 ns of the path's delay (`tools/syn/path_cells.sh`, the first path of
+  `paths_6_final.out`; `HH4`'s `5_1_grt.log`: the repair after global routing inserted
+  1102 buffers). In `HH4` the chain's cells sit within
+  about 10 µm of one another (`6_final.def`), so it bridges no distance. Without the
+  chain each path would have 2 ns and more to spare. The same chains made `HF3` fail
+  (entry of this date above); here they end at or just above zero. So the worst slack of
+  these runs measures where the repair stopped, not the logic, and it is not known that
+  it always stops above zero.
 - Next behind them: `fft64`'s stage (+0.12 to +0.20 ns), the decoder's compare-select
   (+0.26 to +0.33), the history macro's read in `rx_handoff` (+0.21 to +0.31),
   `rx_symbol`'s `r4_re` → `r5_m` (+0.21, +0.35), `dc_estimate`'s `pe_im` (+0.28, +0.32).
@@ -1064,6 +1073,20 @@ The runs the entry above left open: be01b00 (`rx_symbol`'s `v_re`, `v_im` throug
   The power estimate (404 to 409 mW) ranks only.
 
 **Not shown.** One corner; no sign-off; seed 2 at this commit; a margin of 0.01 ns is no
-margin for another corner. **Open, started 2026-11-29:** every remaining product of the
-data path and of `rx_handoff` in a module of its own (ADR 0011, proposed), seeds 1, 3, 4, 5
-as `HJ1`, `HJ3`, `HJ4`, `HJ5`.
+margin for another corner; which step of the flow builds the chains and why (`HG3`
+above, with buffer insertion forbidden in the repair, had no such cell on the paths
+read; one seed, and its next paths were closer). **Open, started 2026-11-29:** every remaining product of the
+data path and of `rx_handoff` in a module of its own (ADR 0011, proposed in PR #103; the
+RTL on the branch `r0-09-operators-alone`, not in this one), seeds 1, 3, 4, 5
+as `HJ1`, `HJ3`, `HJ4`, `HJ5`; and `HH1`, `HH4` again with
+`SETUP_MOVE_SEQUENCE = unbuffer,sizeup,swap,clone,split` (`HK1`, `HK4`), to read the
+margin without the chains.
+
+**Set-up and figures, for the entries from 2026-11-28 on.** The joint runs' `config.mk`
+as run is `tools/syn/ihp_sg13g2/rx_handoff_data.mk` (`HH1`'s; the others differ in the
+seed, in the file list as the RTL grew, and `HG3`, `HK` in `SETUP_MOVE_SEQUENCE`); the
+constraints are `orfs_block.sh`'s placeholder alone. The slack by kind of path is
+`tools/syn/blk_paths.sh`'s, the chains' counts `tools/syn/path_cells.sh`'s. The "1.16 ns
+short after placement" of `rx_front.md` (2026-11-28, S·d*) and of `smul_alone.sv`'s
+header is `HD1`'s estimate after placement (`probe_run.sh status`: −1.16, −0.64 after
+the clock tree, −1.26 after global routing, −0.73 ns final), not written in that entry.
