@@ -365,12 +365,15 @@ module rx_symbol
     assign ai  = RW'(r2_aim);
     assign cr2 = RW'(r2_cr);
     assign ci2 = RW'(r2_ci);
-    logic signed [RW-1:0] rot_re, rot_im;
-    assign rot_re = r3_rr - r3_ii;
-    assign rot_im = r3_ri + r3_ir;
+    // The rotation's sums and their narrowing, each a module the synthesis tool maps by
+    // itself (lib/addround_alone.sv): rr − ii and ri + ir, rounded and saturated to U bits.
     logic signed [U-1:0] v_re, v_im;
-    round_sat #(.IN_W(RW), .SHIFT(Q - 1), .OUT_W(U)) u_rv_re (.in(rot_re), .out(v_re));
-    round_sat #(.IN_W(RW), .SHIFT(Q - 1), .OUT_W(U)) u_rv_im (.in(rot_im), .out(v_im));
+    addround_alone #(.W(RW), .SHIFT(Q - 1), .OUT_W(U), .SUB(1'b1)) u_rv_re (
+        .a(r3_rr), .b(r3_ii), .y(v_re)
+    );
+    addround_alone #(.W(RW), .SHIFT(Q - 1), .OUT_W(U), .SUB(1'b0)) u_rv_im (
+        .a(r3_ri), .b(r3_ir), .y(v_im)
+    );
     logic signed [TH-1:0] thi, tlo;
     round_sat #(.IN_W(TW + 1), .SHIFT(KAPPA_FRAC), .OUT_W(TH)) u_thi (.in({1'b0, r3_thi}), .out(thi));
     round_sat #(.IN_W(TW + 1), .SHIFT(KAPPA_FRAC), .OUT_W(TH)) u_tlo (.in({1'b0, r3_tlo}), .out(tlo));
