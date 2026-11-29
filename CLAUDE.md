@@ -100,6 +100,8 @@ MAC model and the Linux driver arrive with the stages that need them (see `ROADM
 - No `initial` blocks, no vendor primitives, no vendor IP (FFT, FIR, DDS are written here).
   FPGA-specific code lives only in `hw/fpga/` wrappers.
 - Memories and clock gating only through wrappers in `hw/rtl/lib/` (added with the first block that needs them).
+- Wide adds and products are instances of the `*_alone` modules in `hw/rtl/lib/`, not expressions in
+  the block's body (ADR 0011 has the widths and the exemptions).
 - Streaming interfaces: `valid`/`ready`, or document why a block never stalls.
 - `make -C hw lint` is clean under `verilator -Wall`; warnings are errors.
 - Each module's header names its golden-model counterpart and its gate target.
