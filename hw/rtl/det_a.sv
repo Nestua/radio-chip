@@ -87,27 +87,40 @@ module det_a
     assign q_re = h_re[DEPTH-LAG-1];
     assign q_im = h_im[DEPTH-LAG-1];
 
-    function automatic logic signed [PR_W-1:0] mul(input logic signed [D-1:0] a,
-                                                   input logic signed [D-1:0] b);
-        logic signed [PR_W-1:0] wa, wb;
-        wa = PR_W'(a);
-        wb = PR_W'(b);
-        return wa * wb;
-    endfunction
+    // Each product in a module of its own (lib/smul_alone.sv, ADR 0011): D x D signed, exact
+    // in 2D bits, sign-extended where they are summed.
+    logic signed [2*D-1:0] m_kr_xr, m_ki_xi, m_ki_xr, m_kr_xi, m_or_qr, m_oi_qi, m_oi_qr, m_or_qi,
+                           m_kr_kr, m_ki_ki, m_xr_xr, m_xi_xi, m_or_or, m_oi_oi, m_qr_qr, m_qi_qi;
+    smul_alone #(.AW(D), .BW(D)) u_m_kr_xr (.a(k_re), .b(x_re), .y(m_kr_xr));
+    smul_alone #(.AW(D), .BW(D)) u_m_ki_xi (.a(k_im), .b(x_im), .y(m_ki_xi));
+    smul_alone #(.AW(D), .BW(D)) u_m_ki_xr (.a(k_im), .b(x_re), .y(m_ki_xr));
+    smul_alone #(.AW(D), .BW(D)) u_m_kr_xi (.a(k_re), .b(x_im), .y(m_kr_xi));
+    smul_alone #(.AW(D), .BW(D)) u_m_or_qr (.a(o_re), .b(q_re), .y(m_or_qr));
+    smul_alone #(.AW(D), .BW(D)) u_m_oi_qi (.a(o_im), .b(q_im), .y(m_oi_qi));
+    smul_alone #(.AW(D), .BW(D)) u_m_oi_qr (.a(o_im), .b(q_re), .y(m_oi_qr));
+    smul_alone #(.AW(D), .BW(D)) u_m_or_qi (.a(o_re), .b(q_im), .y(m_or_qi));
+    smul_alone #(.AW(D), .BW(D)) u_m_kr_kr (.a(k_re), .b(k_re), .y(m_kr_kr));
+    smul_alone #(.AW(D), .BW(D)) u_m_ki_ki (.a(k_im), .b(k_im), .y(m_ki_ki));
+    smul_alone #(.AW(D), .BW(D)) u_m_xr_xr (.a(x_re), .b(x_re), .y(m_xr_xr));
+    smul_alone #(.AW(D), .BW(D)) u_m_xi_xi (.a(x_im), .b(x_im), .y(m_xi_xi));
+    smul_alone #(.AW(D), .BW(D)) u_m_or_or (.a(o_re), .b(o_re), .y(m_or_or));
+    smul_alone #(.AW(D), .BW(D)) u_m_oi_oi (.a(o_im), .b(o_im), .y(m_oi_oi));
+    smul_alone #(.AW(D), .BW(D)) u_m_qr_qr (.a(q_re), .b(q_re), .y(m_qr_qr));
+    smul_alone #(.AW(D), .BW(D)) u_m_qi_qi (.a(q_im), .b(q_im), .y(m_qi_qi));
 
     // ---- stage 1: products, add/subtract/full-window flags
     logic signed [PR_W:0]  a_re1, a_im1, s_re1, s_im1;   // x(k)·conj(x(n)), x(old)·conj(x(old+16))
     logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(old)|², |x(old+16)|²
     logic                  add1, sub1, full1, v1;
     always_ff @(posedge clk) begin
-        a_re1 <= (PR_W+1)'(mul(k_re, x_re)) + (PR_W+1)'(mul(k_im, x_im));
-        a_im1 <= (PR_W+1)'(mul(k_im, x_re)) - (PR_W+1)'(mul(k_re, x_im));
-        s_re1 <= (PR_W+1)'(mul(o_re, q_re)) + (PR_W+1)'(mul(o_im, q_im));
-        s_im1 <= (PR_W+1)'(mul(o_im, q_re)) - (PR_W+1)'(mul(o_re, q_im));
-        ak1   <= PR_W'(mul(k_re, k_re) + mul(k_im, k_im));
-        an1   <= PR_W'(mul(x_re, x_re) + mul(x_im, x_im));
-        so1   <= PR_W'(mul(o_re, o_re) + mul(o_im, o_im));
-        sq1   <= PR_W'(mul(q_re, q_re) + mul(q_im, q_im));
+        a_re1 <= (PR_W+1)'(m_kr_xr) + (PR_W+1)'(m_ki_xi);
+        a_im1 <= (PR_W+1)'(m_ki_xr) - (PR_W+1)'(m_kr_xi);
+        s_re1 <= (PR_W+1)'(m_or_qr) + (PR_W+1)'(m_oi_qi);
+        s_im1 <= (PR_W+1)'(m_oi_qr) - (PR_W+1)'(m_or_qi);
+        ak1   <= PR_W'(m_kr_kr) + PR_W'(m_ki_ki);
+        an1   <= PR_W'(m_xr_xr) + PR_W'(m_xi_xi);
+        so1   <= PR_W'(m_or_or) + PR_W'(m_oi_oi);
+        sq1   <= PR_W'(m_qr_qr) + PR_W'(m_qi_qi);
         add1  <= int'(n) >= LAG;
         sub1  <= int'(n) >= DEPTH;
         full1 <= int'(n) >= DEPTH - 1;
@@ -143,15 +156,12 @@ module det_a
     // both sides extended to CMP_W only for the shift and the compare.
     localparam int SQ_W = 2 * C_W;
     localparam int PP_W = 2 * P_W;
-    logic signed [SQ_W-1:0] sq_re, sq_im, wc_re, wc_im;
-    logic [PP_W-1:0]        pp, wp1, wp2;
-    assign wc_re = SQ_W'(c_re);
-    assign wc_im = SQ_W'(c_im);
-    assign sq_re = wc_re * wc_re;
-    assign sq_im = wc_im * wc_im;
-    assign wp1   = PP_W'(p1);
-    assign wp2   = PP_W'(p2);
-    assign pp    = wp1 * wp2;
+    // Each in a module of its own (lib/smul_alone.sv, mul_alone.sv; ADR 0011), exact.
+    logic signed [SQ_W-1:0] sq_re, sq_im;
+    logic [PP_W-1:0]        pp;
+    smul_alone #(.AW(C_W), .BW(C_W)) u_sq_re (.a(c_re), .b(c_re), .y(sq_re));
+    smul_alone #(.AW(C_W), .BW(C_W)) u_sq_im (.a(c_im), .b(c_im), .y(sq_im));
+    mul_alone  #(.AW(P_W), .BW(P_W)) u_pp    (.a(p1), .b(p2), .y(pp));
     always_ff @(posedge clk) begin
         lhs3 <= (CMP_W'(sq_re) + CMP_W'(sq_im)) << THETA_SHIFT;
         rhs3 <= CMP_W'(THETA_NUM) * CMP_W'(pp);

@@ -161,12 +161,21 @@ module ltf_corr
     logic signed [P_W-1:0] pi_a [SLOTS], pi_b [SLOTS];
     logic                  v3, first3, last3;
 
+    // Each product in a module of its own (lib/smul_alone.sv, ADR 0011), exact in P_W bits.
+    logic signed [P_W-1:0] wr_a [SLOTS], wr_b [SLOTS];
+    logic signed [P_W-1:0] wi_a [SLOTS], wi_b [SLOTS];
+    for (genvar gs = 0; gs < SLOTS; gs++) begin : g_mul
+        smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ra (.a(xr_a[gs]), .b(t_a[gs]), .y(wr_a[gs]));
+        smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_rb (.a(xr_b[gs]), .b(t_b[gs]), .y(wr_b[gs]));
+        smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ia (.a(xi_a[gs]), .b(t_a[gs]), .y(wi_a[gs]));
+        smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ib (.a(xi_b[gs]), .b(t_b[gs]), .y(wi_b[gs]));
+    end
     always_ff @(posedge clk) begin
         for (int s = 0; s < SLOTS; s++) begin
-            pr_a[s] <= P_W'(xr_a[s]) * P_W'(t_a[s]);
-            pr_b[s] <= P_W'(xr_b[s]) * P_W'(t_b[s]);
-            pi_a[s] <= P_W'(xi_a[s]) * P_W'(t_a[s]);
-            pi_b[s] <= P_W'(xi_b[s]) * P_W'(t_b[s]);
+            pr_a[s] <= wr_a[s];
+            pr_b[s] <= wr_b[s];
+            pi_a[s] <= wi_a[s];
+            pi_b[s] <= wi_b[s];
         end
     end
 

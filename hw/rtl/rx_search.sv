@@ -128,8 +128,9 @@ module rx_search
     logic                     p_valid;
     logic [P_W-1:0]           pair;
     logic signed [P_W-1:0]    sq_re, sq_im;
-    assign sq_re = P_W'(c_re) * P_W'(c_re);
-    assign sq_im = P_W'(c_im) * P_W'(c_im);
+    // Each square in a module of its own (lib/smul_alone.sv, ADR 0011), exact in P_W bits.
+    smul_alone #(.AW(CORR_BITS), .BW(CORR_BITS)) u_sq_re (.a(c_re), .b(c_re), .y(sq_re));
+    smul_alone #(.AW(CORR_BITS), .BW(CORR_BITS)) u_sq_im (.a(c_im), .b(c_im), .y(sq_im));
     always_ff @(posedge clk) begin
         if (!rst_n) p_valid <= 1'b0;
         else        p_valid <= c_valid;

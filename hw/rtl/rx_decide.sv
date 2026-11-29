@@ -197,6 +197,13 @@ module rx_decide
     logic signed [E-1:0]   na_re, na_im, nb_re, nb_im;
     logic signed [E-1:0]   ea_re, ea_im, eb_re, eb_im;
     logic signed [PR_W-1:0] pr_re, pr_im;
+    // The four products of na · conj(nb), each mapped by itself (ADR 0011); exact in 2E
+    // bits, sign-extended to PR_W where they are summed.
+    logic signed [2*E-1:0]  wn_rr, wn_ii, wn_ir, wn_ri;
+    smul_alone #(.AW(E), .BW(E)) u_n_rr (.a(na_re), .b(nb_re), .y(wn_rr));
+    smul_alone #(.AW(E), .BW(E)) u_n_ii (.a(na_im), .b(nb_im), .y(wn_ii));
+    smul_alone #(.AW(E), .BW(E)) u_n_ir (.a(na_im), .b(nb_re), .y(wn_ir));
+    smul_alone #(.AW(E), .BW(E)) u_n_ri (.a(na_re), .b(nb_im), .y(wn_ri));
     logic signed [S_W-1:0] cc_re, cc_im, cf_re, cf_im;
     logic                  rq_fine, got_coarse, got_fine;
 
@@ -239,6 +246,18 @@ module rx_decide
     logic signed [C_W:0]    ts_re, ts_im;
     logic [2*C_W-1:0]       qa_re, qa_im, qb_re, qb_im;
     logic [2*C_W+1:0]       qs_re, qs_im;
+    // Each square in a module of its own (lib/smul_alone.sv, ADR 0011), exact.
+    logic signed [2*C_W-1:0]    wa_re, wa_im, wb_re, wb_im;
+    logic signed [2*C_W+1:0]    ws_re, ws_im;
+    logic signed [2*Z_BITS-1:0] wz_re, wz_im;
+    smul_alone #(.AW(C_W), .BW(C_W))         u_qa_re (.a(ta_re), .b(ta_re), .y(wa_re));
+    smul_alone #(.AW(C_W), .BW(C_W))         u_qa_im (.a(ta_im), .b(ta_im), .y(wa_im));
+    smul_alone #(.AW(C_W), .BW(C_W))         u_qb_re (.a(tb_re), .b(tb_re), .y(wb_re));
+    smul_alone #(.AW(C_W), .BW(C_W))         u_qb_im (.a(tb_im), .b(tb_im), .y(wb_im));
+    smul_alone #(.AW(C_W+1), .BW(C_W+1))     u_qs_re (.a(ts_re), .b(ts_re), .y(ws_re));
+    smul_alone #(.AW(C_W+1), .BW(C_W+1))     u_qs_im (.a(ts_im), .b(ts_im), .y(ws_im));
+    smul_alone #(.AW(Z_BITS), .BW(Z_BITS))   u_ez_re (.a(z_re), .b(z_re), .y(wz_re));
+    smul_alone #(.AW(Z_BITS), .BW(Z_BITS))   u_ez_im (.a(z_im), .b(z_im), .y(wz_im));
     logic [2*C_W:0]         m_a, m_b;
     logic [2*C_W+2:0]       m_s;
     logic                   t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last;
@@ -280,8 +299,8 @@ module rx_decide
             nb_im <= eb_im;
         end
         // v0·conj(v1)
-        pr_re <= PR_W'(na_re) * PR_W'(nb_re) + PR_W'(na_im) * PR_W'(nb_im);
-        pr_im <= PR_W'(na_im) * PR_W'(nb_re) - PR_W'(na_re) * PR_W'(nb_im);
+        pr_re <= PR_W'(wn_rr) + PR_W'(wn_ii);
+        pr_im <= PR_W'(wn_ir) - PR_W'(wn_ri);
         n_fine <= d_f1;
         p_fine <= n_fine;
         // -- the tail's registers
@@ -297,12 +316,12 @@ module rx_decide
             ts_re <= (C_W+1)'(c1_re[OW'(int'(oc) - W)]) + (C_W+1)'(c_re);
             ts_im <= (C_W+1)'(c1_im[OW'(int'(oc) - W)]) + (C_W+1)'(c_im);
         end
-        qa_re <= unsigned'((2*C_W)'(ta_re) * (2*C_W)'(ta_re));
-        qa_im <= unsigned'((2*C_W)'(ta_im) * (2*C_W)'(ta_im));
-        qb_re <= unsigned'((2*C_W)'(tb_re) * (2*C_W)'(tb_re));
-        qb_im <= unsigned'((2*C_W)'(tb_im) * (2*C_W)'(tb_im));
-        qs_re <= unsigned'((2*C_W+2)'(ts_re) * (2*C_W+2)'(ts_re));
-        qs_im <= unsigned'((2*C_W+2)'(ts_im) * (2*C_W+2)'(ts_im));
+        qa_re <= unsigned'(wa_re);
+        qa_im <= unsigned'(wa_im);
+        qb_re <= unsigned'(wb_re);
+        qb_im <= unsigned'(wb_im);
+        qs_re <= unsigned'(ws_re);
+        qs_im <= unsigned'(ws_im);
         m_a <= (2*C_W+1)'(qa_re) + (2*C_W+1)'(qa_im);
         m_b <= (2*C_W+1)'(qb_re) + (2*C_W+1)'(qb_im);
         m_s <= (2*C_W+3)'(qs_re) + (2*C_W+3)'(qs_im);
@@ -443,8 +462,7 @@ module rx_decide
             if (z_v && !acc_valid) begin
                 mz <= mz + 1'b1;
                 if (int'(mz) < 2 * LTF_SYMBOL_LEN)
-                    en <= en + N_W'(unsigned'((2*Z_BITS)'(z_re) * (2*Z_BITS)'(z_re)))
-                             + N_W'(unsigned'((2*Z_BITS)'(z_im) * (2*Z_BITS)'(z_im)));
+                    en <= en + N_W'(unsigned'(wz_re)) + N_W'(unsigned'(wz_im));
             end
 
             // -- the tail
