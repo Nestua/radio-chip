@@ -1147,3 +1147,7 @@ whether the chains' absence in `HJ` is the modules' doing or chance over four se
 **Open, started 2026-11-29:** the soft pass's round, shift and clip in a module of its own
 (`hw/rtl/lib/shclip_alone.sv`; `rx_symbol.md`, this date) and `HOLD_SLACK_MARGIN = 0.2`,
 seeds 1, 3, 4, 5 as `HL1`, `HL3`, `HL4`, `HL5` (`src-ho7`).
+
+**Decided (the founder, 2026-11-29):** `HOLD_SLACK_MARGIN = 0.2` is the standing setting of the probe's
+runs with macros, replacing 0.1 (asked on 2026-11-28, used since without an answer). `HL` is
+the first set with it; `tools/syn/ihp_sg13g2/rx_handoff_data.mk` follows with `HL`'s config.
