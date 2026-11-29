@@ -197,6 +197,13 @@ module rx_decide
     logic signed [E-1:0]   na_re, na_im, nb_re, nb_im;
     logic signed [E-1:0]   ea_re, ea_im, eb_re, eb_im;
     logic signed [PR_W-1:0] pr_re, pr_im;
+    // The four products of na · conj(nb), each mapped by itself (ADR 0011); exact in 2E
+    // bits, sign-extended to PR_W where they are summed.
+    logic signed [2*E-1:0]  wn_rr, wn_ii, wn_ir, wn_ri;
+    smul_alone #(.AW(E), .BW(E)) u_n_rr (.a(na_re), .b(nb_re), .y(wn_rr));
+    smul_alone #(.AW(E), .BW(E)) u_n_ii (.a(na_im), .b(nb_im), .y(wn_ii));
+    smul_alone #(.AW(E), .BW(E)) u_n_ir (.a(na_im), .b(nb_re), .y(wn_ir));
+    smul_alone #(.AW(E), .BW(E)) u_n_ri (.a(na_re), .b(nb_im), .y(wn_ri));
     logic signed [S_W-1:0] cc_re, cc_im, cf_re, cf_im;
     logic                  rq_fine, got_coarse, got_fine;
 
@@ -292,8 +299,8 @@ module rx_decide
             nb_im <= eb_im;
         end
         // v0·conj(v1)
-        pr_re <= PR_W'(na_re) * PR_W'(nb_re) + PR_W'(na_im) * PR_W'(nb_im);
-        pr_im <= PR_W'(na_im) * PR_W'(nb_re) - PR_W'(na_re) * PR_W'(nb_im);
+        pr_re <= PR_W'(wn_rr) + PR_W'(wn_ii);
+        pr_im <= PR_W'(wn_ir) - PR_W'(wn_ri);
         n_fine <= d_f1;
         p_fine <= n_fine;
         // -- the tail's registers
