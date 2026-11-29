@@ -956,3 +956,42 @@ flip-flops in the four joint runs: +1.94 to +2.28 ns, all from `rst_n`.)
 `rx_front` is not in the run; `rx_handoff_data.sv` is the probe's wiring and no decision
 about the block above `rx_data`. **Open:** `pe`'s products mapped by themselves, as the
 four of S·d* are, and the three seeds again.
+
+## 2026-11-29 · probe · `rx_handoff` with `rx_data`: `pe`'s products mapped by themselves
+
+The follow-up the entry above left open. RTL at c0f1f53 (`dc_estimate`'s four products of
+e·Σ₁ as `smul_alone`; gates and mutants in `rx_front.md`, 2026-11-28, third entry), no
+change of function. Runs `HF1` to `HF3`: the set-up of `HE1` to `HE3` unchanged (seeds 1
+to 3, ten macros by hand, `HOLD_SLACK_MARGIN = 0.1`), three at once, 3.4 to 3.8 h by the
+wall clock; the server's `dc_estimate.sv` checked against the commit by hash. Kept in
+`/data/radio-chip/asic-HF{1,2,3}-keep`.
+
+| Run | Seed | Design area, routed | Worst slack, flip-flop to flip-flop | its path | Failing endpoints (sum) | Flip-flop to output | Worst hold | Power (flow's estimate) | After global routing |
+|---|---|---|---|---|---|---|---|---|---|
+| `HF1` | 1 | 3.675 mm² | **+0.22 ns** | `fft64` stage 4 (`br` → `pim`); the history's read → `s1_re` | 0 | +0.24 (`rx_age`) | +0.15 | 445 mW | −0.23 |
+| `HF2` | 2 | 3.676 mm² | **+0.29 ns** | the decoder's compare-select (`bm_pm` → `path`) | 0 | +0.70 (`rx_age`) | +0.15 | 446 mW | −0.12 |
+| `HF3` | 3 | 3.680 mm² | **−0.42 ns** | `s1_re` → `pe_re[10]` | 3 (−1.19 ns) | +0.50 (`rx_age`) | +0.13 | 447 mW | −0.92 |
+
+**What the runs say**
+- **Seeds 1 and 2 close 160 MHz and `pe` is no longer among their worst paths** (`HE1`
+  −0.05 → `HF1` +0.22 ns, `HE2` +0.16 → `HF2` +0.29 ns). Their worst paths are now the
+  ones `rx_data` alone has: the FFT's twiddle product, the decoder's compare-select, the
+  history's read into `s1`/`s2`.
+- **Seed 3, which closed by 0.19 ns before the change, now fails on three endpoints**: two
+  bits of `pe_re` (−0.42 ns) and `rx_symbol`'s `r4_re[14]` (−0.36 ns, from `r3_ii`; a path
+  in `rx_data` that no earlier run had failing). Neither is logic depth: the path into
+  `pe_re[10]` holds 41 cells named `rebuffer*` in series (`buf_1`, about 3.3 ns of its
+  6.46 ns), the one into `r4_re[14]` 37. These are the chains of the flow's timing repair
+  found on 2026-11-26 (`rx_channel`, 37 in series) and 2026-11-28 (`rx_age`, 49). The
+  estimate after global routing showed it (−0.92 ns against −0.12 and −0.23).
+- So **two seeds of three close again, a different two.** The change removed the path it
+  was made for; whether a seed closes is decided here by whether the repair builds such a
+  chain on some path, which this entry does not explain.
+- No hold violation in the three (worst +0.13 ns). Other violations, none of timing:
+  fanout 19 to 29, capacitance 3 to 8, slew 0 to 1. The power estimate (445 mW against
+  512 mW for `HE`) ranks only.
+
+**Not shown.** Why the repair builds the chains, and in which step; one corner; no
+sign-off. **Open, started 2026-11-29:** `HG3` (seed 3 with
+`SETUP_MOVE_SEQUENCE = unbuffer,sizeup,swap,clone,split`, the repair forbidden to insert
+buffers, as run B of 2026-11-27) and seeds 4 and 5 (`HF4`, `HF5`).
