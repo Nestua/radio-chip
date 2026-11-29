@@ -1028,3 +1028,42 @@ once, 3.2 to 3.5 h. Kept in `/data/radio-chip/asic-{HG3,HF4,HF5}-keep`.
 started 2026-11-29:** the rotation's sums and narrowing mapped by themselves
 (`hw/rtl/lib/addround_alone.sv`; `rx_symbol.md`, this date), seeds 1, 3, 4, 5 as `HH1`,
 `HH3`, `HH4`, `HH5`.
+
+## 2026-11-29 · probe · `rx_handoff` with `rx_data`: the rotation's sums mapped by themselves, four seeds
+
+The runs the entry above left open: be01b00 (`rx_symbol`'s `v_re`, `v_im` through
+`addround_alone`), the set-up of `HF` otherwise (ten macros, `HOLD_SLACK_MARGIN = 0.1`,
+160 MHz, the typical corner), four at once with a fifth run beside them from 07:50,
+4.2 to 4.7 h. Source `/data/radio-chip/src-ho5` (`rx_symbol.sv` md5 f4f020b3…,
+`addround_alone.sv` d517a113…, equal to the commit's). Kept in
+`/data/radio-chip/asic-{HH1,HH3,HH4,HH5}-keep`.
+
+| Run | Seed | Worst slack, flip-flop to flip-flop | its path | Failing endpoints | Flip-flop to output | Worst hold | After global routing |
+|---|---|---|---|---|---|---|---|
+| `HH1` | 1 | **+0.03 ns** | `cur_down` → `soft_v[23]` (`rx_symbol`) | 0 | +0.25 | +0.16 | −0.29 |
+| `HH3` | 3 | **+0.09 ns** | `pq_hre` → `p2_rr[20]` (`rx_symbol`) | 0 | +0.27 | +0.15 | −0.45 |
+| `HH4` | 4 | **+0.01 ns** | `cur_down` → `soft_v[46]` | 0 | +0.33 | +0.05 | −0.39 |
+| `HH5` | 5 | **+0.09 ns** | `cur_down` → `soft_v[32]` | 0 | +0.45 | +0.14 | −0.41 |
+
+**What the runs say**
+- **All four seeds close 160 MHz at be01b00**, 3 and 4 among them, which failed at c0f1f53
+  on `r3_ii` → `r4_re`. That path is not among the worst listed of any of the four (the
+  lists end at +0.35, +0.31, +0.33 and +0.36 ns).
+- **The margin is thinner than before**: +0.01 to +0.09 ns against +0.22 to +0.29 ns in the
+  seeds that closed at c0f1f53. The worst path of three is new: `rx_symbol`'s soft pass,
+  `cur_down` → `soft_v`, 64 to 69 output pins and 5.98 to 6.08 ns; `HH3`'s is the product
+  Z·Hs* (`pq_hre` → `p2_rr`, 67 pins). Neither was touched by the change; the flattened
+  design was mapped anew. So the pattern of the entries above holds: one operator taken
+  out, another comes up. Whether the two are slow by their mapping or by the repair's
+  buffers was not read here.
+- Next behind them: `fft64`'s stage (+0.12 to +0.20 ns), the decoder's compare-select
+  (+0.26 to +0.33), the history macro's read in `rx_handoff` (+0.21 to +0.31),
+  `rx_symbol`'s `r4_re` → `r5_m` (+0.21, +0.35), `dc_estimate`'s `pe_im` (+0.28, +0.32).
+- No hold violation (worst +0.05 ns, `HH4`). 3.68 to 3.69 mm², 16 251 flip-flops, macros
+  0.56 mm². Other violations, none of timing: fanout 26 to 30, capacitance 5 to 10, slew 0.
+  The power estimate (404 to 409 mW) ranks only.
+
+**Not shown.** One corner; no sign-off; seed 2 at this commit; a margin of 0.01 ns is no
+margin for another corner. **Open, started 2026-11-29:** every remaining product of the
+data path and of `rx_handoff` in a module of its own (ADR 0011, proposed), seeds 1, 3, 4, 5
+as `HJ1`, `HJ3`, `HJ4`, `HJ5`.
