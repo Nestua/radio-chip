@@ -1151,3 +1151,51 @@ seeds 1, 3, 4, 5 as `HL1`, `HL3`, `HL4`, `HL5` (`src-ho7`).
 **Decided (the founder, 2026-11-29):** `HOLD_SLACK_MARGIN = 0.2` is the standing setting of the probe's
 runs with macros, replacing 0.1 (asked on 2026-11-28, used since without an answer). `HL` is
 the first set with it; `tools/syn/ihp_sg13g2/rx_handoff_data.mk` follows with `HL`'s config.
+
+## 2026-11-29 · probe · `rx_handoff` with `rx_data`: the soft pass's clip mapped by itself, hold margin 0.2 ns, four seeds
+
+The runs the entry above left open. `HL1`, `HL3`, `HL4`, `HL5` (seeds 1, 3, 4, 5): the
+RTL of 1c3f336 (`src-ho7`; the md5 of `rx_symbol`, `fft64`, `rx_track`, `rx_channel`,
+`rx_handoff`, `dc_estimate` and `lib/shclip_alone` equal to that commit's), which is
+`HJ`'s plus `shclip_alone` in the soft pass, and `HOLD_SLACK_MARGIN = 0.2`; the rest as
+`HJ` (ten macros, 160 MHz, the typical corner, the repair as the flow has it). Four at
+once, 4 h 15 to 4 h 35 each. Kept in `/data/radio-chip/asic-{HL1,HL3,HL4,HL5}-keep`.
+`shclip_alone` as run had its clip as a parameter of value 127; since 6b7dc82 it is
+derived from the output's width, the same value, the same logic.
+
+| Run | Seed | Worst slack, flip-flop to flip-flop | its path | `rebuffer` cells on it | Failing endpoints | Flip-flop to output | Worst hold | at | After global routing |
+|---|---|---|---|---|---|---|---|---|---|
+| `HL1` | 1 | **+0.28 ns** | history macro → `s2_re[15]` (`rx_handoff`) | 0 | 0 | +0.33 | **+0.14** | `rx_deint` bank 0, a macro pin | −0.07 |
+| `HL3` | 3 | **+0.19 ns** | history macro → `s1_re[17]` | 0 | 0 | +0.38 | **+0.15** | the history macro, from `rd_ptr` | −0.08 |
+| `HL4` | 4 | **+0.23 ns** | history macro → `s1_re[17]` | 0 | 0 | +0.40 | **+0.08** | `rx_deint` bank 1, from `soft_v[43]` | −0.20 |
+| `HL5` | 5 | **+0.28 ns** | `bm_pm` → `path` (`viterbi`) | not counted | 0 | +0.23 | **+0.09** | the history macro, from `rd_ptr` | −0.11 |
+
+**What the runs say**
+- **All four seeds close 160 MHz with no setup and no hold violation**, +0.19 to +0.28 ns
+  between flip-flops (`HJ`: +0.10 to +0.25, `HH`: +0.01 to +0.09). It is the first set of
+  this probe of the two blocks together in which every seed closes both checks.
+- **The soft pass is no longer among the worst paths.** No endpoint `soft_v` is in any of
+  the four reports' lists, which go up to +0.38 to +0.43 ns; it was the worst of `HK1`
+  (+0.09) and `HJ3` (+0.10). That is `shclip_alone`'s doing as far as four seeds show.
+- **The worst path is the history macro's read in three seeds of four** (its
+  clock-to-output, then `rx_handoff`'s `s1`/`s2` sums through `add_alone`), 13 to 20 pins
+  and 5.86 to 6.04 ns: +0.19 to +0.28 ns. What follows it is `viterbi`'s add-compare-select
+  (+0.28 to +0.37), `fft64`'s stage (+0.25 to +0.39), `rx_track` (+0.37), `dc_estimate`
+  (+0.39 to +0.43). None carries a chain; `HL5`'s worst of all is the output `rx_age`
+  (+0.23 ns against the placeholder's output delay, 9 `rebuffer`/`split`/`clone` cells on
+  it), not a path between flip-flops.
+- **A hold margin of 0.2 ns leaves +0.08 to +0.15 ns after detailed routing**, all four
+  worst endpoints at macro pins. So the repair's estimate was 0.05 to 0.12 ns optimistic
+  there, as `HJ5` showed (0.15); 0.2 covers these four seeds and 0.1 would not have. Its
+  cost in buffers: 390 to 399 hold buffers after the clock tree and 16 to 27 after global
+  routing (`HL5`: none there).
+- Cost: 3.85 mm² in three seeds and 3.92 in `HL3` (`HJ`: 3.80 to 3.81), the power
+  estimate 483 mW and 532 in `HL3` (ranks only), 16 260 flip-flops as `HJ`. `HL3`'s 0.07
+  mm² and 49 mW over the others are not explained.
+- Other violations, none of timing: fanout 25 to 30, capacitance 7 to 14, slew 0 to 1.
+
+`tools/syn/ihp_sg13g2/rx_handoff_data.mk` is now `HL1`'s config as run.
+
+**Not shown.** One corner; no sign-off; seed 2; the nine flip-flops over `HH`; `HL3`'s
+area; whether 0.2 ns of hold margin holds on other seeds and corners. The receiver front
+(`rx_front.md`) has not been through the flow since its products moved to modules.
