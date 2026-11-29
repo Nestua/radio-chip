@@ -41,10 +41,12 @@ worst paths. Chasing them costs a batch of 3.5 hours a path.
    body:**
    - a product of two signals where the narrower operand has 8 bits or more;
    - an add, subtraction or comparison of 16 bits or more that shares its cycle with a
-     memory's read, a product, or another carry chain of 8 bits or more (a rounding, a
-     saturation, a second add);
-   - a product and the add that follows it in the same cycle: the products as above, the
-     add left in the body unless it falls under the second item.
+     memory's read or with another carry chain of 8 bits or more (a rounding, a
+     saturation, a second add).
+
+   An add that follows products in the same cycle stays in the block's body once the
+   products are modules: `dc_estimate`'s `pe` closed that way (2026-11-29). If the probe
+   shows such an add failing, it goes into a module like any other.
 2. **Exempt:** a product by a constant, counters and address arithmetic, anything under
    the widths above, and testbench code. An exemption above the widths is allowed with one
    line of reason next to the operator.
