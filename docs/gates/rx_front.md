@@ -4770,3 +4770,60 @@ outputs), `det` (18 943 samples), `latch`, `search`, `search_alone`, `decide`,
 **Not shown here:** what it does to timing; the front has not been through the open flow
 since (`silicon_probe.md`). The front's wide adds are not swept: the ADR keeps an add
 behind products in the body until a probe shows it failing.
+
+## 2026-11-30 · G3 · `det_a`: the threshold's sum, constant product and comparison as one sum in stage 4
+
+For 160 MHz (`silicon_probe.md`, 2026-11-29: `det_a` alone missed it by 1.40 ns in stage
+3, with every product already a module). Stage 3 now registers the three products only
+(`sq_re3`, `sq_im3`, `pp3`); stage 4 decides 2^16·(sq_re + sq_im) ≥ THETA_NUM·P1·P2 as the
+sign of one sum, in the new `hw/rtl/lib/sumge_alone.sv` (y = Σ a ≥ Σ b, exact, parameters
+widths and counts only): the left side's two operands shifted, the right side as P1·P2
+shifted to each set bit of `THETA_NUM` (six operands). `lhs3` and `rhs3` are gone. The
+same function and the same latency (fire and the event 4 edges after the sample's), so no
+change of model, schedule or vectors, and none in `rx_latch` or `rx_front`. Elaboration
+stops if the operands do not fit `CMP_W` or the shifts do not add up to `THETA_NUM`.
+Working tree on 6588f4a (main) plus the change.
+
+**A gate of the module's own**, `make -C hw sumge` (`hw/tb/tb_sumge.cpp`, in `make -C hw
+all`): `sumge_alone` at W = 80, NA = 2, NB = 6 against exact 128-bit sums, 1 000 004
+cases: the four corners, 400 000 random, 200 000 constructed equalities each with its two
+neighbours. 0 mismatches (591 903 true).
+
+**Gates** (0 mismatches each): `make -C hw lint` clean; `sumge`; `det` (18 943 samples,
+5302 fires, 1306 events), `latch`, `front`; `scripts/check.sh` green on the tree as
+committed but for the journals and a sentence of `sumge_alone.sv`'s header.
+
+**Mutants** (each on a private copy of `hw/`):
+- `make -C hw det` fails on: the left side's first operand shifted by 15 (1355
+  mismatches), its second by 17 (779), `sq_im3` halved (719); every shift of the right
+  side one more (1638; `make -C hw front`: 6), the lowest set bit's operand zero (5), the
+  set bits taken as the clear ones (11 136); in `sumge_alone` the right side added
+  (13 689), the sign inverted (18 147), the last left operand dropped (880), the last right
+  operand dropped (3512).
+- `make -C hw sumge` fails on: y as a strict comparison (200 038 mismatches: the
+  equalities), y true also at Σ a − Σ b = −1 (200 041), the sign inverted (all), the right
+  side added (408 101), an operand of either side dropped (199 982, 404 746).
+- Elaboration stops on: the k-th shift taken from the (k+1)-th set bit (the shifts then
+  add up to 21665). `make -C hw det` passed this one before the check was there: the
+  constant 3 off moves no sample of the vectors across the threshold.
+- **One passes every gate:** `pp3 <= pp + 1`. It differs only when 2^16·|C|² −
+  21668·P1·P2 is in 0 … 21667, and no sample of `det`'s vectors is that near the
+  threshold. So this gate does not bind `det_a`'s threshold to better than a few parts
+  in 10^4 of the constant, before this change either; the model's own tests are where the
+  constant is bound (not rechecked here). Not an equivalent mutant. **Open:** a sample at
+  the threshold in `det`'s vectors.
+
+**The pre-PR review** (an independent agent, 2026-11-30) did not refute the equivalence:
+by widths (no side reaches 2^80; the squares are never negative, bit 63 never set), and
+by a comparison of its own, not in the repo, of the old and the new expressions and an
+exact reference on 6.2 million register values with constructed equalities, 0 mismatches.
+It found the zero operands of the first form (below) and the missing checks at
+elaboration.
+
+**The open case of the entry above** (a sample with both components at −2^(D−1), where a
+mutant of `so1` passes): by reading, not by a gate, it does not reach `det_a` in the
+front. Its input is `dc_block`'s y = x − the tracked DC; x is a 12-bit ADC's (−2048 …
+2047) and the tracked DC stays between the samples it has seen, so y ≥ −4095 while
+D = 13 needs −4096. It stays a hole of `det_a` taken alone.
+
+**Not shown here:** the timing; it is in `silicon_probe.md`, this date.

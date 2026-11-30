@@ -18,7 +18,7 @@ RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
 VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr cordic nco det latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data
 # `cordic_arb` and `cordic_iter` replay the CORDIC's vectors; `handoff_forced` holds the hand-off to itself.
-BLOCKS    := ram cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
+BLOCKS    := ram sumge cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
 # Generated SystemVerilog (rvec).
 GEN_RTL   := rtl/gen/rx_front_rom_pkg.sv
 GEN_FFT   := rtl/gen/fft64_rom_pkg.sv
@@ -27,9 +27,11 @@ GEN_SYM   := rtl/gen/rx_symbol_pkg.sv
 GEN_TRK   := rtl/gen/rx_track_pkg.sv
 # The operators mapped by themselves (ADR 0011); addround_alone needs round_sat and is named
 # where it is used.
-ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv
+ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv \
+             rtl/lib/sumge_alone.sv
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
+TOP_sumge     := sumge_alone
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
 TOP_viterbi   := viterbi
@@ -58,6 +60,7 @@ TOP_handoff   := handoff_chain
 TOP_dc_estimate := dc_estimate
 TOP_handoff_forced := handoff_alone
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
+SRC_sumge     := rtl/lib/sumge_alone.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
 SRC_viterbi   := rtl/viterbi.sv
@@ -118,6 +121,14 @@ ram:
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/ram --top-module ram_bank \
 		$(SRC_ram) tb/tb_ram.cpp -o sim_ram
 	./obj_dir/ram/sim_ram
+
+# The comparison of two sums (lib/sumge_alone.sv) in det_a's shape, against exact sums:
+# corners, random operands, equalities and their neighbours.
+sumge:
+	rm -rf obj_dir/sumge && mkdir -p obj_dir/sumge
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/sumge --top-module sumge_alone -GW=80 -GNA=2 -GNB=6 \
+		$(SRC_sumge) tb/tb_sumge.cpp -o sim_sumge
+	./obj_dir/sumge/sim_sumge
 
 scrambler: vectors/scrambler.txt
 	rm -rf obj_dir/scrambler && mkdir -p obj_dir/scrambler
