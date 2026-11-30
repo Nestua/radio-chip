@@ -18,6 +18,9 @@
 # read-only as /repo. VAR=value sets or replaces a line of config.mk, -VAR removes one;
 # PROBE_CORES (default 8) is the threads a run may use, so that four fit the server.
 #
+# How to get an answer fast (which run, how many threads, when to stop): README.md beside
+# this file.
+#
 # Reading a run early: `status` prints the worst setup slack after placement, the clock tree
 # and global routing as each report appears. Those are estimates before routing: over runs A
 # to G of 2026-11-27 the one after global routing was 0.4 to 0.9 ns below the final slack,

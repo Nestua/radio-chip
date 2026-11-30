@@ -4918,3 +4918,73 @@ mismatches, in five shapes). It found:
 
 **Not shown here:** the timing; it is in `silicon_probe.md`, this date. The flow's front
 end on `sum_alone`'s port with no operand to subtract is shown there by the runs.
+
+## 2026-11-30 · G3 · `det_a`: each square of stage 3 as three half-width products, summed in stage 4
+
+In the front whole the square of C in stage 3 (`c_im` → `sq_im3`, a 32 × 32 signed product
+a cycle) was the least setup margin after the three changes above, and failed in two runs
+of five (−0.08, −0.29 ns; `silicon_probe.md`, this date). Changed inside the block: no
+value and no cycle at a port differs (`fire` and `event_o` 4 edges after the sample, as
+before), so the model and the vectors stand.
+
+- With c = hi·2^H + lo (H = C_W / 2 = 16; hi the upper half, signed; lo the lower,
+  unsigned), c² = hi²·2^(2H) + lo² + hi·lo·2^(H+1). Stage 3 makes hi², lo² and hi·lo of
+  each component (two `smul_alone` and one `mul_alone`, 16 × 16 and 16 × 17 bits, in
+  place of one 32 × 32) and registers {hi², lo²} as one word (the two do not overlap) and
+  hi·lo with its sign bit inverted, which is hi·lo + 2^(C_W−1), unsigned.
+- Stage 4's `sumge_alone` sums them with the threshold: four operands on the left in
+  place of two, and the two offsets as a constant on the right, 2^65. The constant is a
+  parameter of the module, `KB` (new; y = Σ a ≥ Σ b + KB), folded inside it: a constant
+  operand at its ports is not free (entry of this date on the block alone).
+- 2 × 32 more flip-flops in stage 3 (the squares' 2 × 64 bits become 2 × 96).
+
+**Gates** (0 mismatches each, at d2b3ae5): `make -C hw lint` clean; `make -C hw sumge` in
+the new shape (W = 80, NA = 4, NB = 6, KB = 2^65: 1 100 004 cases, 525 858 true; the
+equalities Σ a = Σ b + KB and their two neighbours shared among the four operands, and
+small sums around the constant); `make -C hw det` (11 segments, 18 943 samples, 5302
+fires, 1306 events); `scripts/check.sh` green (every gate that holds `det_a`). The gate
+`sumge` was changed first and failed to build against the module without `KB`.
+After the review (below), at the commit of this entry: `make -C hw det_ge`, new, in
+`make -C hw all`: 2 763 725 cases, 1 701 035 true, 294 699 exact equalities, 345 792 with
+|C| of 2^30 or more, 0 mismatches; `scripts/check.sh` green again.
+
+**Mutants** (each on a private copy of `hw/`; 18, two of them run through `front` as
+well; every one fails its gate on mismatches):
+- `make -C hw det`: the cross term a bit low (1407); its sign bit not inverted, real part
+  (5347), imaginary (7186), or taken from the other component (3036); the constant half
+  (11 138), with a second bit (4513), or not subtracted in the module (11 151); {lo², hi²}
+  for {hi², lo²} (13 843); lo taken a bit high (844); the imaginary part's hi from the
+  real part (3480); lo sign-extended into the cross product (1514); a square's shift a bit
+  low (894); lo² without lo's top bit in one factor (78); hi² negated (10 713).
+- `make -C hw sumge`: the constant not subtracted (371 247), added (498 128), one more
+  subtracted (200 017, the equalities); the last operand of a left out (416 992).
+- `make -C hw front`: the cross term's sign bit not inverted (43), the cross term a bit
+  low (15).
+- Four first forms failed lint only (an unused signal or parameter) and are not counted;
+  each was rerun in a form that compiles, above.
+
+**The pre-PR review** (an independent agent, 2026-11-30 to 12-01) did not refute the
+change: the identity and every width by derivation; `main`'s `det_a` beside the branch's
+with every port compared each cycle (2 457 268 cycles with gaps, clears and resets, 0
+differing; a harness of its own, not in the repo); thirteen mutants of its own. It found:
+- **A hole of the gates.** Three mutants passed `sumge`, `det`, `latch`, `search`,
+  `decide` and a build of `front`: the constant one more (wrong only at equality of the
+  two sides); the cross term's second bit a copy of its sign (wrong only for |hi·lo| of
+  2^30 or more); hi² zero for hi = −2^15 (not reachable: |C| < 2^31). Every vector comes
+  through a 12-bit ADC and keeps |C| under 2^29, and `sumge` has the constant typed in,
+  not `det_a`'s. The old square had the same range unseen, but as one `*`.
+  **Closed by the gate `det_ge`** (`hw/tb/tb_det_ge.cpp`): `det_a` itself, stage 2's
+  registers written by the testbench, the comparison against exact 128-bit arithmetic
+  over any C of 32 bits and P of 31, thresholds within ±2 of each C's own, constructed
+  equalities. On private copies it fails all three (294 699 mismatches, every equality;
+  2318; 34 613) and five more: the cross term's sign bit not inverted (1 085 175), lo
+  sign-extended (423 281), the constant half (803 531), lo without its top bit in the
+  cross term (423 189), `≥` made `>` in `sumge_alone` (294 699).
+- `KB` is a parameter that is not a width, and `sumge_alone` has a gate of its own,
+  against ADR 0011's decision 3 as written: the ADR is amended in this PR.
+- `sumge_alone`'s header still said eight operands; wording of the journals. Corrected.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date. The probe's runs are
+from d2b3ae5's `hw/`; the commits after it change no RTL but a comment. **Open, as
+before:** a sample at the threshold in `det`'s vectors (the equalities are in the gates
+`sumge` and `det_ge`).
