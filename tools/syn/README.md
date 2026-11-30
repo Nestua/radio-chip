@@ -19,9 +19,9 @@ than once to runs that were larger, slower or later-read than the question neede
    path is 0.2 to 1.2 ns slower in the whole (entries of 2026-11-30).
 2. **Threads follow the count of runs.** The server has 32. Detailed routing is most of a
    large run's time and uses every thread it is given. One or two runs: `PROBE_CORES=16`.
-   Three or four: 8. The front took 3 h 50 min in two runs of eight threads and 5 h in
-   seven runs of six; the whole receiver took 9 h 50 min with 8 while 24 threads stood
-   idle. (A front run with 16 threads has not been timed yet.)
+   Three or four: 8. The front took 2 h 50 min in two runs of sixteen threads, 3 h 50 min
+   in two runs of eight and 5 h in seven runs of six; the whole receiver took 9 h 50 min
+   with 8 while 24 threads stood idle.
 3. **Read a run early and stop it.** `probe_run.sh status` prints the worst slack after
    placement, after the clock tree (about 40 min into a front run) and after global
    routing. They are estimates and decide nothing by themselves, but they rank variants and

@@ -4918,3 +4918,46 @@ mismatches, in five shapes). It found:
 
 **Not shown here:** the timing; it is in `silicon_probe.md`, this date. The flow's front
 end on `sum_alone`'s port with no operand to subtract is shown there by the runs.
+
+## 2026-11-30 · G3 · `det_a`: each square of stage 3 as three half-width products, summed in stage 4
+
+In the front whole the square of C in stage 3 (`c_im` → `sq_im3`, a 32 × 32 signed product
+a cycle) was the least setup margin after the three changes above, and failed in two runs
+of five (−0.08, −0.29 ns; `silicon_probe.md`, this date). Changed inside the block: no
+value and no cycle at a port differs (`fire` and `event_o` 4 edges after the sample, as
+before), so the model and the vectors stand.
+
+- With c = hi·2^H + lo (H = C_W / 2 = 16; hi the upper half, signed; lo the lower,
+  unsigned), c² = hi²·2^(2H) + lo² + hi·lo·2^(H+1). Stage 3 makes hi², lo² and hi·lo of
+  each component (two `smul_alone` and one `mul_alone`, 16 × 16 and 16 × 17 bits, in
+  place of one 32 × 32) and registers {hi², lo²} as one word (the two do not overlap) and
+  hi·lo with its sign bit inverted, which is hi·lo + 2^(C_W−1), unsigned.
+- Stage 4's `sumge_alone` sums them with the threshold: four operands on the left in
+  place of two, and the two offsets as a constant on the right, 2^65. The constant is a
+  parameter of the module, `KB` (new; y = Σ a ≥ Σ b + KB), folded inside it: a constant
+  operand at its ports is not free (entry of this date on the block alone).
+- 2 × 32 more flip-flops in stage 3 (the squares' 2 × 64 bits become 2 × 96).
+
+**Gates** (0 mismatches each, at d2b3ae5): `make -C hw lint` clean; `make -C hw sumge` in
+the new shape (W = 80, NA = 4, NB = 6, KB = 2^65: 1 100 004 cases, 525 858 true; the
+equalities Σ a = Σ b + KB and their two neighbours shared among the four operands, and
+small sums around the constant); `make -C hw det` (11 segments, 18 943 samples, 5302
+fires, 1306 events); `scripts/check.sh` green (every gate that holds `det_a`). The gate
+`sumge` was changed first and failed to build against the module without `KB`.
+
+**Mutants** (each on a private copy of `hw/`; 20, every one fails its gate on mismatches):
+- `make -C hw det`: the cross term a bit low (1407); its sign bit not inverted, real part
+  (5347), imaginary (7186), or taken from the other component (3036); the constant half
+  (11 138), with a second bit (4513), or not subtracted in the module (11 151); {lo², hi²}
+  for {hi², lo²} (13 843); lo taken a bit high (844); the imaginary part's hi from the
+  real part (3480); lo sign-extended into the cross product (1514); a square's shift a bit
+  low (894); lo² without lo's top bit in one factor (78); hi² negated (10 713).
+- `make -C hw sumge`: the constant not subtracted (371 247), added (498 128), one more
+  subtracted (200 017, the equalities); the last operand of a left out (416 992).
+- `make -C hw front`: the cross term's sign bit not inverted (43), the cross term a bit
+  low (15).
+- Four first forms failed lint only (an unused signal or parameter) and are not counted;
+  each was rerun in a form that compiles, above.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date. **Open, as before:** a
+sample at the threshold in `det`'s vectors (the equalities are in `sumge`'s gate only).

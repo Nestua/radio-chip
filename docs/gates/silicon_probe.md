@@ -1398,3 +1398,95 @@ than the front's was at that step. All three to the next entry.
 **Open:** the hold margin for runs with the 512-word macros (a setting of the probe, the
 founder's since 2026-11-29); `det_a`'s stage 3 squares in the front, the least setup
 margin after the history's read.
+
+## 2026-11-30 · probe · the front from the merged tree fails by `det_a`'s square in two runs; the receiver whole, one seed; `det_a`'s squares in halves
+
+Four sets of runs, set-ups as the entry above. Kept in
+`/data/radio-chip/asic-{x1_rx_front,x3_rx_front,w1_rx_all,d1_det_a,d2_det_a,d3_det_a,y1_rx_front,y2_rx_front}-keep`.
+
+**1. The front from the tree of #110** (`src-sq4`, 3677d26's `hw/`; the three runs of the
+entry above were from the tree before the carries became modules, the same logic), two
+runs of eight threads, 3 h 50 min:
+
+| Run | Seed | Hold margin | Worst setup slack | its path | Failing endpoints | Hold |
+|---|---|---|---|---|---|---|
+| `x1_rx_front` | the flow's | 0.2 | **−0.08 ns** | `u_det.c_im` → `u_det.sq_im3`, 46 pins, 6.14 ns | 5, all `u_det.sq_im3` | +0.04 |
+| `x3_rx_front` | 3 | 0.3 | **−0.29 ns** | `u_det.c_im` → `u_det.sq_im3`, 50 pins, 6.34 ns | 7, all `u_det.sq_im3` | +0.25 |
+
+- **"Closes in three seeds" of the entry above did not hold for a fourth and a fifth
+  run.** Of five runs of the front with the three changes, three close (+0.07 to +0.19)
+  and two fail, both at one place: `det_a`'s square of C in stage 3, a 32 × 32 product a
+  cycle (+0.36 to +0.55 ns alone). Nothing behind the three changes fails in any of the
+  five; the history's read is +0.31 and +0.42 here.
+- A hold margin of 0.3 ns holds the macro's pins in the one run made with it (+0.25 ns;
+  −0.02 ns with 0.2 and the same seed in `u3`). The run is also the worst for setup; one
+  run does not say whether the margin cost it.
+
+**2. The receiver whole**, `w1_rx_all` (`rx_all.sh w1 src-sq4 1`: `rx_front`, `rx_handoff`
+and `rx_data` as `rx_all.sv` joins them, twelve macros placed by `rx_all_macros.tcl`,
+`rx_handoff_data`'s set-up otherwise, seed 1, hold margin 0.2), eight threads, 9 h 50 min:
+8.95 mm² of cells, 39 560 flip-flops, 12 macros, core 23.4 mm². **−0.49 ns, 11 failing
+endpoints, no hold violation (+0.07 ns).**
+
+| Endpoints | Count | Worst | Path |
+|---|---|---|---|
+| `rx_age` (output port) | 4 | −0.49 ns | `u_ho.end_stamp` → the subtraction → the pin: 2.95 ns behind a clock network delay of 2.53 ns, against the placeholder of 1.25 ns at the port |
+| `u_ho.u_est.pe_re` | 3 | −0.22 ns | `dc_estimate`'s product, 53 pins, 6.34 ns, nine buffers of the repair on it |
+| `u_front.u_decide.na_re` | 1 | −0.05 ns | the history macro's read, 7 pins, 6.21 ns |
+| `u_ho.s1_im` | 2 | −0.02 ns | `rx_handoff`'s history macro's read, 12 pins, 6.17 ns |
+| `u_data.u_vit.ma` | 1 | −0.00 ns | the Viterbi decoder's metric, 40 pins, 6.03 ns |
+
+- **The flow takes the receiver whole with the twelve macros placed by hand**, routed,
+  with no hold violation.
+- **Between flip-flops it fails by 0.22 ns in this seed**, and four more groups are within
+  0.06 ns of zero: every block's least path, each some tenths slower than in its smaller
+  run (`pe_re` and the macros' reads closed in `rx_handoff_data`'s four seeds, 2026-11-29). `det_a`'s square is not among them here (+0.16 ns).
+- **`rx_age` is the probe's set-up, not logic**: the output is required 1.25 ns before the
+  ideal clock edge at the port, and the launching flip-flop's clock arrives 2.53 ns late
+  through the tree (1.51 ns in `HL1`, where the same path had +0.33). The path itself is
+  2.95 ns. Open with the set-up: an output delay that follows the clock tree.
+
+**3. `det_a` alone with each square in halves** (`docs/gates/rx_front.md`, this date;
+`src-dq1`, d2b3ae5's `hw/`; the set-up of `g1` to `g3`, ten threads each, 40 min):
+
+| Run | Seed | Worst slack between flip-flops | its path | Failing endpoints | From an input | Hold | Cell area | `sumge_alone` after synthesis | Flip-flops |
+|---|---|---|---|---|---|---|---|---|---|
+| `g1`–`g3` (before) | 1, 2, 3 | +0.36 to +0.55 ns | `c_re` → `sq_re3` in two of three | 0 | +0.57 to +0.72 | +0.19 to +0.22 | 0.80 mm² | 0.052 mm² | 2217 |
+| `d1_det_a` | the flow's | **+0.53 ns** | `h_re` → `s_im1`, 37 pins, 5.43 ns | **0** | +0.59 | +0.20 | 0.78 mm² | 0.070 mm² | 2281 |
+| `d2_det_a` | 2 | **+0.49 ns** | `p2` → `pp3`, 38 pins, 5.64 ns | **0** | +0.68 | +0.20 | 0.78 mm² | 0.070 mm² | 2281 |
+| `d3_det_a` | 3 | **+0.54 ns** | `h_im` → `s_im1`, 37 pins, 5.49 ns | **0** | +0.68 | +0.19 | 0.78 mm² | 0.070 mm² | 2281 |
+
+- The half-width products are in no run's twelve worst paths (to +0.72 ns). Stage 4,
+  with four operands and the constant more, is +0.62 to +0.72 ns (`sqd_*3` → `count`,
+  `fire`, `event_o`). The block's least paths are now stage 1 (a history sample's
+  products and their sum, +0.52 to +0.54) and P1·P2 (+0.49 to +0.58).
+- 2 % less cell area with 64 more flip-flops: three products of half width are smaller
+  than one of full width by more than the sum grows.
+
+**4. The front whole with that `det_a`** (`src-dq1`; the set-up of `x1`, hold margin 0.2),
+two runs of sixteen threads, 2 h 43 and 2 h 52 min: 4.48 and 4.51 mm² of cells, 23 373
+flip-flops, 2 macros.
+
+| Run | Seed | Worst setup slack | its path | Failing endpoints | From an input | Hold |
+|---|---|---|---|---|---|---|
+| `y1_rx_front` | the flow's | **+0.06 ns** | `u_latch.wa` → `u_latch.u_cline.u_b.rdata`, 16 pins, 6.05 ns | **0** | +0.47 | +0.10 |
+| `y2_rx_front` | 2 | **+0.16 ns** | the history macro → `u_decide.na_im`, 7 pins, 5.69 ns | **0** | +0.53 | +0.19 |
+
+- **Both runs close setup and hold; `det_a`'s squares are out of the worst paths.** The
+  half-width products are in neither run's twelve worst; stage 4 is +0.42 ns in `y2`
+  (`sqd_re3` → `count`) and above +0.41 in `y1`. `det_a`'s least path in the front is now
+  stage 1 (`h_re` → `ak1`, +0.40 and +0.22 ns), as alone.
+- **The margin is still seed-sized.** +0.06 ns in `y1` is a path not seen near zero before:
+  the write address into the latch-built line of `rx_latch` (`u_cline`), next +0.25 (the
+  history's read). After the clock tree `y1` was estimated 0.00 and `y2` −0.05 ns. Two
+  runs; of seven runs of the front with the three changes of #110, five close and the two
+  that fail are both before this change, at the place it removes.
+- Hold with the margin of 0.2 ns over the seven runs: five hold (+0.03 to +0.19 ns), two
+  fail (−0.02, −0.09 ns), all at the 512-word macros' pins.
+- Sixteen threads a run: 2 h 50 min against 3 h 50 min with eight.
+
+**Open:** the hold margin for runs with the 512-word macros (the founder's setting); the
+probe's output delay against the clock tree (`rx_age`); in the receiver whole,
+`dc_estimate`'s `pe_re`, the macros' reads and the Viterbi metric within 0.25 ns of zero
+or below, one seed; `rx_latch`'s line write in the front (+0.06 ns in one run of seven).
+Not covered, as before: the slow corner, sign-off.
