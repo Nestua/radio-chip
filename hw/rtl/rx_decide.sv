@@ -20,7 +20,8 @@
 //                that ends a correlated window (m = 63 … 62 + w, 127 … 126 + w) three cycles
 //                of wait. The first symbol's w correlations wait for the second's; each pair
 //                gives |c1|² + |c2|² to the confirmation and |c1 + c2|² to the coherence; the
-//                first 128 rotated samples give the energy.
+//                first 128 rotated samples give the energy (the squares registered, summed
+//                a cycle on: long before the rules read it).
 //   the rules    energy > 0, 2·confirmation ≥ E_L·energy, 2·coherence ≥ E_L·energy.
 //   the CFO      coarse = −(coarse angle << 2); the fine angle is the lag-64 step itself;
 //                residual = the low 16 bits of (−fine angle − coarse), signed; the word
@@ -263,6 +264,17 @@ module rx_decide
     logic                   t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last;
     logic [M_W-1:0]         conf, coh;
     logic [N_W-1:0]         en;
+    // The energy's squares registered alone (a product fills a cycle at 160 MHz:
+    // silicon_probe.md, 2026-11-30), both terms of its sum a cycle on (lib/sum_alone.sv, ADR
+    // 0011). 128 squares of at most 2^(2·Z_BITS − 2) each, twice: exact in N_W bits.
+    logic [2*Z_BITS-1:0]    ez_re, ez_im;
+    logic                   ez_v;                         // ez_re, ez_im belong to the energy
+    logic [2:0][N_W-1:0]    en_a;
+    logic [N_W-1:0]         en_next;
+    assign en_a[0] = en;
+    assign en_a[1] = N_W'(ez_re);
+    assign en_a[2] = N_W'(ez_im);
+    sum_alone #(.W(N_W), .NA(3), .NB(0)) u_en (.a(en_a), .b('0), .y(en_next));
     logic [N_W+19:0]        rhs;
     logic signed [M_W+3:0]  d_conf, d_coh;                // 2·x − E_L·energy
     logic                   ok_conf, ok_coh, en_pos, tail_rdy, fine_rdy, res_done, res_acq;
@@ -325,6 +337,8 @@ module rx_decide
         m_a <= (2*C_W+1)'(qa_re) + (2*C_W+1)'(qa_im);
         m_b <= (2*C_W+1)'(qb_re) + (2*C_W+1)'(qb_im);
         m_s <= (2*C_W+3)'(qs_re) + (2*C_W+3)'(qs_im);
+        ez_re <= unsigned'(wz_re);
+        ez_im <= unsigned'(wz_im);
         rhs <= (N_W+20)'(en) * (N_W+20)'(LTF_TAP_ENERGY);
         // The rules in two stages (the schedule's two): the difference, its sign.
         d_conf  <= $signed({3'b0, conf, 1'b0}) - $signed((M_W+4)'(rhs));
@@ -337,7 +351,7 @@ module rx_decide
             busy <= 1'b0;
             {g_run, gd_v, g_done, co_run, fi_run, ro_run} <= '0;
             {d_co, d_f0, d_f1, d_last, n_v, n_last, p_v, p_last, ro_dv} <= '0;
-            {t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last} <= '0;
+            {t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last, ez_v} <= '0;
             {cq_req, rq_fine, got_coarse, got_fine, fa_v} <= '0;
             {tail_rdy, fine_rdy, res_done, res_valid, res_sums, res_acq} <= '0;
             {q1, q2, dec_valid} <= '0;
@@ -459,11 +473,9 @@ module rx_decide
                 end
             end
             ro_dv <= ro_read && !acc_valid;
-            if (z_v && !acc_valid) begin
-                mz <= mz + 1'b1;
-                if (int'(mz) < 2 * LTF_SYMBOL_LEN)
-                    en <= en + N_W'(unsigned'(wz_re)) + N_W'(unsigned'(wz_im));
-            end
+            if (z_v && !acc_valid) mz <= mz + 1'b1;
+            ez_v <= z_v && int'(mz) < 2 * LTF_SYMBOL_LEN && !acc_valid;
+            if (ez_v && !acc_valid) en <= en_next;
 
             // -- the tail
             if (c_v && !acc_valid) oc <= oc + 1'b1;
