@@ -5,6 +5,7 @@
 #
 #   front_mem_blocks.sh <tag> <src>   runs asic-<tag>_<block> from the tree <src> (hw/rtl
 #                                     under it), with probe_run.sh
+#   ONLY="rx_search rx_front"         the blocks to run (default: all four)
 #
 # The stores go through the probe's wrapper (ram_1w1r.sv beside this file, as ram_1w1r_ihp.sv
 # in the run): rx_decide's history (512 × 26, two read ports) is two of the PDK's 512 × 32
@@ -16,7 +17,7 @@
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2")
 M=$R/asic-${MACROS_FROM:-HL1}; MD=${MACROS_DESIGN:-rx_handoff_data}
-common="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv /repo/hw/rtl/lib/smul_alone.sv /repo/hw/rtl/lib/mul_alone.sv /repo/hw/rtl/lib/sumge_alone.sv /work/ram_1w1r_ihp.sv /repo/hw/rtl/lib/ram_1w2r.sv"
+common="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv /repo/hw/rtl/lib/smul_alone.sv /repo/hw/rtl/lib/mul_alone.sv /repo/hw/rtl/lib/sumge_alone.sv /repo/hw/rtl/lib/sum_alone.sv /repo/hw/rtl/lib/add_alone.sv /work/ram_1w1r_ihp.sv /repo/hw/rtl/lib/ram_1w2r.sv"
 mk() {  # top, sources under hw/rtl
     local top=$1; shift
     local t=$R/asic-T${TAG}_$top
@@ -48,8 +49,9 @@ set_output_delay [expr \$clk_period * 0.2] -clock clk [all_outputs]
 EOC
     PROBE_CORES=${PROBE_CORES:-6} "$R/tools/probe_run.sh" start "${TAG}_$top" "T${TAG}_$top" "$SRC"
 }
-mk rx_latch  rx_latch.sv
-mk rx_search rx_search.sv
-mk rx_decide nco.sv ltf_corr1.sv rx_decide.sv
-mk rx_front  dc_block.sv det_a.sv cordic.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv rx_decide.sv rx_front.sv
+want() { case " ${ONLY:-rx_latch rx_search rx_decide rx_front} " in *" $1 "*) return 0 ;; esac; return 1; }
+want rx_latch  && mk rx_latch  rx_latch.sv
+want rx_search && mk rx_search rx_search.sv
+want rx_decide && mk rx_decide nco.sv ltf_corr1.sv rx_decide.sv
+want rx_front  && mk rx_front  dc_block.sv det_a.sv cordic.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv rx_decide.sv rx_front.sv
 date +%H:%M
