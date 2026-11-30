@@ -1274,3 +1274,58 @@ six threads each, 54 min. Before them `f2_det_a`, the first form: one operand a 
 
 **Not shown.** One corner, no sign-off. `det_a` inside the front; the front's blocks with
 memories and the front whole have not been through the flow in their present form.
+
+## 2026-11-30 · probe · the front's blocks with memories alone, and the front whole: `rx_latch` and `rx_decide` close, `rx_search` and the front do not
+
+`rx_latch`, `rx_search`, `rx_decide` each alone and `rx_front` whole (`dc_block`, `det_a`,
+the CORDICs, `nco`, `rx_latch`, `ltf_corr`, `rx_search`, `ltf_corr1`, `rx_decide`), tree
+`src-da3` (main de7ed0f's `hw/rtl` but for a sentence of `sumge_alone.sv`'s header),
+`tools/syn/ihp_sg13g2/front_mem_blocks.sh m1 src-da3` (in the repository with this entry,
+as run): IHP SG13G2, typical corner, 160 MHz, utilisation 40 %, placement density 0.60,
+`HOLD_SLACK_MARGIN` 0.2, every port with 20 % of the period as external delay, the flow's
+own seed, six threads each, the four at once. The stores go through the probe's wrapper:
+`rx_decide`'s history (512 × 26, two read ports) is two of the PDK's 512 × 32 macros,
+placed by the flow; `rx_latch`'s line (73 × 64, two read ports) and `rx_search`'s ring
+(81 × 44) are flip-flops (deeper than the 64-word macros, wider than the 512-word one).
+Macro views and wrapper from `asic-HL1`. Kept in `/data/radio-chip/asic-m1_rx_{latch,search,decide,front}-keep`.
+
+| Run | Worst slack between flip-flops | its path | Failing endpoints | From an input | Hold | Cell area | Flip-flops | Macros | Wall time |
+|---|---|---|---|---|---|---|---|---|---|
+| `m1_rx_latch` | **+1.29 ns** | `wa` → `u_cline.u_a.rdata`, 16 pins, 4.88 ns | **0** | +1.75 | +0.28 | 0.60 mm² | 5252 | 0 | 23 min |
+| `m1_rx_search` | +2.04 ns | `e` → `acc_imax`, 20 pins, 4.10 ns | 6, from the input | **−0.14** | +0.20 | 0.55 mm² | 4433 | 0 | 17 min |
+| `m1_rx_decide` | **+0.41 ns** | `tb_im` → `qb_im`, 32 pins, 5.66 ns | **0** | +1.28 | +0.19 | 1.79 mm² | 5771 | 2 | 1 h 28 min |
+| `m1_rx_front` | **−1.01 ns** | `u_corr.out_im` → `u_search.pair`, 63 pins, 7.13 ns | **41** | +0.53 | +0.11 | 4.66 mm² | 23 220 | 2 | 3 h 50 min |
+
+The front's failing endpoints by register (count, worst slack):
+
+| Register | Endpoints | Worst | Path | The same path in the block alone |
+|---|---|---|---|---|
+| `u_search.pair` | 13 | −1.01 ns | `u_corr.out_im` → a 20 × 20 square (3.2 ns) → the sum of the two squares (3.8 ns) | from the port, 4.26 ns of logic: −0.14 ns against the placeholder |
+| `u_decide.res_energy` | 7 | −0.72 ns | `u_decide.u_nco.out_re` → a square (2.5 ns) → `en + wz_re + wz_im`, 29 `rebuffer` cells in series on it (1.8 ns) | +0.50 ns |
+| `u_decide.na_re` | 10 | −0.08 ns | the history macro's read (clock to output 3.95 ns) → `round_sat` → the multiplier's input register (2.28 ns) | +0.44 ns |
+| `u_decide.na_im` | 11 | −0.06 ns | the same | +0.45 ns |
+
+**What the runs say**
+- **`rx_latch` and `rx_decide` close 160 MHz alone**, with no setup or hold violation.
+  `rx_decide`'s eleven worst paths are within +0.41 to +0.57 ns: its products into their
+  registers, the macro's read, the energy sum. It has little to give.
+- **`rx_search` does not close against the placeholder, and not in the front**: its first
+  stage squares the correlator's output and sums the two squares in one cycle,
+  `pair <= sq_re + sq_im`. That is the shape `det_a`'s stage 3 had (entry above): a
+  product and another operator in series. Everything behind `pair` has 2 ns to spare.
+- **The front whole fails where its blocks alone had the least margin, and by more**: the
+  same three paths are 0.5 to 1.2 ns slower in the front than in the block. In a design of
+  23 220 flip-flops and 4.66 mm² of cells the repair leaves more on them (63 pins against
+  49 on `pair`; a chain of 29 `rebuffer` cells on `res_energy`, the pattern of the entries
+  of 2026-11-29 for the data path, here after a product that is in a module
+  of its own). **A block's margin alone of half a nanosecond did not carry into the
+  front.**
+- No hold violation in any of the four (+0.11 ns in the front, with macros).
+- Every other block of the front is clear in the front: `det_a`, `ltf_corr`, `ltf_corr1`,
+  `nco`, `rx_latch`, the CORDICs and `dc_block` have no failing endpoint.
+
+**Not shown.** One seed, one corner, no sign-off. The front with `rx_handoff` and the data
+path. What the `rebuffer` chain on `res_energy` costs (the path's slack without it).
+**Open:** `rx_search`'s first stage (the squares, then their sum a cycle on, the block's
+latency kept); `rx_decide`'s energy sum and the logic after the history's read, in the
+front; then the front whole again, over several seeds.

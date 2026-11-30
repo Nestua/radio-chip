@@ -1,0 +1,55 @@
+#!/bin/bash
+# The receiver front's blocks with memories, each alone, and the front whole, through the open
+# flow at 160 MHz (docs/gates/silicon_probe.md, 2026-11-30), as blocks.sh beside it does for
+# the data path's. As run, on the build server.
+#
+#   front_mem_blocks.sh <tag> <src>   runs asic-<tag>_<block> from the tree <src> (hw/rtl
+#                                     under it), with probe_run.sh
+#
+# The stores go through the probe's wrapper (ram_1w1r.sv beside this file, as ram_1w1r_ihp.sv
+# in the run): rx_decide's history (512 × 26, two read ports) is two of the PDK's 512 × 32
+# macros; rx_latch's line (73 × 64, two read ports) and rx_search's ring (81 × 44) are
+# deeper than the 64-word macros and wider than the 512-word one, and stay flip-flops. The
+# macros' views and the wrapper are taken from a run that had them, $PROBE_ROOT/asic-$MACROS_FROM
+# (default HL1, its design rx_handoff_data). Macros are placed by the flow. Every port has the
+# placeholder of 20 % of the period as external delay; the hold margin is the probe's 0.2 ns.
+set -euo pipefail
+R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2")
+M=$R/asic-${MACROS_FROM:-HL1}; MD=${MACROS_DESIGN:-rx_handoff_data}
+common="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv /repo/hw/rtl/lib/smul_alone.sv /repo/hw/rtl/lib/mul_alone.sv /repo/hw/rtl/lib/sumge_alone.sv /work/ram_1w1r_ihp.sv /repo/hw/rtl/lib/ram_1w2r.sv"
+mk() {  # top, sources under hw/rtl
+    local top=$1; shift
+    local t=$R/asic-T${TAG}_$top
+    rm -rf "$t"; mkdir -p "$t/$top"
+    local files="$common"
+    for f in "$@"; do files="$files /repo/hw/rtl/$f"; done
+    cat > "$t/$top/config.mk" <<EOC
+export DESIGN_NAME = $top
+export DESIGN_NICKNAME = $top
+export PLATFORM = ihp-sg13g2
+export SYNTH_HDL_FRONTEND = slang
+export VERILOG_FILES = $files
+export SDC_FILE = /work/$top/constraint.sdc
+export CORE_UTILIZATION = 40
+export PLACE_DENSITY ?= 0.60
+export TNS_END_PERCENT = 100
+export SYNTH_MEMORY_MAX_BITS = 16384
+export HOLD_SLACK_MARGIN = 0.2
+EOC
+    cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
+    grep -E '^export ADDITIONAL_' "$M/$MD/config.mk" >> "$t/$top/config.mk"
+    cat > "$t/$top/constraint.sdc" <<EOC
+current_design $top
+set clk_period 6.25
+create_clock -name clk -period \$clk_period [get_ports clk]
+set non_clock_inputs [lsearch -inline -all -not -exact [all_inputs] [get_ports clk]]
+set_input_delay  [expr \$clk_period * 0.2] -clock clk \$non_clock_inputs
+set_output_delay [expr \$clk_period * 0.2] -clock clk [all_outputs]
+EOC
+    PROBE_CORES=${PROBE_CORES:-6} "$R/tools/probe_run.sh" start "${TAG}_$top" "T${TAG}_$top" "$SRC"
+}
+mk rx_latch  rx_latch.sv
+mk rx_search rx_search.sv
+mk rx_decide nco.sv ltf_corr1.sv rx_decide.sv
+mk rx_front  dc_block.sv det_a.sv cordic.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv rx_decide.sv rx_front.sv
+date +%H:%M
