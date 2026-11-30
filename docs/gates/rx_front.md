@@ -4944,8 +4944,12 @@ equalities Σ a = Σ b + KB and their two neighbours shared among the four opera
 small sums around the constant); `make -C hw det` (11 segments, 18 943 samples, 5302
 fires, 1306 events); `scripts/check.sh` green (every gate that holds `det_a`). The gate
 `sumge` was changed first and failed to build against the module without `KB`.
+After the review (below), at the commit of this entry: `make -C hw det_ge`, new, in
+`make -C hw all`: 2 763 725 cases, 1 701 035 true, 294 699 exact equalities, 345 792 with
+|C| of 2^30 or more, 0 mismatches; `scripts/check.sh` green again.
 
-**Mutants** (each on a private copy of `hw/`; 20, every one fails its gate on mismatches):
+**Mutants** (each on a private copy of `hw/`; 18, two of them run through `front` as
+well; every one fails its gate on mismatches):
 - `make -C hw det`: the cross term a bit low (1407); its sign bit not inverted, real part
   (5347), imaginary (7186), or taken from the other component (3036); the constant half
   (11 138), with a second bit (4513), or not subtracted in the module (11 151); {lo², hi²}
@@ -4959,5 +4963,28 @@ fires, 1306 events); `scripts/check.sh` green (every gate that holds `det_a`). T
 - Four first forms failed lint only (an unused signal or parameter) and are not counted;
   each was rerun in a form that compiles, above.
 
-**Not shown here:** the timing, in `silicon_probe.md`, this date. **Open, as before:** a
-sample at the threshold in `det`'s vectors (the equalities are in `sumge`'s gate only).
+**The pre-PR review** (an independent agent, 2026-11-30 to 12-01) did not refute the
+change: the identity and every width by derivation; `main`'s `det_a` beside the branch's
+with every port compared each cycle (2 457 268 cycles with gaps, clears and resets, 0
+differing; a harness of its own, not in the repo); thirteen mutants of its own. It found:
+- **A hole of the gates.** Three mutants passed `sumge`, `det`, `latch`, `search`,
+  `decide` and a build of `front`: the constant one more (wrong only at equality of the
+  two sides); the cross term's second bit a copy of its sign (wrong only for |hi·lo| of
+  2^30 or more); hi² zero for hi = −2^15 (not reachable: |C| < 2^31). Every vector comes
+  through a 12-bit ADC and keeps |C| under 2^29, and `sumge` has the constant typed in,
+  not `det_a`'s. The old square had the same range unseen, but as one `*`.
+  **Closed by the gate `det_ge`** (`hw/tb/tb_det_ge.cpp`): `det_a` itself, stage 2's
+  registers written by the testbench, the comparison against exact 128-bit arithmetic
+  over any C of 32 bits and P of 31, thresholds within ±2 of each C's own, constructed
+  equalities. On private copies it fails all three (294 699 mismatches, every equality;
+  2318; 34 613) and five more: the cross term's sign bit not inverted (1 085 175), lo
+  sign-extended (423 281), the constant half (803 531), lo without its top bit in the
+  cross term (423 189), `≥` made `>` in `sumge_alone` (294 699).
+- `KB` is a parameter that is not a width, and `sumge_alone` has a gate of its own,
+  against ADR 0011's decision 3 as written: the ADR is amended in this PR.
+- `sumge_alone`'s header still said eight operands; wording of the journals. Corrected.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date. The probe's runs are
+from d2b3ae5's `hw/`; the commits after it change no RTL but a comment. **Open, as
+before:** a sample at the threshold in `det`'s vectors (the equalities are in the gates
+`sumge` and `det_ge`).

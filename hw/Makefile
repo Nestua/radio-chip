@@ -18,7 +18,7 @@ RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
 VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr cordic nco det latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data
 # `cordic_arb` and `cordic_iter` replay the CORDIC's vectors; `handoff_forced` holds the hand-off to itself.
-BLOCKS    := ram sumge narrow cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
+BLOCKS    := ram sumge det_ge narrow cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
 # Generated SystemVerilog (rvec).
 GEN_RTL   := rtl/gen/rx_front_rom_pkg.sv
 GEN_FFT   := rtl/gen/fft64_rom_pkg.sv
@@ -32,6 +32,7 @@ ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
 TOP_sumge     := sumge_alone
+TOP_det_ge    := det_a
 TOP_narrow    := narrow_bank
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
@@ -62,6 +63,7 @@ TOP_dc_estimate := dc_estimate
 TOP_handoff_forced := handoff_alone
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
+SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_a.sv
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
@@ -132,6 +134,15 @@ sumge:
 		"-GKB=80'h00020000000000000000" \
 		$(SRC_sumge) tb/tb_sumge.cpp -o sim_sumge
 	./obj_dir/sumge/sim_sumge
+
+# det_a's threshold (the squares' halves of stage 3 and the sum of stage 4) over the whole
+# range of C and P, against exact arithmetic: the registers of stage 2 are written by the
+# testbench (hence --public-flat-rw), which det's vectors cannot reach.
+det_ge:
+	rm -rf obj_dir/det_ge && mkdir -p obj_dir/det_ge
+	$(VERILATOR) $(VFLAGS) --public-flat-rw --Mdir obj_dir/det_ge --top-module det_a \
+		$(SRC_det_ge) tb/tb_det_ge.cpp -o sim_det_ge
+	./obj_dir/det_ge/sim_det_ge
 
 # A narrowing kept with its memory word (narrow_wr.sv, narrow_rd.sv): every value, against
 # round_sat and the rounding written out in the testbench; rx_decide's shape first.

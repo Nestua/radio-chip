@@ -70,6 +70,23 @@ worst paths. Chasing them costs a batch of 3.5 hours a path.
   its own later; it does not conflict with the rule.
 - **Keep every block's hierarchy.** Tried with the flow's option above; not pursued.
 
+## Amendment, 2026-12-01: sums of several operands
+
+Decision 3 as written ("parameters for widths only", "no gate of its own") does not
+describe two modules added since, both of the same kind as the others (exact arithmetic,
+no function of its own, kept through synthesis):
+
+- `sum_alone` (y = Σ a − Σ b) and `sumge_alone` (y = Σ a ≥ Σ b + KB) take the counts of
+  their operands as parameters, and `sumge_alone` a constant, `KB`. The reason is
+  measured: a caller's constant does not pass a kept module's ports, so a zero or constant
+  operand costs a full adder row (`silicon_probe.md`, 2026-11-30).
+- `sumge_alone` has a gate of its own, `make -C hw sumge`, because its callers' vectors
+  hold no equality of the two sides. A library module gets a gate of its own when the
+  callers' gates cannot reach its corners; the caller's gate and mutants remain required.
+
+Decision 3 otherwise stands: one module a shape, exact, nothing a caller could not have
+written as an expression.
+
 ## Consequences
 
 - More small instances in the RTL and a file list that names the library modules for

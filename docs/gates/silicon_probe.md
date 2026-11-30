@@ -1438,13 +1438,17 @@ endpoints, no hold violation (+0.07 ns).**
 
 - **The flow takes the receiver whole with the twelve macros placed by hand**, routed,
   with no hold violation.
-- **Between flip-flops it fails by 0.22 ns in this seed**, and four more groups are within
+- **Between flip-flops it fails by 0.22 ns in this seed**, and three more groups are within
   0.06 ns of zero: every block's least path, each some tenths slower than in its smaller
   run (`pe_re` and the macros' reads closed in `rx_handoff_data`'s four seeds, 2026-11-29). `det_a`'s square is not among them here (+0.16 ns).
 - **`rx_age` is the probe's set-up, not logic**: the output is required 1.25 ns before the
   ideal clock edge at the port, and the launching flip-flop's clock arrives 2.53 ns late
   through the tree (1.51 ns in `HL1`, where the same path had +0.33). The path itself is
   2.95 ns. Open with the set-up: an output delay that follows the clock tree.
+  Re-timed on the final database (the same parasitics; the outputs required 1.25 ns
+  before a clock that arrives 2.0 ns late, the tree's earliest leaf being 2.03 and its
+  latest 2.54 ns): `rx_age` +1.51 ns, no output fails setup or hold, and the run is
+  −0.22 ns with 7 failing endpoints, all between flip-flops.
 
 **3. `det_a` alone with each square in halves** (`docs/gates/rx_front.md`, this date;
 `src-dq1`, d2b3ae5's `hw/`; the set-up of `g1` to `g3`, ten threads each, 40 min):
@@ -1481,8 +1485,9 @@ flip-flops, 2 macros.
   history's read). After the clock tree `y1` was estimated 0.00 and `y2` −0.05 ns. Two
   runs; of seven runs of the front with the three changes of #110, five close and the two
   that fail are both before this change, at the place it removes.
-- Hold with the margin of 0.2 ns over the seven runs: five hold (+0.03 to +0.19 ns), two
-  fail (−0.02, −0.09 ns), all at the 512-word macros' pins.
+- Hold with the margin of 0.2 ns over the seven runs of the front made with it (the six
+  with the three changes that are not `x3`, and `t1` with two): five hold (+0.03 to
+  +0.19 ns), two fail (−0.02 ns, `u3`; −0.09 ns, `t1`), at the 512-word macros' pins.
 - Sixteen threads a run: 2 h 50 min against 3 h 50 min with eight.
 
 **Open:** the hold margin for runs with the 512-word macros (the founder's setting); the

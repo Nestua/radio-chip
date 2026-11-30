@@ -21,7 +21,7 @@ than once to runs that were larger, slower or later-read than the question neede
    large run's time and uses every thread it is given. One or two runs: `PROBE_CORES=16`.
    Three or four: 8. The front took 2 h 50 min in two runs of sixteen threads, 3 h 50 min
    in two runs of eight and 5 h in seven runs of six; the whole receiver took 9 h 50 min
-   with 8 while 24 threads stood idle.
+   with 8, beside at most two front runs of eight.
 3. **Read a run early and stop it.** `probe_run.sh status` prints the worst slack after
    placement, after the clock tree (about 40 min into a front run) and after global
    routing. They are estimates and decide nothing by themselves, but they rank variants and

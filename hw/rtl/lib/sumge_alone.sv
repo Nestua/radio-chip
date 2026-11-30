@@ -7,7 +7,8 @@
 // sum and the product by the constant in one cycle and the comparison in the next, missed
 // 160 MHz by 1.40 ns in the first of the two; with the products alone in that cycle and this
 // module in the next (eight operands of 80 bits) det_a closes by 0.36 to 0.55 ns over
-// three placement seeds.
+// three placement seeds; with the squares' parts summed here too (ten operands and the
+// constant KB), by 0.49 to 0.54 ns.
 // No function of its own: unsigned operands of W bits, the sums exact (G more bits than W,
 // for the larger count of operands, and a sign). A constant operand is not free: the tool
 // does not carry a caller's constants through a kept module's ports (with nine zero
@@ -15,7 +16,7 @@
 // the operands it has. A constant the caller does need on b's side is the parameter KB,
 // which the tool folds into the sum inside the module.
 // Golden model: none of its own (the caller's). Gate: make -C hw sumge (exact sums, with
-// equalities and their neighbours), and the caller's (make -C hw det).
+// equalities and their neighbours), and the caller's (make -C hw det, det_ge).
 
 `default_nettype none
 
