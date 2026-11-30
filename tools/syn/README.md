@@ -1,0 +1,59 @@
+# The silicon probe: how to get an answer fast
+
+The scripts here take G3-passed blocks through the open ASIC flow (OpenROAD-flow-scripts, IHP
+SG13G2, 160 MHz) for timing and area. The evidence is in `docs/gates/silicon_probe.md`; this
+file is the working practice, learnt from the runs of 2026-11-25 to 30. A day was lost more
+than once to runs that were larger, slower or later-read than the question needed.
+
+## The rule: the smallest run that answers the question
+
+| Question | Run | Time |
+|---|---|---|
+| Does this path close after my change? | The block alone (`ihp_sg13g2/blocks.sh`, `front_blocks.sh`, `front_mem_blocks.sh` with `ONLY=`) | 20 to 60 min; 1 h 30 with macros |
+| Does the block still close with its neighbours? | The whole (`rx_front`, `rx_handoff_data`, `rx_all`), once, as the last check | 2 to 5 h |
+| Would another setting of the flow or of the constraints help? | Re-time a kept final database with the changed SDC | 1 to 2 min |
+
+1. **A path inside one block is fixed and checked on that block alone.** The whole is run
+   to confirm, not to find out. A path that fails in the whole and not in the block alone
+   is still fixed in the block: aim for a margin alone of 0.5 ns or more, because the same
+   path is 0.2 to 1.2 ns slower in the whole (entries of 2026-11-30).
+2. **Threads follow the count of runs.** The server has 32. Detailed routing is most of a
+   large run's time and uses every thread it is given. One or two runs: `PROBE_CORES=16`.
+   Three or four: 8. The front took 3 h 50 min in two runs of eight threads and 5 h in
+   seven runs of six; the whole receiver took 9 h 50 min with 8 while 24 threads stood
+   idle. (A front run with 16 threads has not been timed yet.)
+3. **Read a run early and stop it.** `probe_run.sh status` prints the worst slack after
+   placement, after the clock tree (about 40 min into a front run) and after global
+   routing. They are estimates and decide nothing by themselves, but they rank variants and
+   have named the failing place every time. After the clock tree, `probe_run.sh paths <run>
+   cts` names the endpoints. A variant clearly worse than its siblings is stopped
+   (`probe_run.sh stop`), not waited for. Of the three estimates the one after the clock
+   tree has been nearest the final slack (within 0.3 ns in the front's runs); the one
+   after global routing is 0.3 to 0.9 ns below it.
+4. **Several seeds at once, never one after another.** One seed says little here: the
+   front's final slack moved by 0.5 ns between seeds and trees with the same logic. Start
+   the seeds together (`GPL_RANDOM_SEED=2` and so on as arguments of `probe_run.sh start`).
+5. **While runs are in flight, the next piece of work goes on.** Journal drafts, the next
+   block's change and its gates do not wait for the server.
+
+## What a result is worth
+
+- "Closes" is written of the runs that were made: their seeds, the typical corner, no
+  sign-off. A margin under 0.2 ns in the whole has not held from one seed to the next.
+- A run from a tree that is not the commit's is named as such in the journal.
+- Setup and hold both: a larger `HOLD_SLACK_MARGIN` buys hold at the macros' pins with
+  setup margin elsewhere.
+
+## Commands (on the build server, `/data/radio-chip`)
+
+```
+tools/probe_run.sh start <run> <template> <src> [VAR=value ...]   # PROBE_CORES=16 in front
+tools/probe_run.sh status [run ...]
+tools/probe_run.sh paths <run> [place|cts|grt|final]
+tools/probe_run.sh stop <run>
+tools/probe_run.sh keep <run>                # reports, logs, final database
+tools/blk_paths.sh <run> <top>               # slack by kind of path, the worst paths
+```
+
+The header of `probe_run.sh` has the details; the set-up of each family of runs is in
+`ihp_sg13g2/` beside the script that starts it.

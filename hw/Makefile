@@ -128,7 +128,8 @@ ram:
 # corners, random operands, equalities and their neighbours.
 sumge:
 	rm -rf obj_dir/sumge && mkdir -p obj_dir/sumge
-	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/sumge --top-module sumge_alone -GW=80 -GNA=2 -GNB=6 \
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/sumge --top-module sumge_alone -GW=80 -GNA=4 -GNB=6 \
+		"-GKB=80'h00020000000000000000" \
 		$(SRC_sumge) tb/tb_sumge.cpp -o sim_sumge
 	./obj_dir/sumge/sim_sumge
 

@@ -1,8 +1,9 @@
-// Gate for hw/rtl/lib/sumge_alone.sv (y = Σ a ≥ Σ b) at W = 80, NA = 2, NB = 6, det_a's shape:
-// against exact 128-bit sums, on the corners (zeros, all ones on either side), on random
-// operands at full and at small magnitudes, and on constructed equalities with their two
-// neighbours (Σ a = Σ b, Σ b ± 1), which det_a's own vectors do not hold. The module has no
-// clock. Exit code 0 = gate passed.
+// Gate for hw/rtl/lib/sumge_alone.sv (y = Σ a ≥ Σ b + KB) at W = 80, NA = 4, NB = 6 and
+// KB = 2^65, det_a's shape: against exact 128-bit sums, on the corners (zeros, all ones on
+// either side), on random operands at full and at small magnitudes (with Σ a on either side
+// of the constant), and on constructed equalities with their two neighbours (Σ a = Σ b + KB
+// and that ± 1), which det_a's own vectors do not hold. The module has no clock.
+// Exit code 0 = gate passed.
 
 #include <cstdint>
 #include <cstdio>
@@ -14,7 +15,8 @@
 namespace {
 
 using u128 = unsigned __int128;
-constexpr int W = 80, NA = 2, NB = 6;
+constexpr int W = 80, NA = 4, NB = 6;
+const u128 KB = static_cast<u128>(1) << 65;  // the Makefile's -GKB
 const u128 MASK = (static_cast<u128>(1) << W) - 1;
 
 std::mt19937_64 rng(0x5063e001);
@@ -41,7 +43,7 @@ void check(Vsumge_alone& dut, const u128* a, const u128* b) {
     for (int i = 0; i < NA; i++) { put(dut.a, i, a[i]); sa += a[i]; }
     for (int j = 0; j < NB; j++) { put(dut.b, j, b[j]); sb += b[j]; }
     dut.eval();
-    const bool want = sa >= sb;
+    const bool want = sa >= sb + KB;
     cases++;
     ones += want;
     if (static_cast<bool>(dut.y) != want) {
@@ -70,21 +72,35 @@ int main(int argc, char** argv) {
         for (auto& v : b) v = rnd(wb);
         check(dut, a, b);
     }
-    // Equalities and their neighbours: Σ b below 2^79, a[0] + a[1] = Σ b + {−1, 0, +1}.
+    // Small sums around the constant: Σ b a few bits, Σ a near KB.
+    for (int n = 0; n < 100000; n++) {
+        for (auto& v : b) v = rnd(1 + static_cast<int>(rng() % 8));
+        for (auto& v : a) v = 0;
+        a[rng() % NA] = KB - 2048 + rnd(12);
+        a[rng() % NA] += rnd(1 + static_cast<int>(rng() % 12));
+        check(dut, a, b);
+    }
+    // Equalities and their neighbours: Σ b below 2^79, Σ a = Σ b + KB + {−1, 0, +1}, shared
+    // among the operands of a.
     for (int n = 0; n < 200000; n++) {
         u128 sb = 0;
         const int wb = 2 + static_cast<int>(rng() % (W - 5));
         for (auto& v : b) { v = rnd(wb); sb += v; }
         if (sb == 0) { b[0] = 1; sb = 1; }
         for (int d = -1; d <= 1; d++) {
-            const u128 sa = sb + static_cast<u128>(d + 1) - 1;
-            a[0] = rnd(127) % (sa + 1);
-            a[1] = sa - a[0];
+            u128 rest = sb + KB + static_cast<u128>(d + 1) - 1;
+            for (int i = 0; i < NA - 1; i++) {
+                a[i] = rnd(127) % (rest + 1);
+                if (a[i] > MASK) a[i] = MASK;
+                rest -= a[i];
+            }
+            if (rest > MASK) { a[0] += rest - MASK; rest = MASK; }
+            a[NA - 1] = rest;
             check(dut, a, b);
         }
     }
     dut.final();
-    std::printf("sumge G3 (W = %d, NA = %d, NB = %d): %ld cases (%ld true), %ld mismatches\n",
+    std::printf("sumge G3 (W = %d, NA = %d, NB = %d, KB = 2^65): %ld cases (%ld true), %ld mismatches\n",
                 W, NA, NB, cases, ones, wrong);
     return wrong == 0 && ones != 0 && ones != cases ? 0 : 1;
 }
