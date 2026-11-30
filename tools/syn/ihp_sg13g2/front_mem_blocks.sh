@@ -8,7 +8,7 @@
 #   ONLY="rx_search rx_front"         the blocks to run (default: all four)
 #
 # The stores go through the probe's wrapper (ram_1w1r.sv beside this file, as ram_1w1r_ihp.sv
-# in the run): rx_decide's history (512 × 26, two read ports) is two of the PDK's 512 × 32
+# in the run): rx_decide's history (512 × 32, two read ports) is two of the PDK's 512 × 32
 # macros; rx_latch's line (73 × 64, two read ports) and rx_search's ring (81 × 44) are
 # deeper than the 64-word macros and wider than the 512-word one, and stay flip-flops. The
 # macros' views and the wrapper are taken from a run that had them, $PROBE_ROOT/asic-$MACROS_FROM
@@ -52,6 +52,6 @@ EOC
 want() { case " ${ONLY:-rx_latch rx_search rx_decide rx_front} " in *" $1 "*) return 0 ;; esac; return 1; }
 want rx_latch  && mk rx_latch  rx_latch.sv
 want rx_search && mk rx_search rx_search.sv
-want rx_decide && mk rx_decide nco.sv ltf_corr1.sv rx_decide.sv
-want rx_front  && mk rx_front  dc_block.sv det_a.sv cordic.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv rx_decide.sv rx_front.sv
+want rx_decide && mk rx_decide nco.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv
+want rx_front  && mk rx_front  dc_block.sv det_a.sv cordic.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv rx_front.sv
 date +%H:%M

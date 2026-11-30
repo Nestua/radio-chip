@@ -22,7 +22,8 @@
 //                of wait. The first symbol's w correlations wait for the second's; each pair
 //                gives |c1|² + |c2|² to the confirmation and |c1 + c2|² to the coherence; the
 //                first 128 rotated samples give the energy (the squares registered, summed
-//                a cycle on: long before the rules read it).
+//                a cycle on: long before the rules read it; the probe res_energy shows the
+//                sum a cycle later while it grows, the same with the result).
 //   the rules    energy > 0, 2·confirmation ≥ E_L·energy, 2·coherence ≥ E_L·energy.
 //   the CFO      coarse = −(coarse angle << 2); the fine angle is the lag-64 step itself;
 //                residual = the low 16 bits of (−fine angle − coarse), signed; the word
@@ -128,43 +129,22 @@ module rx_decide
     end
 
     // ---- the history
-    // A word is y and, a component, the carries of its narrowing v = round_sat(y) to E bits:
-    // v = q + up, q = y without its low bits, up 0 or 1 (half to even; never past the
-    // maximum), and carry g is up with every bit of q below group g set, so that group g of v
-    // is group g of q plus its carry: HG bits, nothing rippling between groups. The narrowing
-    // is made once, at the write, from the DC blocker's register; a read is followed by
-    // HG-bit increments only. The memory's output is late (the macro's clock to output is
-    // 3.95 ns of the 6.25: silicon_probe.md, 2026-11-30).
+    // A word is y and, a component, the carries of its narrowing v = round_sat(y) to E bits
+    // (narrow_wr.sv, narrow_rd.sv; gate make -C hw narrow): the narrowing is made once, at
+    // the write, from the DC blocker's register, and a read is followed by HG-bit increments
+    // only. The memory's output is late (the macro's clock to output is 3.95 ns of the 6.25:
+    // silicon_probe.md, 2026-11-30).
     localparam int HG   = 4;                      // bits a carry group
     localparam int HN   = E / HG;                 // groups
-    localparam int HS   = Y_BITS - E;             // bits the narrowing drops
     localparam int HV_W = 2 * Y_BITS + 2 * HN;    // {carries re, carries im, y_re, y_im}
-    if (E % HG != 0 || HS < 1) begin : g_bad_groups
-        $error("rx_decide: EST_BITS must be whole carry groups, and less than Y_BITS");
-    end
-
-    function automatic logic [HN-1:0] carries(input logic [E-1:0] q,     // y's high E bits
-                                              input logic [E-1:0] v);
-        logic up;
-        up = v != q;
-        for (int g = 0; g < HN; g++) begin
-            carries[g] = up;
-            for (int k = 0; k < HG * g; k++) if (!q[k]) carries[g] = 1'b0;
-        end
-    endfunction
-    function automatic logic signed [E-1:0] narrowed(input logic [Y_BITS-1:0] y,
-                                                     input logic [HN-1:0]     c);
-        for (int g = 0; g < HN; g++)
-            narrowed[HG*g +: HG] = y[HS + HG*g +: HG] + HG'(c[g]);
-    endfunction
 
     logic [POS_W-1:0]      hw;                    // the sample at the write port
     logic                  re_a, re_b;
     logic [POS_W-1:0]      ad_a, ad_b;
     logic [HV_W-1:0]       rd_a, rd_b;
-    logic signed [E-1:0]   wv_re, wv_im;          // the sample being written, narrowed
-    round_sat #(.IN_W(Y_BITS), .SHIFT(HS), .OUT_W(E)) u_wv_re (.in(y_re), .out(wv_re));
-    round_sat #(.IN_W(Y_BITS), .SHIFT(HS), .OUT_W(E)) u_wv_im (.in(y_im), .out(wv_im));
+    logic [HN-1:0]         wc_re, wc_im;          // the carries of the sample being written
+    narrow_wr #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_wc_re (.y(y_re), .c(wc_re));
+    narrow_wr #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_wc_im (.y(y_im), .c(wc_im));
     always_ff @(posedge clk) begin
         if (!rst_n)       hw <= '0;
         else if (y_valid) hw <= hw + 1'b1;
@@ -172,8 +152,7 @@ module rx_decide
     ram_1w2r #(.W(HV_W), .DEPTH(HISTORY)) u_hist (
         .clk,
         .we(y_valid), .waddr(hw),
-        .wdata({carries(y_re[Y_BITS-1:HS], unsigned'(wv_re)),
-                carries(y_im[Y_BITS-1:HS], unsigned'(wv_im)), y_re, y_im}),
+        .wdata({wc_re, wc_im, y_re, y_im}),
         .re_a, .raddr_a(ad_a), .rdata_a(rd_a),
         .re_b, .raddr_b(ad_b), .rdata_b(rd_b)
     );
@@ -244,10 +223,14 @@ module rx_decide
     logic signed [S_W-1:0] cc_re, cc_im, cf_re, cf_im;
     logic                  rq_fine, got_coarse, got_fine;
 
-    assign ea_re = narrowed(rd_a[2*Y_BITS-1:Y_BITS], rd_a[HV_W-1 -: HN]);
-    assign ea_im = narrowed(rd_a[Y_BITS-1:0],        rd_a[2*Y_BITS +: HN]);
-    assign eb_re = narrowed(rd_b[2*Y_BITS-1:Y_BITS], rd_b[HV_W-1 -: HN]);
-    assign eb_im = narrowed(rd_b[Y_BITS-1:0],        rd_b[2*Y_BITS +: HN]);
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_ea_re (
+        .y(rd_a[2*Y_BITS-1:Y_BITS]), .c(rd_a[HV_W-1 -: HN]), .v(ea_re));
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_ea_im (
+        .y(rd_a[Y_BITS-1:0]), .c(rd_a[2*Y_BITS +: HN]), .v(ea_im));
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_eb_re (
+        .y(rd_b[2*Y_BITS-1:Y_BITS]), .c(rd_b[HV_W-1 -: HN]), .v(eb_re));
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_eb_im (
+        .y(rd_b[Y_BITS-1:0]), .c(rd_b[2*Y_BITS +: HN]), .v(eb_im));
 
     assign cq_re = rq_fine ? cf_re : cc_re;
     assign cq_im = rq_fine ? cf_im : cc_im;
