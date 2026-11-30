@@ -4827,3 +4827,94 @@ front. Its input is `dc_block`'s y = x − the tracked DC; x is a 12-bit ADC's (
 D = 13 needs −4096. It stays a hole of `det_a` taken alone.
 
 **Not shown here:** the timing; it is in `silicon_probe.md`, this date.
+
+## 2026-11-30 · G3 · `rx_search` and `rx_decide`: three paths that failed 160 MHz in the front whole, moved inside the blocks
+
+The front whole missed 160 MHz in three places (`silicon_probe.md`, this date, the runs
+`m1`). Each is changed inside its block: no result and no cycle of a result at a block's
+port differs, so the model, the schedule (`radio_phy::rx_decision`) and the vectors stand
+as they are. (One probe does differ between results: `res_energy` shows the growing sum a
+cycle later; nothing reads it before the result, and the gate samples it with the result.)
+
+1. **`rx_search`, |c|².** `pair <= sq_re + sq_im` had two 20 × 20 squares and their sum in
+   one cycle. Now the squares are registered by themselves (`sq_re1`, `sq_im1`, cycle
+   C + 1); a cycle on, the energy's next value takes both as terms of one sum,
+   e + re² + im² − the square W back, in the new `hw/rtl/lib/sum_alone.sv`
+   (y = Σ a − Σ b modulo 2^W; ADR 0011), and the line of squares takes re² + im² through
+   `add_alone`. e is registered in C + 2 as before.
+2. **`rx_decide`, the rotation's energy.** `en <= en + z_re² + z_im²` stood behind the
+   NCO's output register with both squares. Now the squares are registered (`ez_re`,
+   `ez_im`, with `ez_v`), and `en` takes both a cycle on (`sum_alone`, no operand
+   subtracted). `en` is complete one cycle later than before; the rules read it (`rhs`,
+   `en_pos`) after the last correlation's squares and sums, which the correlator alone puts
+   more than seven cycles behind the last rotated sample.
+3. **`rx_decide`, the history's read.** The memory's output went through `round_sat`
+   (13 → 12 bits, half to even) into the multiplier's input registers. The narrowing is
+   now made once, at the write, from the DC blocker's register: v = `round_sat`(y) = q + up,
+   q = y without its low bit, and the word holds y and, a component, three carries (carry g
+   = up with every bit of q below group g set), 32 bits in place of 26, the width of the
+   512-word macro. A read is followed by three 4-bit increments, group g of q plus carry g,
+   nothing rippling between groups. The NCO's input still reads y. The two sides are
+   modules, `hw/rtl/narrow_wr.sv` (`round_sat` and the carries) and `narrow_rd.sv`, with a
+   gate of their own, `make -C hw narrow` (in `make -C hw all`): every y through both,
+   against `round_sat` and against the rounding written out in the testbench (floor, half
+   to even, saturate), in rx_decide's shape (13 → 12 bits, groups of 4: 8192 values, 1
+   saturated, 2047, 255 and 15 words with the first, second and third carry) and two more
+   (16 → 12 by 3, 13 → 8 by 2). 0 mismatches. The gate fails a build in which a group
+   never carries or nothing saturates.
+
+**Gates** (0 mismatches each, on the tree as committed, 3677d26): `make -C hw lint` clean;
+`narrow`; `search` and `search_alone` (every build), `decide`, `decide_t1`, `front`
+(every R, D, W build), `handoff`.
+
+**Mutants** (each on a private copy of `hw/`):
+- Change 1, `make -C hw search_alone` fails on (mismatches): a bit forced in `sq_re1`
+  (5598); im² twice in the energy's sum (5097); re² twice in the line of squares (4986);
+  im² halved in the sum (6536; `make -C hw front`: 10); the newest square subtracted in
+  place of the oldest (5096); the squares taken a cycle late (6125); in `sum_alone` the
+  right side added (6187), the last left operand dropped (6242), the left operands not
+  summed (6499). `make -C hw search` fails on the second, third and seventh of these too
+  (the energies differ and the search's own check stops the simulation).
+- Change 2, `make -C hw decide` fails on: a bit forced in `ez_re` (69); `ez_im` halved in
+  the sum (168; `front`: 2); `ez_re` doubled (152); the energy taken past the 128th
+  rotated sample (97), or short of it by one (62); `sum_alone`'s left operands not summed
+  (2021).
+- Change 3, `make -C hw narrow` fails on: up set also at the largest q (2 mismatches: the
+  saturation corner, y = 4094 and 4095); a carry made from one bit of q too few (272); up
+  inverted (all 8192); the last group's carry never set (15); the groups' carries in
+  reverse order (2032); the carry subtracted (2047); the second group's carry dropped for
+  negative y (128). `make -C hw decide` fails on: a carry made from one bit of q too few
+  (480); the carries of the two components mixed at a read port (410, 418) or swapped at
+  the write (493); `make -C hw front` on the carries in reverse order (192). Before the
+  two sides were modules (the first form, functions in `rx_decide`, the same logic),
+  `decide` failed nine such mutants (222 to 487 mismatches) — and passed the first of the
+  list above, which is why the gate `narrow` exists (the review, below).
+- **Two pass every gate, both by construction:** in change 1, `sq_re1` sign-extended into
+  the sum in place of zero-extended (its top bit is never set: a square of a 20-bit value
+  is at most 2^38 in 40 bits); in change 2, `en <= en_next` without its `!acc_valid` (a
+  decision's rotation never runs into the next acceptance; the guard is the same one every
+  sum of this block has).
+- `make -C hw decide_t1` passes mutants of changes 2 and 3, as it must: it compares T1,
+  not the sums.
+
+**The pre-PR review** (an independent agent, 2026-11-30, on the first form of change 3)
+did not refute the three changes: widths (e ≤ 2^43 in 44 bits, the energy ≤ 2^30 in 31),
+the cycles in which `pair`, `e`, the ring's write and `en`'s readers see their values, for
+every W from 1 to 16, an early decision, an acceptance or a reset in the middle; and a
+harness of its own, not in the repo, of the carries against `round_sat` on every y (0
+mismatches, in five shapes). It found:
+- **A hole of the gates:** a mutant of the carries wrong only at y = 4094 and 4095 passed
+  `decide`, `decide_t1` and `front`: no vector puts a full-scale sample into a decision's
+  windows, and the corner had moved out of `round_sat`, whose own gate has it. Closed by
+  the gate `narrow` above.
+- That `res_energy` is not the same in every cycle (the note at the top), a line of
+  `front_mem_blocks.sh` that still said 512 × 26, and that the journals were not yet
+  written. All three are in this PR.
+- Three more mutants that pass every gate, of the same kind as the second of the two
+  above: `ez_v` without its reset, and the energy's two `!acc_valid` taken away one at a
+  time. They differ only with an acceptance while a decision is in flight, which
+  `rx_search` excludes (the check at elaboration on L, and its simulation check). The
+  guards stay.
+
+**Not shown here:** the timing; it is in `silicon_probe.md`, this date. The flow's front
+end on `sum_alone`'s port with no operand to subtract is shown there by the runs.

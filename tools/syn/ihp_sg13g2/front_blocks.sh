@@ -6,7 +6,7 @@
 #                                   under it), with probe_run.sh
 set -euo pipefail
 R=/data/radio-chip; TAG=$1; SRC=$(realpath "$2")
-common="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv /repo/hw/rtl/lib/smul_alone.sv /repo/hw/rtl/lib/mul_alone.sv /repo/hw/rtl/lib/sumge_alone.sv"
+common="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv /repo/hw/rtl/lib/smul_alone.sv /repo/hw/rtl/lib/mul_alone.sv /repo/hw/rtl/lib/sumge_alone.sv /repo/hw/rtl/lib/sum_alone.sv /repo/hw/rtl/lib/add_alone.sv"
 mk() {
     local top=$1; shift
     local t=$R/asic-T${TAG}_$top

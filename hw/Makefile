@@ -18,7 +18,7 @@ RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
 VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr cordic nco det latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data
 # `cordic_arb` and `cordic_iter` replay the CORDIC's vectors; `handoff_forced` holds the hand-off to itself.
-BLOCKS    := ram sumge cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
+BLOCKS    := ram sumge narrow cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
 # Generated SystemVerilog (rvec).
 GEN_RTL   := rtl/gen/rx_front_rom_pkg.sv
 GEN_FFT   := rtl/gen/fft64_rom_pkg.sv
@@ -28,10 +28,11 @@ GEN_TRK   := rtl/gen/rx_track_pkg.sv
 # The operators mapped by themselves (ADR 0011); addround_alone needs round_sat and is named
 # where it is used.
 ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv \
-             rtl/lib/sumge_alone.sv
+             rtl/lib/sumge_alone.sv rtl/lib/sum_alone.sv
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
 TOP_sumge     := sumge_alone
+TOP_narrow    := narrow_bank
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
 TOP_viterbi   := viterbi
@@ -61,6 +62,7 @@ TOP_dc_estimate := dc_estimate
 TOP_handoff_forced := handoff_alone
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
+SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
 SRC_viterbi   := rtl/viterbi.sv
@@ -92,10 +94,10 @@ SRC_search    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/li
 SRC_search_alone := $(GEN_RTL) $(ALONE) rtl/lib/ram_1w1r.sv rtl/rx_search.sv
 SRC_decide   := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
                  rtl/det_a.sv rtl/cordic.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
-                 rtl/ltf_corr1.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
+                 rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
 SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
 SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic.sv rtl/cordic_arb.sv \
-                 rtl/nco.sv rtl/ltf_corr1.sv rtl/rx_decide.sv tb/decide_alone.sv
+                 rtl/nco.sv rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv tb/decide_alone.sv
 SRC_dc_estimate := $(GEN_RTL) $(ALONE) rtl/dc_estimate.sv
 SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/rx_handoff.sv \
                  tb/handoff_alone.sv
@@ -129,6 +131,17 @@ sumge:
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/sumge --top-module sumge_alone -GW=80 -GNA=2 -GNB=6 \
 		$(SRC_sumge) tb/tb_sumge.cpp -o sim_sumge
 	./obj_dir/sumge/sim_sumge
+
+# A narrowing kept with its memory word (narrow_wr.sv, narrow_rd.sv): every value, against
+# round_sat and the rounding written out in the testbench; rx_decide's shape first.
+NARROW_BUILDS := 13.12.4 16.12.3 13.8.2
+narrow:
+	rm -rf obj_dir/narrow && mkdir -p obj_dir/narrow
+	set -e; for b in $(NARROW_BUILDS); do i=$${b%%.*}; r=$${b#*.}; o=$${r%.*}; g=$${r#*.}; \
+		$(VERILATOR) $(VFLAGS) -GIN_W=$$i -GOUT_W=$$o -GG=$$g --Mdir obj_dir/narrow/$$b \
+			--top-module narrow_bank $(SRC_narrow) tb/tb_narrow.cpp -o sim_narrow; \
+		./obj_dir/narrow/$$b/sim_narrow $$i $$o $$g; \
+	done
 
 scrambler: vectors/scrambler.txt
 	rm -rf obj_dir/scrambler && mkdir -p obj_dir/scrambler

@@ -6,7 +6,8 @@
 //
 // A decision starts with rx_search's acc_valid (cycle 0 below; w = W) and reads two memories
 // that go on being written: the search's energy ring and the history kept here (y(n) at
-// address n mod HISTORY, written in the cycle y_valid shows it).
+// address n mod HISTORY, written in the cycle y_valid shows it; with y, the carries of its
+// narrowing to EST_BITS, so that a read has no carry chain behind the memory's output).
 //   0 … w        the grid: the ring at imax … imax + w, oldest first. T1 is the last position
 //                whose energy keeps 7/8 of the maximum's; registered in w + 2.
 //   c = w + 3    the final coarse sum: Σ v(T1 − 160 + i)·conj(v(T1 − 144 + i)), i < COARSE_LEN,
@@ -20,7 +21,9 @@
 //                that ends a correlated window (m = 63 … 62 + w, 127 … 126 + w) three cycles
 //                of wait. The first symbol's w correlations wait for the second's; each pair
 //                gives |c1|² + |c2|² to the confirmation and |c1 + c2|² to the coherence; the
-//                first 128 rotated samples give the energy.
+//                first 128 rotated samples give the energy (the squares registered, summed
+//                a cycle on: long before the rules read it; the probe res_energy shows the
+//                sum a cycle later while it grows, the same with the result).
 //   the rules    energy > 0, 2·confirmation ≥ E_L·energy, 2·coherence ≥ E_L·energy.
 //   the CFO      coarse = −(coarse angle << 2); the fine angle is the lag-64 step itself;
 //                residual = the low 16 bits of (−fine angle − coarse), signed; the word
@@ -126,17 +129,30 @@ module rx_decide
     end
 
     // ---- the history
+    // A word is y and, a component, the carries of its narrowing v = round_sat(y) to E bits
+    // (narrow_wr.sv, narrow_rd.sv; gate make -C hw narrow): the narrowing is made once, at
+    // the write, from the DC blocker's register, and a read is followed by HG-bit increments
+    // only. The memory's output is late (the macro's clock to output is 3.95 ns of the 6.25:
+    // silicon_probe.md, 2026-11-30).
+    localparam int HG   = 4;                      // bits a carry group
+    localparam int HN   = E / HG;                 // groups
+    localparam int HV_W = 2 * Y_BITS + 2 * HN;    // {carries re, carries im, y_re, y_im}
+
     logic [POS_W-1:0]      hw;                    // the sample at the write port
     logic                  re_a, re_b;
     logic [POS_W-1:0]      ad_a, ad_b;
-    logic [2*Y_BITS-1:0]   rd_a, rd_b;
+    logic [HV_W-1:0]       rd_a, rd_b;
+    logic [HN-1:0]         wc_re, wc_im;          // the carries of the sample being written
+    narrow_wr #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_wc_re (.y(y_re), .c(wc_re));
+    narrow_wr #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_wc_im (.y(y_im), .c(wc_im));
     always_ff @(posedge clk) begin
         if (!rst_n)       hw <= '0;
         else if (y_valid) hw <= hw + 1'b1;
     end
-    ram_1w2r #(.W(2 * Y_BITS), .DEPTH(HISTORY)) u_hist (
+    ram_1w2r #(.W(HV_W), .DEPTH(HISTORY)) u_hist (
         .clk,
-        .we(y_valid), .waddr(hw), .wdata({y_re, y_im}),
+        .we(y_valid), .waddr(hw),
+        .wdata({wc_re, wc_im, y_re, y_im}),
         .re_a, .raddr_a(ad_a), .rdata_a(rd_a),
         .re_b, .raddr_b(ad_b), .rdata_b(rd_b)
     );
@@ -207,14 +223,14 @@ module rx_decide
     logic signed [S_W-1:0] cc_re, cc_im, cf_re, cf_im;
     logic                  rq_fine, got_coarse, got_fine;
 
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_ea_re (
-        .in($signed(rd_a[2*Y_BITS-1:Y_BITS])), .out(ea_re));
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_ea_im (
-        .in($signed(rd_a[Y_BITS-1:0])), .out(ea_im));
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_eb_re (
-        .in($signed(rd_b[2*Y_BITS-1:Y_BITS])), .out(eb_re));
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_eb_im (
-        .in($signed(rd_b[Y_BITS-1:0])), .out(eb_im));
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_ea_re (
+        .y(rd_a[2*Y_BITS-1:Y_BITS]), .c(rd_a[HV_W-1 -: HN]), .v(ea_re));
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_ea_im (
+        .y(rd_a[Y_BITS-1:0]), .c(rd_a[2*Y_BITS +: HN]), .v(ea_im));
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_eb_re (
+        .y(rd_b[2*Y_BITS-1:Y_BITS]), .c(rd_b[HV_W-1 -: HN]), .v(eb_re));
+    narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_eb_im (
+        .y(rd_b[Y_BITS-1:0]), .c(rd_b[2*Y_BITS +: HN]), .v(eb_im));
 
     assign cq_re = rq_fine ? cf_re : cc_re;
     assign cq_im = rq_fine ? cf_im : cc_im;
@@ -263,6 +279,17 @@ module rx_decide
     logic                   t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last;
     logic [M_W-1:0]         conf, coh;
     logic [N_W-1:0]         en;
+    // The energy's squares registered alone (a product fills a cycle at 160 MHz:
+    // silicon_probe.md, 2026-11-30), both terms of its sum a cycle on (lib/sum_alone.sv, ADR
+    // 0011). 128 squares of at most 2^(2·Z_BITS − 2) each, twice: exact in N_W bits.
+    logic [2*Z_BITS-1:0]    ez_re, ez_im;
+    logic                   ez_v;                         // ez_re, ez_im belong to the energy
+    logic [2:0][N_W-1:0]    en_a;
+    logic [N_W-1:0]         en_next;
+    assign en_a[0] = en;
+    assign en_a[1] = N_W'(ez_re);
+    assign en_a[2] = N_W'(ez_im);
+    sum_alone #(.W(N_W), .NA(3), .NB(0)) u_en (.a(en_a), .b('0), .y(en_next));
     logic [N_W+19:0]        rhs;
     logic signed [M_W+3:0]  d_conf, d_coh;                // 2·x − E_L·energy
     logic                   ok_conf, ok_coh, en_pos, tail_rdy, fine_rdy, res_done, res_acq;
@@ -325,6 +352,8 @@ module rx_decide
         m_a <= (2*C_W+1)'(qa_re) + (2*C_W+1)'(qa_im);
         m_b <= (2*C_W+1)'(qb_re) + (2*C_W+1)'(qb_im);
         m_s <= (2*C_W+3)'(qs_re) + (2*C_W+3)'(qs_im);
+        ez_re <= unsigned'(wz_re);
+        ez_im <= unsigned'(wz_im);
         rhs <= (N_W+20)'(en) * (N_W+20)'(LTF_TAP_ENERGY);
         // The rules in two stages (the schedule's two): the difference, its sign.
         d_conf  <= $signed({3'b0, conf, 1'b0}) - $signed((M_W+4)'(rhs));
@@ -337,7 +366,7 @@ module rx_decide
             busy <= 1'b0;
             {g_run, gd_v, g_done, co_run, fi_run, ro_run} <= '0;
             {d_co, d_f0, d_f1, d_last, n_v, n_last, p_v, p_last, ro_dv} <= '0;
-            {t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last} <= '0;
+            {t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last, ez_v} <= '0;
             {cq_req, rq_fine, got_coarse, got_fine, fa_v} <= '0;
             {tail_rdy, fine_rdy, res_done, res_valid, res_sums, res_acq} <= '0;
             {q1, q2, dec_valid} <= '0;
@@ -459,11 +488,9 @@ module rx_decide
                 end
             end
             ro_dv <= ro_read && !acc_valid;
-            if (z_v && !acc_valid) begin
-                mz <= mz + 1'b1;
-                if (int'(mz) < 2 * LTF_SYMBOL_LEN)
-                    en <= en + N_W'(unsigned'(wz_re)) + N_W'(unsigned'(wz_im));
-            end
+            if (z_v && !acc_valid) mz <= mz + 1'b1;
+            ez_v <= z_v && int'(mz) < 2 * LTF_SYMBOL_LEN && !acc_valid;
+            if (ez_v && !acc_valid) en <= en_next;
 
             // -- the tail
             if (c_v && !acc_valid) oc <= oc + 1'b1;
