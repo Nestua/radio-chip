@@ -6,7 +6,8 @@
 //
 // A decision starts with rx_search's acc_valid (cycle 0 below; w = W) and reads two memories
 // that go on being written: the search's energy ring and the history kept here (y(n) at
-// address n mod HISTORY, written in the cycle y_valid shows it).
+// address n mod HISTORY, written in the cycle y_valid shows it; with y, the carries of its
+// narrowing to EST_BITS, so that a read has no carry chain behind the memory's output).
 //   0 … w        the grid: the ring at imax … imax + w, oldest first. T1 is the last position
 //                whose energy keeps 7/8 of the maximum's; registered in w + 2.
 //   c = w + 3    the final coarse sum: Σ v(T1 − 160 + i)·conj(v(T1 − 144 + i)), i < COARSE_LEN,
@@ -127,17 +128,52 @@ module rx_decide
     end
 
     // ---- the history
+    // A word is y and, a component, the carries of its narrowing v = round_sat(y) to E bits:
+    // v = q + up, q = y without its low bits, up 0 or 1 (half to even; never past the
+    // maximum), and carry g is up with every bit of q below group g set, so that group g of v
+    // is group g of q plus its carry: HG bits, nothing rippling between groups. The narrowing
+    // is made once, at the write, from the DC blocker's register; a read is followed by
+    // HG-bit increments only. The memory's output is late (the macro's clock to output is
+    // 3.95 ns of the 6.25: silicon_probe.md, 2026-11-30).
+    localparam int HG   = 4;                      // bits a carry group
+    localparam int HN   = E / HG;                 // groups
+    localparam int HS   = Y_BITS - E;             // bits the narrowing drops
+    localparam int HV_W = 2 * Y_BITS + 2 * HN;    // {carries re, carries im, y_re, y_im}
+    if (E % HG != 0 || HS < 1) begin : g_bad_groups
+        $error("rx_decide: EST_BITS must be whole carry groups, and less than Y_BITS");
+    end
+
+    function automatic logic [HN-1:0] carries(input logic [E-1:0] q,     // y's high E bits
+                                              input logic [E-1:0] v);
+        logic up;
+        up = v != q;
+        for (int g = 0; g < HN; g++) begin
+            carries[g] = up;
+            for (int k = 0; k < HG * g; k++) if (!q[k]) carries[g] = 1'b0;
+        end
+    endfunction
+    function automatic logic signed [E-1:0] narrowed(input logic [Y_BITS-1:0] y,
+                                                     input logic [HN-1:0]     c);
+        for (int g = 0; g < HN; g++)
+            narrowed[HG*g +: HG] = y[HS + HG*g +: HG] + HG'(c[g]);
+    endfunction
+
     logic [POS_W-1:0]      hw;                    // the sample at the write port
     logic                  re_a, re_b;
     logic [POS_W-1:0]      ad_a, ad_b;
-    logic [2*Y_BITS-1:0]   rd_a, rd_b;
+    logic [HV_W-1:0]       rd_a, rd_b;
+    logic signed [E-1:0]   wv_re, wv_im;          // the sample being written, narrowed
+    round_sat #(.IN_W(Y_BITS), .SHIFT(HS), .OUT_W(E)) u_wv_re (.in(y_re), .out(wv_re));
+    round_sat #(.IN_W(Y_BITS), .SHIFT(HS), .OUT_W(E)) u_wv_im (.in(y_im), .out(wv_im));
     always_ff @(posedge clk) begin
         if (!rst_n)       hw <= '0;
         else if (y_valid) hw <= hw + 1'b1;
     end
-    ram_1w2r #(.W(2 * Y_BITS), .DEPTH(HISTORY)) u_hist (
+    ram_1w2r #(.W(HV_W), .DEPTH(HISTORY)) u_hist (
         .clk,
-        .we(y_valid), .waddr(hw), .wdata({y_re, y_im}),
+        .we(y_valid), .waddr(hw),
+        .wdata({carries(y_re[Y_BITS-1:HS], unsigned'(wv_re)),
+                carries(y_im[Y_BITS-1:HS], unsigned'(wv_im)), y_re, y_im}),
         .re_a, .raddr_a(ad_a), .rdata_a(rd_a),
         .re_b, .raddr_b(ad_b), .rdata_b(rd_b)
     );
@@ -208,14 +244,10 @@ module rx_decide
     logic signed [S_W-1:0] cc_re, cc_im, cf_re, cf_im;
     logic                  rq_fine, got_coarse, got_fine;
 
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_ea_re (
-        .in($signed(rd_a[2*Y_BITS-1:Y_BITS])), .out(ea_re));
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_ea_im (
-        .in($signed(rd_a[Y_BITS-1:0])), .out(ea_im));
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_eb_re (
-        .in($signed(rd_b[2*Y_BITS-1:Y_BITS])), .out(eb_re));
-    round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - E), .OUT_W(E)) u_eb_im (
-        .in($signed(rd_b[Y_BITS-1:0])), .out(eb_im));
+    assign ea_re = narrowed(rd_a[2*Y_BITS-1:Y_BITS], rd_a[HV_W-1 -: HN]);
+    assign ea_im = narrowed(rd_a[Y_BITS-1:0],        rd_a[2*Y_BITS +: HN]);
+    assign eb_re = narrowed(rd_b[2*Y_BITS-1:Y_BITS], rd_b[HV_W-1 -: HN]);
+    assign eb_im = narrowed(rd_b[Y_BITS-1:0],        rd_b[2*Y_BITS +: HN]);
 
     assign cq_re = rq_fine ? cf_re : cc_re;
     assign cq_im = rq_fine ? cf_im : cc_im;
