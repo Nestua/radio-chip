@@ -27,7 +27,8 @@ GEN_SYM   := rtl/gen/rx_symbol_pkg.sv
 GEN_TRK   := rtl/gen/rx_track_pkg.sv
 # The operators mapped by themselves (ADR 0011); addround_alone needs round_sat and is named
 # where it is used.
-ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv
+ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv \
+             rtl/lib/sumge_alone.sv
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
 TOP_scrambler := scrambler

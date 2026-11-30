@@ -4770,3 +4770,39 @@ outputs), `det` (18 943 samples), `latch`, `search`, `search_alone`, `decide`,
 **Not shown here:** what it does to timing; the front has not been through the open flow
 since (`silicon_probe.md`). The front's wide adds are not swept: the ADR keeps an add
 behind products in the body until a probe shows it failing.
+
+## 2026-11-30 · G3 · `det_a`: the threshold's sum, constant product and comparison as one sum in stage 4
+
+For 160 MHz (`silicon_probe.md`, 2026-11-29: `det_a` alone missed it by 1.40 ns in stage
+3, with every product already a module). Stage 3 now registers the three products only
+(`sq_re3`, `sq_im3`, `pp3`); stage 4 decides 2^16·(sq_re + sq_im) ≥ THETA_NUM·P1·P2 as the
+sign of one sum, in the new `hw/rtl/lib/sumge_alone.sv` (y = Σ a ≥ Σ b, exact, parameters
+widths and counts only): the left side's two operands shifted, the right side as P1·P2
+shifted to each set bit of `THETA_NUM` (six of fifteen; the others are zero operands).
+`lhs3` and `rhs3` are gone. The same function and the same latency (fire and the event 4
+edges after the sample's), so no change of model, schedule or vectors, and none in
+`rx_latch` or `rx_front`. Working tree on 6588f4a (main) plus the change.
+
+**Gates** (0 mismatches each): `make -C hw lint` clean; `det` (18 943 samples, 5302
+fires, 1306 events), `latch`, `front`; `scripts/check.sh` green.
+
+**Mutants** (each on a private copy of `hw/`; `make -C hw det` unless said):
+- fail: the left side's first operand shifted by 15 (1355 mismatches), its second by 17
+  (779), `sq_im3` halved (719); the set bits of `THETA_NUM` inverted (3234), bit 2 left
+  out (5), every shift one more (1638; `make -C hw front`: 6); in `sumge_alone` the right
+  side added (13 689), the sign inverted (18 147), the last left operand dropped (880),
+  the last right operand dropped (3512).
+- **Two pass:** `pp3 <= pp + 1`, and `sumge_alone`'s y as a strict comparison. Both
+  differ only when the two sides are equal or one unit of P1·P2 apart
+  (2^16·|C|² − 21668·P1·P2 in 0 … 21667), and no sample of the vectors is there. The
+  comparison's boundary is not bound by this gate, before this change either (the model's
+  own tests are where it is; not rechecked here). Not equivalent mutants.
+- Two did not compile (an unused signal, a width) and are replaced by the forms above.
+
+**The open case of the entry above** (a sample with both components at −2^(D−1), where a
+mutant of `so1` passes): by reading, not by a gate, it does not reach `det_a` in the
+front. Its input is `dc_block`'s y = x − the tracked DC, x from a 12-bit ADC (−2048 …
+2047) and the DC within the same range, so y ≥ −4095 while D = 13 needs −4096. It stays
+a hole of `det_a` taken alone.
+
+**Not shown here:** the timing; it is in `silicon_probe.md`, this date.

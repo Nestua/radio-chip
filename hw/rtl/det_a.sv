@@ -14,8 +14,11 @@
 // 2D + 6 bits signed, P 2D + 5 unsigned; |C|² < 2^(4D+11), shifted by THETA_SHIFT; THETA_NUM·P1·P2
 // < 2^(15 + 4D + 10). Both sides fit CMP_W = 4D + 11 + THETA_SHIFT + 1 bits.
 //
-// Stream: one sample per in_valid, never stalls. Pipeline: products, sums, the two sides,
-// compare and count: fire/event_o registered 4 edges after the edge that takes the sample.
+// Stream: one sample per in_valid, never stalls. Pipeline: products, sums, the squares
+// and P1·P2, compare and count: fire/event_o registered 4 edges after the edge that takes
+// the sample. The threshold's sum, its product by the constant and the comparison are one
+// sum of operands in stage 4 (lib/sumge_alone.sv): THETA_NUM·P1·P2 is P1·P2 shifted to each
+// set bit of THETA_NUM.
 // `clear` resets the counter after the counting of the sample in stage 4, and only on a cycle
 // that stage holds a valid sample (v3): the top level asserts it on the cycle sample n is in
 // stage 4 to express the model's count reset at apply_pending of sample n (step 1 first).
@@ -149,11 +152,10 @@ module det_a
     end
     assign c_valid = v2;
 
-    // ---- stage 3: the two sides of the threshold
-    logic [CMP_W-1:0] lhs3, rhs3;
+    // ---- stage 3: the squares and P1·P2
     logic             ok3, v3;
-    // Natural widths: squares 2·C_W signed, P1·P2 2·P_W unsigned, then the 15-bit constant;
-    // both sides extended to CMP_W only for the shift and the compare.
+    // Natural widths: squares 2·C_W signed (never negative), P1·P2 2·P_W unsigned; extended
+    // to CMP_W only for the shifts and the compare of stage 4.
     localparam int SQ_W = 2 * C_W;
     localparam int PP_W = 2 * P_W;
     // Each in a module of its own (lib/smul_alone.sv, mul_alone.sv; ADR 0011), exact.
@@ -162,9 +164,12 @@ module det_a
     smul_alone #(.AW(C_W), .BW(C_W)) u_sq_re (.a(c_re), .b(c_re), .y(sq_re));
     smul_alone #(.AW(C_W), .BW(C_W)) u_sq_im (.a(c_im), .b(c_im), .y(sq_im));
     mul_alone  #(.AW(P_W), .BW(P_W)) u_pp    (.a(p1), .b(p2), .y(pp));
+    logic [SQ_W-1:0]        sq_re3, sq_im3;
+    logic [PP_W-1:0]        pp3;
     always_ff @(posedge clk) begin
-        lhs3 <= (CMP_W'(sq_re) + CMP_W'(sq_im)) << THETA_SHIFT;
-        rhs3 <= CMP_W'(THETA_NUM) * CMP_W'(pp);
+        sq_re3 <= unsigned'(sq_re);
+        sq_im3 <= unsigned'(sq_im);
+        pp3    <= pp;
         ok3  <= full2 && p1 != '0 && p2 != '0;
         if (!rst_n) v3 <= 1'b0;
         else        v3 <= v2;
@@ -173,7 +178,23 @@ module det_a
     // ---- stage 4: compare and run counter
     logic          f4;
     logic [RW-1:0] count;
-    assign f4 = ok3 && lhs3 >= rhs3;
+    // 2^THETA_SHIFT·(sq_re + sq_im) ≥ THETA_NUM·P1·P2, the right side as one operand a set
+    // bit of THETA_NUM (the others are zero and cost nothing).
+    localparam int TN_W = $clog2(THETA_NUM + 1);
+    logic [1:0][CMP_W-1:0]      th_a;
+    logic [TN_W-1:0][CMP_W-1:0] th_b;
+    logic                       ge4;
+    assign th_a[0] = CMP_W'(sq_re3) << THETA_SHIFT;
+    assign th_a[1] = CMP_W'(sq_im3) << THETA_SHIFT;
+    for (genvar gk = 0; gk < TN_W; gk++) begin : g_th
+        if (((THETA_NUM >> gk) & 1) != 0) begin : g_one
+            assign th_b[gk] = CMP_W'(pp3) << gk;
+        end else begin : g_zero
+            assign th_b[gk] = '0;
+        end
+    end
+    sumge_alone #(.W(CMP_W), .NA(2), .NB(TN_W)) u_ge (.a(th_a), .b(th_b), .y(ge4));
+    assign f4 = ok3 && ge4;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             count   <= '0;

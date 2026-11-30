@@ -1238,3 +1238,26 @@ threads each, 9 to 80 min. Kept in `/data/radio-chip/asic-{f0,f1}_{nco,ltf_corr,
 in their present form. `rx_decide`'s four products of the second commit of #106 were not
 in these runs' blocks.
 **Open:** `det_a`'s stage 3 at 160 MHz.
+
+## 2026-11-30 · probe · `det_a` alone closes 160 MHz with its threshold as one sum in stage 4
+
+`f2_det_a`: `det_a` as in `rx_front.md` of this date (the md5 of `det_a.sv` and
+`lib/sumge_alone.sv` in the run's source, `src-da1`, equal to the tree's before the
+module's header got its last sentence, this run's result), the set-up of
+`f1_det_a` above with the new module in the file list (`front_blocks.sh` has it now),
+eight threads, 36 min. Kept in `/data/radio-chip/asic-f2_det_a-keep`.
+
+| Run | Worst slack between flip-flops | its path | Failing endpoints | From an input | Hold | Cells | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|
+| `f1_det_a` (above) | −1.40 ns | `p1` → `rhs3`, 76 pins, 7.52 ns | 59 | +0.58 | +0.19 | 204 985 | 0.89 mm² | 2166 |
+| `f2_det_a` | **+0.41 ns** | `c_im` → `sq_im3`, 56 pins, 5.60 ns | **0** | +0.50 | +0.12 | 214 103 | 0.86 mm² | 2217 |
+
+- Stage 3 is now a product a path: the squares +0.41 and +0.52 ns, P1·P2 +0.51 ns. Stage 1
+  follows (+0.51 to +0.65 ns). No path of stage 4 (`sq_re3`, `sq_im3`, `pp3` → `fire`,
+  the count) is among the eight worst, which go to +0.65 ns: eight operands of 80 bits
+  and one carry chain fit a cycle with the counter behind them.
+- 51 more flip-flops (190 bits of products registered against 160 of the two sides, 18
+  of which were constant zeros), 3 % less cell area.
+
+**Not shown.** One seed, one corner, no sign-off; the estimate after global routing was
+−0.18 ns, so other seeds may differ by that much. `det_a` inside the front.
