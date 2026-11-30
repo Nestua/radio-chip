@@ -1329,3 +1329,72 @@ path. What the `rebuffer` chain on `res_energy` costs (the path's slack without 
 **Open:** `rx_search`'s first stage (the squares, then their sum a cycle on, the block's
 latency kept); `rx_decide`'s energy sum and the logic after the history's read, in the
 front; then the front whole again, over several seeds.
+
+## 2026-11-30 · probe · the front whole closes 160 MHz in three seeds once the three paths are moved; hold at the history macro's pins does not hold in every seed
+
+The three changes of `docs/gates/rx_front.md` (this date; no result and no cycle of a
+result at a block's port differs, gates 0 mismatches): (1) `rx_search`'s squares registered
+alone and both terms of the energy's sum a cycle on (`hw/rtl/lib/sum_alone.sv`, new);
+(2) `rx_decide`'s energy the same way; (3) the narrowing of the history's samples made at
+the write and its carries stored with the word (`narrow_wr.sv`, `narrow_rd.sv`), so that a
+read of the macro is followed by 4-bit increments, not `round_sat`. Set-up as the entry
+above (`front_mem_blocks.sh`, as run; `HOLD_SLACK_MARGIN` 0.2, macros placed by the flow),
+seven runs at once, six threads each. Trees on the server: `src-sq1` (7f4284a, change 1),
+`src-sq2` (020be55, changes 1 and 2), `src-sq3` (8e28194, all three, the carries as
+functions in `rx_decide`), `src-sq4` (3677d26, all three, the carries as the two modules:
+the tree of this PR; the same logic as `src-sq3`). Kept in
+`/data/radio-chip/asic-{s1_rx_search,t1_rx_decide,u1_rx_decide,v1_rx_decide,t1_rx_front,u1_rx_front,u2_rx_front,u3_rx_front}-keep`.
+
+The blocks alone:
+
+| Run | Tree | Worst slack between flip-flops | its path | Failing endpoints | From an input | Hold | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|
+| `s1_rx_search` | `src-sq1` | +2.41 ns | `np` → `e` | **0** (was 6) | **+0.52** (was −0.14) | +0.20 | 0.53 mm² | 4473 (was 4433) |
+| `t1_rx_decide` | `src-sq2` | +0.14 ns | history macro → `na_re`, 16 pins, 6.10 ns | 0 | +1.29 | +0.07 | 1.79 mm² | 5820 (was 5771) |
+| `u1_rx_decide` | `src-sq3` | **+0.39 ns** | `ts_im` → `qs_im`, 50 pins, 5.61 ns | 0 | +1.03 | +0.18 | 1.79 mm² | 5820 |
+| `v1_rx_decide` | `src-sq4` | **+0.36 ns** | `oc` → `ts_re`, 27 pins, 5.68 ns | 0 | +0.94 | +0.19 | 1.80 mm² | 5820 |
+
+`sum_alone` is 0.0115 mm² in `rx_search` (four 44-bit operands) and 0.0057 mm² in
+`rx_decide` (three of 31 bits; the port with no operand to subtract passes the flow's
+front end).
+
+The front whole (`m1_rx_front` of the entry above: −1.01 ns, 41 endpoints, hold +0.11):
+
+| Run | Tree | Seed | Worst setup slack | its path | Failing endpoints | Hold | its path | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|---|
+| `t1_rx_front` | `src-sq2` | the flow's | −0.12 ns | `u_det.c_im` → `u_det.sq_im3`, 50 pins, 6.26 ns | 19: `u_det.sq_im3` 5, `u_decide.na_*`, `nb_*` 14 (to −0.05) | **−0.09**, 2 endpoints | `u_decide.rm` → the history macro `u_a` | 4.53 mm² | 23 309 |
+| `u1_rx_front` | `src-sq3` | the flow's | **+0.17 ns** | `u_det.c_im` → `u_det.sq_im3`, 40 pins, 5.94 ns | **0** | +0.17 | | 4.52 mm² | 23 309 |
+| `u2_rx_front` | `src-sq3` | 2 | **+0.07 ns** | history macro `u_a` → `u_decide.na_im`, 9 pins, 5.73 ns | **0** | +0.03 | `u_dc.out_im` → the history macro `u_b` | 4.52 mm² | 23 309 |
+| `u3_rx_front` | `src-sq3` | 3 | **+0.19 ns** | `u_latch.wa` → `u_latch.u_cline.u_b.rdata`, 17 pins, 5.92 ns | **0** | **−0.02**, 1 endpoint | `u_decide.t1x` → the history macro `u_a` | 4.52 mm² | 23 309 |
+
+About 5 h each with seven runs on the server (10:29 to 10:48).
+
+**What the runs say**
+- **With the three changes the front closes setup at 160 MHz in each of three seeds**, by
+  +0.07 to +0.19 ns, no failing endpoint. `u_search.pair`, the energy sums of `rx_search`
+  and `rx_decide` and `res_energy` are in no run's list of worst paths (those reach +0.47
+  ns); no chain of `rebuffer` cells is on a worst path.
+- **The third change is needed.** Without it (`t1_rx_front`) 14 endpoints behind the
+  history's read fail, as in `m1`, and alone the block's worst path is that read (+0.14);
+  with it the read has 8 to 10 pins after the macro in place of 14 to 16, and is still
+  among the worst (+0.07 to +0.20): the macro's clock to output is 3.95 ns and what is left
+  is wire and the multiplier's input register.
+- **The margin is thin and is where it was not looked for before:** `det_a`'s stage 3
+  squares (`c_im` → `sq_im3`: −0.12 ns in `t1`, +0.17 to +0.28 in the others; +0.36 to
+  +0.55 alone, entry of this date), `dc_block`'s `m`, `rx_latch`'s line read. As in the
+  entry above, a block's margin alone is 0.2 to 0.4 ns more than in the front.
+- **Hold at the history macro's pins fails in two runs of four** (−0.09 ns, two endpoints,
+  in `t1`; −0.02 ns, one, in `u3`) and holds by +0.03 and +0.17 in the others, with the
+  margin of 0.2 ns that held the data path's ten macros in four seeds (2026-11-29). The
+  endpoints are address and data pins of the 512 × 32 macros.
+
+**Not shown.** The typical corner, no sign-off. The front as a whole from the tree of
+this PR (`src-sq4`; `rx_decide` alone from it is `v1`): run `x1_rx_front` is started.
+Whether a hold margin of 0.3 ns holds the macro's pins: `x3_rx_front` (seed 3, 0.3) is
+started. The receiver whole (front, `rx_handoff`, data path, twelve macros): `w1_rx_all`
+is running (`tools/syn/ihp_sg13g2/rx_all.sh`, `rx_all.sv`, `rx_all_macros.tcl`, in the
+repository with this entry, as run); its estimate after the clock tree is −1.52 ns, worse
+than the front's was at that step. All three to the next entry.
+**Open:** the hold margin for runs with the 512-word macros (a setting of the probe, the
+founder's since 2026-11-29); `det_a`'s stage 3 squares in the front, the least setup
+margin after the history's read.
