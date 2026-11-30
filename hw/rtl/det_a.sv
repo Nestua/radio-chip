@@ -179,21 +179,41 @@ module det_a
     logic          f4;
     logic [RW-1:0] count;
     // 2^THETA_SHIFT·(sq_re + sq_im) ≥ THETA_NUM·P1·P2, the right side as one operand a set
-    // bit of THETA_NUM (the others are zero and cost nothing).
+    // bit of THETA_NUM: only those are operands (a zero operand is not free behind a kept
+    // module's ports; silicon_probe.md, 2026-11-30).
     localparam int TN_W = $clog2(THETA_NUM + 1);
+    localparam int TN_N = $countones(THETA_NUM);
+    if (THETA_NUM <= 0 || PP_W + TN_W > CMP_W || SQ_W + THETA_SHIFT > CMP_W) begin : g_th_width
+        $error("det_a: the threshold's operands do not fit CMP_W");
+    end
+    // The position of the k-th set bit of THETA_NUM, from bit 0.
+    function automatic int th_bit(input int k);
+        int seen = 0;
+        th_bit = 0;
+        for (int i = 0; i < TN_W; i++) begin
+            if (((THETA_NUM >> i) & 1) != 0) begin
+                if (seen == k) th_bit = i;
+                seen++;
+            end
+        end
+    endfunction
+    // The shifts must add up to the constant (elaboration stops otherwise).
+    function automatic int th_sum();
+        th_sum = 0;
+        for (int k = 0; k < TN_N; k++) th_sum += 1 << th_bit(k);
+    endfunction
+    if (th_sum() != THETA_NUM) begin : g_th_sum
+        $error("det_a: the threshold's shifts do not add up to THETA_NUM");
+    end
     logic [1:0][CMP_W-1:0]      th_a;
-    logic [TN_W-1:0][CMP_W-1:0] th_b;
+    logic [TN_N-1:0][CMP_W-1:0] th_b;
     logic                       ge4;
     assign th_a[0] = CMP_W'(sq_re3) << THETA_SHIFT;
     assign th_a[1] = CMP_W'(sq_im3) << THETA_SHIFT;
-    for (genvar gk = 0; gk < TN_W; gk++) begin : g_th
-        if (((THETA_NUM >> gk) & 1) != 0) begin : g_one
-            assign th_b[gk] = CMP_W'(pp3) << gk;
-        end else begin : g_zero
-            assign th_b[gk] = '0;
-        end
+    for (genvar gk = 0; gk < TN_N; gk++) begin : g_th
+        assign th_b[gk] = CMP_W'(pp3) << th_bit(gk);
     end
-    sumge_alone #(.W(CMP_W), .NA(2), .NB(TN_W)) u_ge (.a(th_a), .b(th_b), .y(ge4));
+    sumge_alone #(.W(CMP_W), .NA(2), .NB(TN_N)) u_ge (.a(th_a), .b(th_b), .y(ge4));
     assign f4 = ok3 && ge4;
     always_ff @(posedge clk) begin
         if (!rst_n) begin

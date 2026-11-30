@@ -1241,23 +1241,36 @@ in these runs' blocks.
 
 ## 2026-11-30 · probe · `det_a` alone closes 160 MHz with its threshold as one sum in stage 4
 
-`f2_det_a`: `det_a` as in `rx_front.md` of this date (the md5 of `det_a.sv` and
-`lib/sumge_alone.sv` in the run's source, `src-da1`, equal to the tree's before the
-module's header got its last sentence, this run's result), the set-up of
-`f1_det_a` above with the new module in the file list (`front_blocks.sh` has it now),
-eight threads, 36 min. Kept in `/data/radio-chip/asic-f2_det_a-keep`.
+`det_a` as in `rx_front.md` of this date, alone, the set-up of `f1_det_a` above with
+`lib/sumge_alone.sv` in the file list (`front_blocks.sh` has it now). `g1_det_a`,
+`g2_det_a`, `g3_det_a`: the tree as committed (`src-da3`; md5 of `det_a.sv` and
+`lib/sumge_alone.sv` equal, but for a sentence of the module's header added after), the flow's own placement seed and `GPL_RANDOM_SEED` 2 and 3,
+six threads each, 54 min. Before them `f2_det_a`, the first form: one operand a bit of
+`THETA_NUM`, nine of the fifteen zero. Kept in `/data/radio-chip/asic-{f2,g1,g2,g3}_det_a-keep`
+(and `f3_det_a`: `g1`'s logic before the checks at elaboration, the same figures to the digit).
 
-| Run | Worst slack between flip-flops | its path | Failing endpoints | From an input | Hold | Cells | Cell area | Flip-flops |
-|---|---|---|---|---|---|---|---|---|
-| `f1_det_a` (above) | −1.40 ns | `p1` → `rhs3`, 76 pins, 7.52 ns | 59 | +0.58 | +0.19 | 204 985 | 0.89 mm² | 2166 |
-| `f2_det_a` | **+0.41 ns** | `c_im` → `sq_im3`, 56 pins, 5.60 ns | **0** | +0.50 | +0.12 | 214 103 | 0.86 mm² | 2217 |
+| Run | Worst slack between flip-flops | its path | Failing endpoints | From an input | Hold | Cells | Cell area | `sumge_alone` after synthesis | Flip-flops |
+|---|---|---|---|---|---|---|---|---|---|
+| `f1_det_a` (above) | −1.40 ns | `p1` → `rhs3`, 76 pins, 7.52 ns | 59 | +0.58 | +0.19 | 204 985 | 0.89 mm² | — | 2166 |
+| `f2_det_a`, fifteen operands | +0.41 ns | `c_im` → `sq_im3`, 56 pins, 5.60 ns | 0 | +0.50 | +0.12 | 214 103 | 0.86 mm² | 0.101 mm² | 2217 |
+| `g1_det_a` | **+0.47 ns** | `c_re` → `sq_re3`, 41 pins, 5.69 ns | **0** | +0.72 | +0.19 | 199 024 | 0.80 mm² | 0.052 mm² | 2217 |
+| `g2_det_a`, seed 2 | **+0.36 ns** | `c_re` → `sq_re3`, 45 pins, 5.79 ns | **0** | +0.57 | +0.22 | 199 200 | 0.80 mm² | 0.052 mm² | 2217 |
+| `g3_det_a`, seed 3 | **+0.55 ns** | `h_re` → `so1`, 32 pins, 5.47 ns | **0** | +0.64 | +0.19 | 199 174 | 0.80 mm² | 0.052 mm² | 2217 |
 
-- Stage 3 is now a product a path: the squares +0.41 and +0.52 ns, P1·P2 +0.51 ns. Stage 1
-  follows (+0.51 to +0.65 ns). No path of stage 4 (`sq_re3`, `sq_im3`, `pp3` → `fire`,
-  the count) is among the eight worst, which go to +0.65 ns: eight operands of 80 bits
-  and one carry chain fit a cycle with the counter behind them.
-- 51 more flip-flops (190 bits of products registered against 160 of the two sides, 18
-  of which were constant zeros), 3 % less cell area.
+- **`det_a` closes 160 MHz in all three seeds**, +0.36 to +0.55 ns, no setup or hold
+  violation. Stage 3 is now a product a path (the squares and P1·P2, +0.36 to +0.61 ns),
+  and stage 1 is as near (+0.46 to +0.62 ns). No path of stage 4 (`sq_re3`, `sq_im3`,
+  `pp3` → `fire`, the count) is among the six to nine worst of any run, which go to
+  +0.61 ns and more: eight operands of 80 bits and one carry chain fit a cycle with the
+  counter behind them.
+- **A constant operand is not free behind a kept module's ports.** With the nine zero
+  operands the module was 0.101 mm² after synthesis, more than the 31 × 31 product
+  (0.087); with only the six set bits' operands it is 0.052 mm², and the block 0.80 mm²
+  against 0.86. The pre-PR review found it. The low bits that the shifts leave zero are
+  still constants the module does not see.
+- Against the form with the products, the sum and the constant in one cycle (`f1`): 10 %
+  less cell area, 51 more flip-flops (the three products registered in place of the two
+  sides, whose constant bits the tool had dropped).
 
-**Not shown.** One seed, one corner, no sign-off; the estimate after global routing was
-−0.18 ns, so other seeds may differ by that much. `det_a` inside the front.
+**Not shown.** One corner, no sign-off. `det_a` inside the front; the front's blocks with
+memories and the front whole have not been through the flow in their present form.

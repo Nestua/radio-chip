@@ -6,10 +6,15 @@
 // 2026-11-29 and 30): det_a's threshold, |C|²·2^16 ≥ THETA_NUM·P1·P2, with the products, the
 // sum and the product by the constant in one cycle and the comparison in the next, missed
 // 160 MHz by 1.40 ns in the first of the two; with the products alone in that cycle and this
-// module in the next (eight operands of 80 bits) det_a closes by 0.41 ns.
+// module in the next (eight operands of 80 bits) det_a closes by 0.36 to 0.55 ns over
+// three placement seeds.
 // No function of its own: unsigned operands of W bits, the sums exact (G more bits than W,
-// for the larger count of operands, and a sign). An operand that is zero costs nothing.
-// Golden model: none of its own (the caller's). Gate: the caller's (make -C hw det).
+// for the larger count of operands, and a sign). A constant operand is not free: the tool
+// does not carry a caller's constants through a kept module's ports (with nine zero
+// operands of fifteen this module was 0.10 mm² in det_a), so the caller passes only
+// the operands it has.
+// Golden model: none of its own (the caller's). Gate: make -C hw sumge (exact sums, with
+// equalities and their neighbours), and the caller's (make -C hw det).
 
 `default_nettype none
 
