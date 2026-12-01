@@ -5149,7 +5149,7 @@ w = 12** (462 cycles of 460; it had none to spare).
 
 **Model gate (G2, `cargo test -p radio-phy --test g2_rx_decision`, 8 tests pass).** The
 tests' cycle counts were changed first and failed against the model as it was (364 for
-366, three tests). After the model's change: every decision still equals
+366, four tests). After the model's change: every decision still equals
 `RxFrontFixed::push` bit for bit (unchanged tests); the lengths 366, 398, 334, w + 301
 below w = 5; a latch met by both requests now at w = 14 (the requests come 23 + w + 103
 and 23 + w + 279 cycles after a sample's; w = 15 before); no cycle to spare at a model
@@ -5172,7 +5172,7 @@ Gates at the commit of this entry, 0 mismatches each: `make -C hw lint` clean; `
 204, 177, 234, 231 grants and rotation starts, for W = 12, 16, 8, 4); `decide_t1`;
 `front` (every build); `handoff`; `scripts/check.sh` green.
 
-**Mutants** (each on a private copy of `hw/`; 10, every one fails its gate).
+**Mutants** (each on a private copy of `hw/`; the 9 listed, every one fails its gate).
 `make -C hw decide` on mismatches: the word used a cycle early at the coarse sum (322),
 at the fine sum's first read (76), at the NCO's real part (286), at one narrowing (556);
 port a's register mixed with port b's word (558) and the reverse (466; `front`: 163);
@@ -5183,3 +5183,10 @@ sample", and `acquired` 0 for 1). Five first forms failed lint only and are not 
 each was rerun in a form that compiles, above.
 
 **Not shown here:** the timing, in `silicon_probe.md`, this date.
+
+**Open (the review before the PR, 2026-12-01):** `decide` does not bite the reset of the
+schedule's flags: with the line `{m_co, m_f0, m_f1, m_last, ro_mv} <= '0` deleted the
+gate passes every build (the reviewer's run, on a copy), and so it does with the older
+line of `d_*`, `ro_dv` deleted, on main as well. The gate's resets in flight do not land
+in a cycle where one of these flags is set and matters afterwards. The RTL keeps both
+lines; a reset aimed at those cycles is owed to the testbench.

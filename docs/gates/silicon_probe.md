@@ -1582,7 +1582,7 @@ runs of the receiver. Kept in `/data/radio-chip/asic-{p1,p2,p3}_rx_handoff-keep`
 
 ## 2026-12-01 · probe · `rx_decide` alone with a register behind the history memory: the read is 2 ns clear
 
-`rx_decide` alone with its two 512 × 31 macros (the set-up of `v1_rx_decide`, 2026-11-30:
+`rx_decide` alone with its two 512 × 32 macros (the set-up of `v1_rx_decide`, 2026-11-30:
 hold margin 0.2, utilisation 40 %; `src-hr1`, e80ca55's `hw/`; the RTL and its gates in
 `docs/gates/rx_front.md`, this date), three seeds, four threads each, 2 h 20 beside two
 runs of the receiver. The run directories are `/data/radio-chip/asic-{h1,h2,h3}_rx_decide`.
@@ -1604,7 +1604,7 @@ run's `6_final` database (the worst endpoint of each); the rest from the flow's 
 - **The block's least paths are the products it had before** (`t*` → `q*`, `oc` → `ts_*`,
   `na_re` → `pr_*`: +0.34 to +0.69 ns), the same level as `v1`'s +0.36; none of the worst
   ten of any run starts at a macro or at `rq_*`.
-- 67 flip-flops more (two words of 31 bits and five flags of the schedule), the area the
+- 67 flip-flops more (of the RTL's two words of 32 bits and five flags of the schedule), the area the
   same to 0.01 mm². Hold is met in each (+0.13 ns at the least; the register's own data
   pins +3.7 ns).
 
