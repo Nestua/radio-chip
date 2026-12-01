@@ -5084,3 +5084,32 @@ it; `det`, `det_ge` and `front` pass it).
 
 **Open:** none new. The sample at the threshold in `det`'s vectors stays as it was
 (equalities are in `sumge` and `det_ge`).
+
+## 2026-12-01 · G3 · `dc_estimate`: the products of e·Σ₁ registered alone, S as one sum a cycle on
+
+`pe_re` (two products of e·Σ₁ and their difference in one cycle) was the receiver's least
+path between flip-flops in one seed of the whole (−0.22 ns; `silicon_probe.md`,
+2026-11-30). e·Σ₁ is no longer formed: each of its four products has a register of its
+own, and S = A·Σ₂ − e·Σ₁ takes A·Σ₂ and a component's two products as one sum in the
+cycle that took the difference before (`lib/sum_alone.sv`, 31 bits; NA = 2, NB = 1 for the
+real part, NA = 1, NB = 2 for the imaginary). The same count of cycles from Σ₁, Σ₂ and e
+to S; these registers follow their inputs and have no enable. 58 more flip-flops (four
+products of 29 bits in place of two sums of 30). No value of S and nothing after it
+differs.
+
+**Gates** (0 mismatches each, at 6ed4a49): `make -C hw lint` clean; `make -C hw
+dc_estimate` (1736 vectors, 1736 offsets, 248 estimates abandoned); `make -C hw handoff`
+(the six builds); `scripts/check.sh` green.
+
+**Mutants** (each on a private copy of `hw/`; 8, every one fails its gate on
+mismatches). `make -C hw dc_estimate`: the real part's two products exchanged (3993); a
+product of the imaginary part not sign-extended (2090); one negated at its register
+(3758); the imaginary part's first product mixed with its second at the sum (3559) or at
+its register (3559); A·Σ₂'s real part mixed with its imaginary (3957); S's imaginary
+register mixed with the real sum (3837). `make -C hw handoff`: a product of the imaginary
+part negated at the sum (437 032). Six first forms failed lint only and are not counted;
+five were rerun in forms that compile, above. The sixth, a product taken before its
+register (a cycle early), was not made to compile; the estimate is read when these
+registers have settled, so the vectors would not be expected to see it.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date.
