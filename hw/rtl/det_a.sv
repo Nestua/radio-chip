@@ -3,8 +3,9 @@
 // 2^THETA_SHIFT·|C|² ≥ THETA_NUM·P1·P2 (exact, no normalisation); an event when DET_RUN
 // consecutive samples fire, the counter restarting after each event, on a non-firing sample and
 // on `clear` (the top level's acquisition). Golden model: radio_phy::rx_front_fixed::DetFixed
-// and the run counter of detector_trace_fixed / RxFrontFixed::push step 1. Gate G3:
-// make -C hw det.
+// and the run counter of detector_trace_fixed / RxFrontFixed::push step 1. Gates G3:
+// make -C hw det (behind the DC blocker), det_y (alone, the sums at full scale), det_ge (the
+// threshold over any operands); `clear` in make -C hw latch.
 //
 // The model adds a sample's terms from n = 16 on (x(k) exists) and subtracts the oldest from
 // n = 64 on (k ≥ AUTOCORR_LEN), and may fire from n = 63 on (a full window) when P1, P2 > 0; a

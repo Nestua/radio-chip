@@ -5027,3 +5027,60 @@ mutants). Six more mutants of its own fail `det`. It found:
 - Wording of the probe's entry of this date. Corrected.
 
 **Not shown here:** the timing, in `silicon_probe.md`, this date.
+
+## 2026-12-01 · G3 · `det_a` alone at full scale: the gate `det_y`
+
+Closes the hole of the entry above (the review of the running sums): through a 12-bit ADC
+and the DC blocker no vector of `det` takes P1, P2 or |C| to 2^30, so a mutant of a sum's
+top bit passed every gate. The blocker's output is 13 bits and the detector's sums are
+sized for it (|C|, P up to 48·2·4096² < 2^31); only the detector alone, fed y directly,
+reaches them.
+
+- **Model:** `rx_front_fixed::detector_a_trace_fixed` (new, public): detector A and the run
+  counter on y given directly — `detector_trace_fixed`'s second half, the same `DetFixed` —
+  returning C, fire and event a sample. Two tests in the module: on the blocker's outputs
+  it gives the detection path's fire and event (1500 samples with events and quiet
+  stretches); and at full scale (components of ±4095, a share of samples repeating at lag
+  16) C and fire equal the sums written out from the definition over each window of 48
+  products (not the running sums), with more than 200 samples firing, 200 not, 200 with
+  |C| ≥ 2^30 and 2000 with both energies ≥ 2^30. Mutants on a private copy of the
+  workspace: P1's bit 30 cleared in the running sum fails the second test (fire at 842);
+  the leaving term of C's imaginary part added (C at 433).
+- **Vectors:** `rvec det_y` → `hw/vectors/det_y.txt`, five segments, 14 000 samples: each
+  takes a sample from the one 16 before with a probability that changes along it (8 to 0
+  of 8), so the metric crosses the threshold both ways with the sums large. Components of
+  ±4095; of −4096 and 4095; the earlier sample turned by a quarter either way; by a half;
+  any 13-bit value. The generator fails if a segment of the first four holds fewer than
+  500 samples that fire, 500 that do not, 500 with |C| ≥ 2^30 or 1000 with both energies
+  ≥ 2^30 (the fifth, any value, peaks at 2^29.4: 500 firing, 500 not), or all hold fewer
+  than 100 events. The metric crosses the threshold with the energies large, never with
+  |C| ≥ 2^30 (next paragraph).
+- **Gate:** `make -C hw det_y` (in `make -C hw all`; `hw/tb/tb_det_y.cpp`): `det_a` alone,
+  C at `c_valid` one edge after the edge that takes the sample and fire/event three edges
+  after it (the 4 of `det` less the blocker's one), idle cycles between samples, junk in
+  flight at each reset. **14 000 samples, 7998 fires, 1965 events, 5014 with |C| ≥ 2^30,
+  0 mismatches**, at the commit of this entry; `scripts/check.sh` green.
+
+**Mutants** (each on a private copy of `hw/`). `det_y` fails on: P1's top bit dropped in
+the feedback (3279 mismatches; passes `det`, as the review found); P2's (3279); C's
+imaginary part's (9356). `det_y` passes, as `det` does, the two mutants that only
+`det_ge` fails — the cross term's second bit a copy of its sign, and the constant one
+more: with |C| ≥ 2^30 the metric is far above the threshold (P cannot exceed 2^30.6), so
+no fire turns on those bits. The three gates together: `det` the chain at the levels of
+a receiver, `det_y` the sums at full scale, `det_ge` the comparison over any operands.
+
+`clear` is in none of the three (tied low in `det_y`); `make -C hw latch` has it.
+
+**The pre-PR review** (an independent agent, 2026-12-01) found nothing wrong and these
+weak: the generator's minima were totals over the segments and did not count the
+energies (now a segment each, with the energies); the run counter was written twice in
+the model (`detector_trace_fixed` now calls the new function; `det.txt` regenerates
+without a difference); `det_a`'s header named one gate of three. It recomputed all
+14 000 lines from the definition outside the model (0 differences, partial windows and
+the counter included), and ran 22 mutants of `det_a` through `det_y`: 20 fail it, six of
+those pass `det` (the sums' top bits, a product's top bit, C's imaginary sign); the two
+that pass `det_y` are the P ≠ 0 guard (`det` fails it) and `clear` ignored (`latch` fails
+it; `det`, `det_ge` and `front` pass it).
+
+**Open:** none new. The sample at the threshold in `det`'s vectors stays as it was
+(equalities are in `sumge` and `det_ge`).
