@@ -1511,8 +1511,9 @@ with the squares in halves; hold margin 0.2), sixteen threads each, 6 h 40 and 6
 | `w2_rx_all` | 2 | −0.57 ns | 8 | +0.16 | **−0.57**: `u_front.u_det.c_re` → itself, 72 pins, 6.73 ns, 7 endpoints | +0.42 | −0.03 |
 | `w3_rx_all` | 3 | −0.36 ns | 7 | +0.09 | **−0.32**: the front's history macro → `u_decide.na_re`, 8 pins, 6.47 ns, 3 endpoints | 0.00 | −0.36 |
 
-- **Three seeds, three places, none of them the same.** No hold violation in any. Each
-  seed's failing place is at +0.12 ns or more in the other two.
+- **Between flip-flops: three seeds, three places, none of them the same.** No hold
+  violation in any. Each seed's failing place between flip-flops is at +0.12 ns or more in
+  the other two. (`rx_age`, the output, is negative in all three; last bullet.)
 - **`w2`: the repair's buffers again, not depth.** `c_re`'s running sum in `det_a`'s stage 2
   (the sum, plus a term, minus a term, 32 bits, in the block's body) has about 25 cells of
   logic and **41 `rebuffer` cells in series in the middle of it** (3.0 ns of the 6.73).
@@ -1542,10 +1543,10 @@ ten threads each, 40 min): 0.79 mm², 2281 flip-flops, no failing endpoint, hold
   before either: alone the block does not show the chain, so these runs say only that the
   change costs nothing in the sums. Whether the chain is gone is for the whole to say
   (`v1_rx_all`, `v2_rx_all`, from this tree, started with this entry).
-- The block's least path is now P1·P2 in all three (+0.38 to +0.51 ns; +0.49 to +0.58
-  before, the same logic): a 31 × 31 product a cycle, under the 0.5 ns that the working
-  practice asks of a block alone (`tools/syn/README.md`). It could be made of halves as
-  the squares were.
+- The block's least path is P1·P2 in all three (+0.38, +0.51, +0.41 ns), logic this
+  change does not touch: a 31 × 31 product a cycle, in two runs of three under the 0.5 ns
+  that the working practice asks of a block alone (`tools/syn/README.md`). The flow's
+  seed went from +0.53 (`d1`) to +0.38 ns. It could be made of halves as the squares were.
 
 **Open:** as the entry above, and: a register after the history macros' read (a cycle of
 the schedule; the founder's); P1·P2 in halves; `dc_estimate`'s `pe_re`.

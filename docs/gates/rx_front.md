@@ -5014,4 +5014,16 @@ negated (50). Five first forms failed lint only (an unused signal) and are not c
 each was rerun in a form that compiles, above. `make -C hw det_ge` passes a mutant of
 stage 2, as it must: it writes stage 2's registers itself.
 
+**The pre-PR review** (an independent agent, 2026-12-01) did not refute the change: the
+widths and signs of every operand by reading, and `main`'s `det_a` beside the branch's
+for 20 M cycles at full scale with gaps, clears and resets, C, P1, P2 and every output
+compared each cycle (0 differing; a harness of its own, not in the repo; it fails two
+mutants). Six more mutants of its own fail `det`. It found:
+- **A hole of the gates, older than this change:** P1's top bit dropped in the feedback
+  passes `det`, `front`, `latch`, `search` and `decide`. No vector takes P1 or P2 to 2^30
+  (a 12-bit ADC; P can reach 48·2^25), and `det_ge` writes stage 2's registers itself.
+  For this change the reviewer's harness covers that range. **Open:** a full-scale segment
+  in `det`'s vectors, from `rvec`.
+- Wording of the probe's entry of this date. Corrected.
+
 **Not shown here:** the timing, in `silicon_probe.md`, this date.
