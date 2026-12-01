@@ -466,9 +466,9 @@ fn some_idle(n: usize) -> usize {
     (n * 7) % 3
 }
 
-/// T(n) with samples exactly 8 cycles apart: X(n) = 8·(n + 1), K = 6.
+/// T(n) with samples exactly 8 cycles apart: X(n) = 8·(n + 1), K = 7.
 fn tick(n: usize) -> usize {
-    8 * (n + 1) + 6
+    8 * (n + 1) + 7
 }
 
 /// A cheap hash of the cycle: ready in about `of_256` cycles of 256.
@@ -479,15 +479,15 @@ fn sometimes(clock: usize, of_256: usize) -> bool {
 #[test]
 fn the_tick_and_the_estimate_are_the_tables() {
     let t = HandoffTiming::default();
-    // Memory 1, rotator 4, buffer 1.
-    assert_eq!(t.tick(), 6);
-    // 128 addresses, the last word 1, the sums 1, S 2, the numerator 2, the dividers'
+    // Memory 1, its register 1, rotator 4, buffer 1.
+    assert_eq!(t.tick(), 7);
+    // 128 addresses, the last word 2 (the memory and its register), the sums 1, S 2, the numerator 2, the dividers'
     // registers 1, 11 steps, the rounding 1.
-    assert_eq!(t.estimate_len(), 128 + 1 + 1 + 2 + 2 + 1 + 11 + 1);
-    assert_eq!(t.estimate_len(), 147);
+    assert_eq!(t.estimate_len(), 128 + 2 + 1 + 2 + 2 + 1 + 11 + 1);
+    assert_eq!(t.estimate_len(), 148);
     // One divider: its register and its steps a second time.
     let once = HandoffTiming { dividers: 1, ..t };
-    assert_eq!(once.estimate_len(), 147 + 12);
+    assert_eq!(once.estimate_len(), 148 + 12);
 }
 
 #[test]
@@ -542,9 +542,9 @@ fn every_periods_beats_hold_and_acquisition_are_the_models() {
     let random = |c: usize| sometimes(c, 128);
     let seldom = |c: usize| sometimes(c, 40);
     // Ready in the first cycle of each period only, with samples 8 cycles apart.
-    let first = |c: usize| c % 8 == 7;
+    let first = |c: usize| c.is_multiple_of(8);
     // Ready in the tick's own cycle only.
-    let in_tick = |c: usize| c % 8 == 6;
+    let in_tick = |c: usize| c % 8 == 7;
     let bursts = |c: usize| (c / 700) % 3 != 1;
     let readers: [(&str, &dyn Fn(usize) -> bool); 7] = [
         ("always", &always),
@@ -613,9 +613,9 @@ fn the_estimate_ends_and_the_stream_opens_at_the_clocks_of_the_table() {
         );
         // The offset of a scene with one: not the zero of a skipped division.
         assert_ne!(e.dc, (0, 0));
-        assert_eq!(e.done, e.tick + 147);
-        assert_eq!(e.head, e.tick + 153);
-        // T(n + 20) + 1 with samples 8 cycles apart: eight cycles to spare.
+        assert_eq!(e.done, e.tick + 148);
+        assert_eq!(e.head, e.tick + 155);
+        // T(n + 20) + 1 with samples 8 cycles apart: six cycles to spare.
         assert_eq!(e.opens, Some(e.tick + 161));
         let first = run
             .beats
@@ -631,18 +631,18 @@ fn the_estimate_ends_and_the_stream_opens_at_the_clocks_of_the_table() {
         .filter(|b| matches!(b.1, HandoffBeat::Sample { .. }))
         .count();
     assert!(run.reads >= 2 * 128 + samples);
-    assert!(run.reads <= 2 * 128 + samples + 2 * 7);
+    assert!(run.reads <= 2 * 128 + samples + 2 * 8);
 
     // Idle clocks move the stream's first cycle and nothing of the estimate.
     let mut reader = Decoder::new(&always, &silent);
     let (idle, _) = check(&adc, pace, &some_idle, &mut reader, "idle");
     for (e, i) in run.estimates.iter().zip(&idle.estimates) {
         assert_eq!(i.dc, e.dc);
-        assert_eq!((i.done - i.tick, i.head - i.tick), (147, 153));
+        assert_eq!((i.done - i.tick, i.head - i.tick), (148, 155));
         // Twenty periods with 0, 1 or 2 idle clocks each (7·n mod 3 over 20 samples in a
         // row: 20 or 21 in all).
         let spare = i.opens.unwrap() - i.head;
-        assert!((8 + 19..=8 + 21).contains(&spare), "{spare}");
+        assert!((6 + 19..=6 + 21).contains(&spare), "{spare}");
     }
 }
 
@@ -687,7 +687,7 @@ fn a_ready_reader_gets_a_beat_a_clock_until_it_is_at_the_antenna() {
     );
     assert_eq!(run.beats.len(), k + 1);
     // The buffer was full once (the start, before the stream opens) and never more.
-    assert_eq!(run.buffered, 7);
+    assert_eq!(run.buffered, 8);
 
     // The same periods as the model at its own rate of eight with a reader of any room.
     let mut rx = RxHandoffFixed::new(RxConfig::new(FS), FixedRxConfig::default(), pace);
@@ -747,13 +747,13 @@ fn a_reader_too_slow_loses_the_stream_and_no_word_is_read_stale() {
             other => panic!("sleep {sleep}: {other:?}"),
         }
     }
-    // Awake three cycles after sample n is written and three before its tick, the reader
+    // Awake four cycles after sample n is written and three before its tick, the reader
     // 512 behind it (511 at the tick before, or the stream were lost): the buffer holds
-    // seven samples, so the next word read is 505 old of the 511 that are safe. Six to
+    // eight samples, so the next word read is 504 old of the 511 that are safe. Seven to
     // spare, the buffer's depth less one.
     let (sleep, spare) = edge.unwrap();
     assert!((291..320).contains(&sleep), "{sleep}");
-    assert_eq!(spare, 6, "sleep {sleep}");
+    assert_eq!(spare, 7, "sleep {sleep}");
 }
 
 #[test]
@@ -1134,7 +1134,7 @@ fn what_cannot_be_built_is_refused() {
     assert!(run(pace, t, &always).is_ok());
     let late = Err(ScheduleError::Late);
 
-    // One divider used twice: 159 cycles to the offset, 165 to the first sample, 161 given.
+    // One divider used twice: 160 cycles to the offset, 167 to the first sample, 161 given.
     let once = HandoffTiming { dividers: 1, ..t };
     assert_eq!(run(pace, once, &always).map(|_| ()), late);
     // ... which a start delay of 21 periods gives.
@@ -1143,22 +1143,20 @@ fn what_cannot_be_built_is_refused() {
         ..pace
     };
     let e = run(later, once, &always).unwrap().estimates[0];
-    assert_eq!((e.head, e.opens), (e.tick + 165, Some(e.tick + 169)));
-    // Two dividers and 19 periods: 153 given and 153 needed, the first beat in that cycle.
+    assert_eq!((e.head, e.opens), (e.tick + 167, Some(e.tick + 169)));
+    // Two dividers and 19 periods: 153 given and 155 needed.
     let sooner = HandoffConfig {
         start_delay: 19,
         ..pace
     };
-    let exact = run(sooner, t, &always).unwrap();
+    assert_eq!(run(sooner, t, &always).map(|_| ()), late);
+    // A rotator of two stages needs the 153 that 19 periods give: the first beat in that
+    // cycle.
+    let short = HandoffTiming { rotator: 2, ..t };
+    let exact = run(sooner, short, &always).unwrap();
     let e = exact.estimates[0];
     assert_eq!((e.head, e.opens), (e.tick + 153, Some(e.tick + 153)));
     assert_eq!(exact.beats[0].0, e.tick + 153);
-    // 18 periods: 145 given.
-    let sooner = HandoffConfig {
-        start_delay: 18,
-        ..pace
-    };
-    assert_eq!(run(sooner, t, &always).map(|_| ()), late);
     // Seven clocks a sample: 141 given.
     let r7 = HandoffTiming {
         clocks_per_sample: 7,
@@ -1166,21 +1164,21 @@ fn what_cannot_be_built_is_refused() {
     };
     assert_eq!(run(pace, r7, &always).map(|_| ()), late);
 
-    // A buffer of six with a registered count: a ready reader misses a beat in seven.
+    // A buffer of seven with a registered count: a ready reader misses a beat in eight.
     let shallow = HandoffTiming {
-        buffer_depth: 6,
+        buffer_depth: 7,
         ..t
     };
     assert_eq!(run(pace, shallow, &always).map(|_| ()), late);
-    // Six do with a count that is free in the cycle of the beat ...
+    // Seven do with a count that is free in the cycle of the beat ...
     let comb = HandoffTiming {
         credit: 0,
         ..shallow
     };
-    assert_eq!(run(pace, comb, &always).unwrap().buffered, 6);
-    // ... and five do not.
+    assert_eq!(run(pace, comb, &always).unwrap().buffered, 7);
+    // ... and six do not.
     let five = HandoffTiming {
-        buffer_depth: 5,
+        buffer_depth: 6,
         ..comb
     };
     assert_eq!(run(pace, five, &always).map(|_| ()), late);
@@ -1202,11 +1200,11 @@ fn what_cannot_be_built_is_refused() {
             ..
         })
     ));
-    // A rotator of one stage would put the tick before the front's acq_valid.
-    let quick = HandoffTiming { rotator: 1, ..t };
+    // A rotator of no stage would put the tick before the front's acq_valid.
+    let quick = HandoffTiming { rotator: 0, ..t };
     assert_eq!(quick.tick(), 3);
-    // Two stages put it in acq_valid's own cycle, which is in time.
-    let level = HandoffTiming { rotator: 2, ..t };
+    // One stage puts it in acq_valid's own cycle, which is in time.
+    let level = HandoffTiming { rotator: 1, ..t };
     assert_eq!((level.tick(), level.acq_latency), (4, 4));
     assert!(run(pace, level, &always).is_ok());
     assert_eq!(run(pace, quick, &always).map(|_| ()), late);

@@ -23,7 +23,7 @@
 //! **The tick.** Everything the model does "at sample n" is done in one cycle,
 //!
 //! ```text
-//! T(n) = X(n) + K,    K = memory 1 + rotator 4 + buffer 1 = 6,
+//! T(n) = X(n) + K,    K = memory 1 + its register 1 + rotator 4 + buffer 1 = 7,
 //! ```
 //!
 //! the last cycle before sample n itself can be at the stream's pins. The front's
@@ -53,17 +53,17 @@
 //! |---|---|
 //! | t | the window's address and the CFO word latched; an estimate or a replay in flight is dropped |
 //! | t + 1 … t + 128 | the addresses of the two long symbols' 128 samples, the oldest first, one a cycle on the history's one read port |
-//! | t + 2 … t + 129 | the words; each added to the first or the second symbol's sum (18 bits a component) |
-//! | t + 130 | both sums registered. Meanwhile: e, the rotator's table at 64 CFO words and half an address; d = A − e, 64·\|d\|², the test 256·\|d\|² < A² |
-//! | t + 132 | S = A·Σ₂ − e·Σ₁ (products, then the difference) |
-//! | t + 134 | the numerator S·d* (two stages) |
-//! | t + 135 | its components' magnitudes in two dividers side by side |
-//! | t + 146 | 11 quotient bits each (restoring, a bit a cycle). A quotient of 2¹¹ or more is known before the first step, from the dividend's upper bits, and is a rail of the ADC's range whatever its other bits |
-//! | t + 147 | **the offset registered**: half to even on the remainder, the sign, the ADC's 12 bits; the first address of the replay in this cycle |
-//! | t + 153 | the first sample of T1's window at the stream's pins (memory 1, the offset subtracted in the word's cycle, rotator 4, buffer 1) |
-//! | T(n + 20) + 1 | the first cycle the stream may hand it on: t + 161 with samples exactly 8 cycles apart, eight to spare |
+//! | t + 3 … t + 130 | the words, each in the register behind the memory a cycle after the memory gives it (a 512-word macro's read is most of a cycle: ADR 0008, the note of 2026-12-01); each added to the first or the second symbol's sum (18 bits a component) |
+//! | t + 131 | both sums registered. Meanwhile: e, the rotator's table at 64 CFO words and half an address; d = A − e, 64·\|d\|², the test 256·\|d\|² < A² |
+//! | t + 133 | S = A·Σ₂ − e·Σ₁ (products, then the difference) |
+//! | t + 135 | the numerator S·d* (two stages) |
+//! | t + 136 | its components' magnitudes in two dividers side by side |
+//! | t + 147 | 11 quotient bits each (restoring, a bit a cycle). A quotient of 2¹¹ or more is known before the first step, from the dividend's upper bits, and is a rail of the ADC's range whatever its other bits |
+//! | t + 148 | **the offset registered**: half to even on the remainder, the sign, the ADC's 12 bits; the first address of the replay in this cycle |
+//! | t + 155 | the first sample of T1's window at the stream's pins (memory 1, its register 1, the offset subtracted in the word's cycle, rotator 4, buffer 1) |
+//! | T(n + 20) + 1 | the first cycle the stream may hand it on: t + 161 with samples exactly 8 cycles apart, six to spare |
 //!
-//! One divider used twice ends 12 cycles later and is late by four at R = 8.
+//! One divider used twice ends 12 cycles later and is late by six at R = 8.
 //!
 //! # The replay
 //!
@@ -72,8 +72,8 @@
 //! window's first sample and steps back by the CFO word a sample. The rotator does not
 //! stall and the reader may: an address is issued only while the words on their way and
 //! the beats in the buffer are fewer than the buffer's depth (the count as it stood at the
-//! cycle's start: a beat taken frees its place a cycle later). With a depth of K + 1 = 7 a
-//! reader that takes a beat every cycle gets one every cycle; with 6 it does not. A sample
+//! cycle's start: a beat taken frees its place a cycle later). With a depth of K + 1 = 8 a
+//! reader that takes a beat every cycle gets one every cycle; with 7 it does not. A sample
 //! the antenna gave in cycle X(n) is addressed in X(n) + 1 at the earliest and at the pins
 //! in T(n) + 1, the first cycle of its own period: the model's "never a sample the antenna
 //! has not given" costs no test.
@@ -97,6 +97,10 @@ use std::collections::VecDeque;
 
 /// A synchronous memory's read: the word is registered the cycle after its address.
 const MEM: usize = 1;
+/// A word of the history where logic may use it: a register behind the memory's output
+/// (a 512-word macro gives its word most of a cycle after the clock; ADR 0008, the note of
+/// 2026-12-01).
+const HIST: usize = MEM + 1;
 /// Quotient bits of the offset's dividers: the magnitudes below 2^11. A larger quotient
 /// is known from the dividend's upper bits before the first step, and rounds to a rail of
 /// the ADC's 12 bits or beyond it whatever the rest.
@@ -144,7 +148,7 @@ impl Default for HandoffTiming {
             acq_latency: 4,
             rotator: 4,
             buffer: 1,
-            buffer_depth: 7,
+            buffer_depth: 8,
             credit: 1,
             sums: 1,
             products: 2,
@@ -158,7 +162,7 @@ impl Default for HandoffTiming {
 impl HandoffTiming {
     /// K: cycles from X(n) to the tick of sample n.
     pub fn tick(&self) -> usize {
-        MEM + self.rotator + self.buffer
+        HIST + self.rotator + self.buffer
     }
 
     /// Cycles from a declaration's tick to the offset as a register's output.
@@ -166,7 +170,7 @@ impl HandoffTiming {
         // The dividers' registers and their steps, once for both components or twice.
         let divisions = if self.dividers >= 2 { 1 } else { 2 };
         PAIR_LEN
-            + MEM
+            + HIST
             + self.sums
             + self.products
             + self.numerator
@@ -488,7 +492,7 @@ pub fn run_handoff(
     let period = t.clocks_per_sample.max(1);
     let backoff = backoff_samples(cfg);
     let table = nco_table(fx);
-    let through = MEM + t.rotator + t.buffer;
+    let through = HIST + t.rotator + t.buffer;
 
     // X(n) of every sample and of one more, whose tick closes the last period.
     let mut clock = 0;

@@ -53,7 +53,7 @@ namespace {
 constexpr int kXBits = 12;
 constexpr int kZBits = 13;
 constexpr int kPBits = 22;
-constexpr long kTick = 6;   // cycles from a sample to its tick
+constexpr long kTick = 7;   // cycles from a sample to its tick
 
 long long sext(uint64_t v, int bits) {
     const uint64_t m = 1ull << (bits - 1);
@@ -70,7 +70,7 @@ bool ready_at(int pattern, long cycle) {
         case 2: return hash < 128;
         case 3: return hash < 24;
         case 4: return (c / 700) % 3 != 1;
-        default: return c % 8 == 7;
+        default: return c % 8 == 0;
     }
 }
 
@@ -156,6 +156,9 @@ struct Gate {
         long c = 1;
         for (;; ++c) {
             if (stop >= 0 ? c > stop : (next >= samples && c > last_x + more)) break;
+            // (Before the sample of this cycle moves hold_from: with R = kTick + 1 the
+            // cycle after a tick is the next sample's.)
+            if (c == hold_from + 1) hold = hold_next;
             // inputs of cycle c
             if (next < samples && c == x_next) {
                 dut.in_valid = 1;
@@ -174,7 +177,6 @@ struct Gate {
                 dut.in_re = 0x7ff;  // garbage while idle
                 dut.in_im = 0x800;
             }
-            if (c == hold_from + 1) hold = hold_next;
             const auto st = s.stamps.find(c);
             if (st != s.stamps.end()) stamp = st->second;
             bool ready = !deaf && ready_at(s.pattern, c);

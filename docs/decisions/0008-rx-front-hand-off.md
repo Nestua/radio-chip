@@ -384,6 +384,12 @@ decision engine is written.**
   others. The decision is 8·w + 270 cycles: 366 of 460 at w = 12 (20 % to spare; 398,
   13 %, with no back-off). F = 8 no longer fits at w = 12 (462 of 460). L, D and the
   sample at which a result is applied are as they were.
+  In the hand-off the same register moves the tick from six cycles after a sample to
+  seven (K = memory 1 + its register 1 + rotator 4 + buffer 1, the last value R = 8
+  allows), the buffer from 7 beats to 8 (K + 1) and the offset from 147 cycles after a
+  declaration's tick to 148; the first sample is at the pins 155 cycles after the tick of
+  the 161 a start delay of 20 samples gives (six to spare, eight before). What a period
+  hands on is the model's `push` as before.
 - **R = 6 no longer fits** by the same formula (about 460 clocks against 390 at L = 71, the
   correlations being the long pole). ADR 0006's fallback clock is given up with option C;
   if 160 MHz does not close on a board, the fallback is the unfolded decision correlator

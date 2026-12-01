@@ -3165,7 +3165,7 @@ fn handoff_ready(id: u32, clock: usize) -> bool {
         // Away 700 cycles in 2100.
         4 => (c / 700) % 3 != 1,
         // The first cycle after a tick only (samples 8 cycles apart, no idle clocks apart).
-        _ => c % 8 == 7,
+        _ => c.is_multiple_of(8),
     }
 }
 
@@ -4219,7 +4219,7 @@ fn handoff_vectors(out: &mut impl Write) -> io::Result<()> {
         || c.releases == 0
         || c.offsets == 0
         || c.long_periods == 0
-        || c.buffered != 7
+        || c.buffered != 8
     {
         return Err(io::Error::other(format!(
             "the hand-off's vectors leave a case out: {c:?}"
