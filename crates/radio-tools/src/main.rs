@@ -36,9 +36,10 @@ use radio_phy::rx_front::{
     STF_PERIOD,
 };
 use radio_phy::rx_front_fixed::{
-    cordic_angle, cordic_table, detector_trace_fixed, latest_start, ltf_corr, ltf_taps, nco_mix,
-    nco_table, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, HandoffEnd,
-    RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, Y_BITS,
+    cordic_angle, cordic_table, detector_a_trace_fixed, detector_trace_fixed, latest_start,
+    ltf_corr, ltf_taps, nco_mix, nco_table, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat,
+    HandoffConfig, HandoffEnd, RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict,
+    ADC_FULL_SCALE, IQ, Y_BITS,
 };
 use radio_phy::rx_handoff::{dc_offset_of_sums, run_handoff, HandoffReader, HandoffTiming};
 use radio_phy::rx_ofdm_fixed::{fft64_twiddles, fft64_window_fixed, FixedOfdmConfig};
@@ -824,6 +825,126 @@ fn det_vectors(out: &mut impl Write) -> io::Result<()> {
         })
         .collect();
     det_segment(out, "full_scale_steps", &steps)?;
+    Ok(())
+}
+
+/// One det_y segment: `reset <label>`, then per sample `<y re> <y im> <C re> <C im> <fire>
+/// <event>`. Returns the counts of samples that fire, that do not on a full window, with
+/// |C| of 2^30 or more in a component, and of events.
+fn det_y_segment(out: &mut impl Write, label: &str, y: &[(i64, i64)]) -> io::Result<[usize; 4]> {
+    let tr = detector_a_trace_fixed(y, &RxConfig::new(20e6), &FixedRxConfig::default());
+    if tr.len() != y.len() {
+        return Err(io::Error::other("invalid FixedRxConfig"));
+    }
+    writeln!(out, "reset {label}")?;
+    let mut counts = [0; 4];
+    for (n, (s, t)) in y.iter().zip(&tr).enumerate() {
+        writeln!(
+            out,
+            "{} {} {} {} {} {}",
+            s.0,
+            s.1,
+            t.c.0,
+            t.c.1,
+            u8::from(t.fire),
+            u8::from(t.event)
+        )?;
+        counts[0] += usize::from(t.fire);
+        counts[1] += usize::from(!t.fire && n >= 63);
+        counts[2] += usize::from(t.c.0.abs() >= 1 << 30 || t.c.1.abs() >= 1 << 30);
+        counts[3] += usize::from(t.event);
+    }
+    Ok(counts)
+}
+
+/// Vectors for `hw/rtl/det_a.sv` alone (gate G3: `make -C hw det_y`): detector A and its run
+/// counter on blocker outputs given directly (`detector_a_trace_fixed`), at the levels that
+/// `det`'s vectors, through a 12-bit ADC and the blocker, do not reach: |C|, P₁ and P₂ of
+/// 2^30 and more. Each segment takes a sample from the one 16 before with a probability
+/// that changes along it, so the metric crosses the threshold both ways with the sums
+/// large. Segments: components of ±4095; of −4096 and 4095 (the most negative value);
+/// the sample 16 before turned by a quarter and by a half (C imaginary, C negative); any
+/// 13-bit value.
+fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
+    let fx = FixedRxConfig::default();
+    writeln!(
+        out,
+        "# rvec det_y — generated, do not edit. Regenerate: make -C hw vectors"
+    )?;
+    writeln!(
+        out,
+        "# y {Y_BITS} bits into detector A alone, D = {} bits, θ² = {}/2^{}.",
+        fx.det_bits, fx.theta_num, fx.theta_shift
+    )?;
+    writeln!(
+        out,
+        "# reset <label> starts a segment; then <y re> <y im> <C re> <C im> <fire> <event>"
+    )?;
+    let mut bits = XorShift32(0xDE7_0003);
+    let mut word = || (0..32).fold(0u32, |acc, _| (acc << 1) | u32::from(bits.next_bit()));
+    // Of 8, how many samples come from the one 16 before, by eighth of a segment.
+    const KEEP: [u32; 8] = [8, 7, 6, 5, 4, 2, 0, 6];
+    let mut segment = |n: usize,
+                       fresh: &dyn Fn(u32) -> i64,
+                       turn: &dyn Fn((i64, i64), usize) -> (i64, i64)|
+     -> Vec<(i64, i64)> {
+        let mut y: Vec<(i64, i64)> = Vec::with_capacity(n);
+        for k in 0..n {
+            let keep = KEEP[(k * 8 / n) % 8];
+            let v = if k >= 16 && word() % 8 < keep {
+                turn(y[k - 16], k)
+            } else {
+                (fresh(word()), fresh(word()))
+            };
+            y.push(v);
+        }
+        y
+    };
+    let same = |v: (i64, i64), _: usize| v;
+    let mut total = [0usize; 4];
+    let mut add = |c: [usize; 4]| (0..4).for_each(|i| total[i] += c[i]);
+    let corners = |w: u32| if w & 1 == 0 { 4095 } else { -4095 };
+    add(det_y_segment(
+        out,
+        "corners",
+        &segment(3000, &corners, &same),
+    )?);
+    let lowest = |w: u32| if w & 1 == 0 { 4095 } else { -4096 };
+    add(det_y_segment(
+        out,
+        "most_negative",
+        &segment(3000, &lowest, &same),
+    )?);
+    // −4096 has no negative in 13 bits: the turns use ±4095.
+    let quarter = |v: (i64, i64), k: usize| {
+        if (k / 750).is_multiple_of(2) {
+            (-v.1, v.0)
+        } else {
+            (v.1, -v.0)
+        }
+    };
+    add(det_y_segment(
+        out,
+        "quarter_turns",
+        &segment(3000, &corners, &quarter),
+    )?);
+    let half = |v: (i64, i64), _: usize| (-v.0, -v.1);
+    add(det_y_segment(
+        out,
+        "half_turn",
+        &segment(2000, &corners, &half),
+    )?);
+    let any = |w: u32| i64::from(w % 8192) - 4096;
+    add(det_y_segment(
+        out,
+        "any_value",
+        &segment(3000, &any, &same),
+    )?);
+    if total[0] < 1000 || total[1] < 1000 || total[2] < 1000 || total[3] < 100 {
+        return Err(io::Error::other(format!(
+            "det_y: the segments do not cover what the gate is for: {total:?}"
+        )));
+    }
     Ok(())
 }
 
@@ -4214,6 +4335,7 @@ fn main() -> ExitCode {
         "cordic" => cordic_vectors(&mut out),
         "nco" => nco_vectors(&mut out),
         "det" => det_vectors(&mut out),
+        "det_y" => det_y_vectors(&mut out),
         "latch" => latch_vectors(&mut out),
         "search" => search_vectors(&mut out),
         "search_alone" => search_alone_vectors(&mut out),
@@ -4237,7 +4359,7 @@ fn main() -> ExitCode {
         "rx-track-pkg" => rx_track_vec::package(&mut out),
         _ => {
             eprintln!(
-                "usage: rvec <block>\nblocks: scrambler, conv_encoder, viterbi, round_sat, ltf_corr, cordic, nco, det, latch, search, search_alone, decide, decide_t1, front, dc_estimate, handoff, fft64, rx_channel, rx_symbol, rx_track, rx_deint, rx_signal, rx_octets, rx_data, rx-front-rom, fft64-rom, rx-channel-pkg, rx-symbol-pkg, rx-track-pkg, ofdm-symbols, ppdu-frames"
+                "usage: rvec <block>\nblocks: scrambler, conv_encoder, viterbi, round_sat, ltf_corr, cordic, nco, det, det_y, latch, search, search_alone, decide, decide_t1, front, dc_estimate, handoff, fft64, rx_channel, rx_symbol, rx_track, rx_deint, rx_signal, rx_octets, rx_data, rx-front-rom, fft64-rom, rx-channel-pkg, rx-symbol-pkg, rx-track-pkg, ofdm-symbols, ppdu-frames"
             );
             return ExitCode::from(2);
         }

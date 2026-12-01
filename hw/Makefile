@@ -16,7 +16,7 @@ VERILATOR ?= verilator
 VFLAGS    := --cc --exe --build -Wall --x-assign unique --x-initial unique lint.vlt
 RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
-VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr cordic nco det latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data
+VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr cordic nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data
 # `cordic_arb` and `cordic_iter` replay the CORDIC's vectors; `handoff_forced` holds the hand-off to itself.
 BLOCKS    := ram sumge det_ge narrow cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
 # Generated SystemVerilog (rvec).
@@ -33,6 +33,7 @@ ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl
 TOP_ram       := ram_bank
 TOP_sumge     := sumge_alone
 TOP_det_ge    := det_a
+TOP_det_y     := det_a
 TOP_narrow    := narrow_bank
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
@@ -64,6 +65,7 @@ TOP_handoff_forced := handoff_alone
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
 SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_a.sv
+SRC_det_y     := $(SRC_det_ge)
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
@@ -279,6 +281,14 @@ det: vectors/det.txt
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det --top-module det_chain \
 		$(SRC_det) tb/tb_det.cpp -o sim_det
 	./obj_dir/det/sim_det vectors/det.txt
+
+# Detector A alone on blocker outputs given directly, at the levels det's vectors do not
+# reach (|C|, P1, P2 of 2^30 and more).
+det_y: vectors/det_y.txt
+	rm -rf obj_dir/det_y && mkdir -p obj_dir/det_y
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det_y --top-module det_a \
+		$(SRC_det_y) tb/tb_det_y.cpp -o sim_det_y
+	./obj_dir/det_y/sim_det_y vectors/det_y.txt
 
 # Three builds: D_SAMPLES = 3 at R = 8 clocks per sample (and R = 16, the 10 MHz mode), D_SAMPLES
 # = 4 at R = 6 (ADR 0006) and at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 5,

@@ -610,6 +610,51 @@ pub fn detector_trace_fixed(
         .collect()
 }
 
+/// One sample of detector A alone (the RTL gate `det_y`'s per-sample values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DetectorATrace {
+    /// The lag-16 correlation sum C after this sample, exact.
+    pub c: IQ,
+    /// The metric is at or above the threshold at this sample.
+    pub fire: bool,
+    /// A detection event: the run counter reached `run` (it restarts after each event).
+    pub event: bool,
+}
+
+/// Detector A with its run counter on blocker outputs given directly ([`Y_BITS`] bits a
+/// component), without the DC blocker in front: [`detector_trace_fixed`]'s second half.
+/// For the RTL gate of the detector over the whole range of its sums, which a 12-bit ADC
+/// behind the blocker does not reach (|C|, P₁, P₂ of 2^30 and more need |y| near 4095 over
+/// a window). Empty for an invalid configuration.
+pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> Vec<DetectorATrace> {
+    if !fx.is_valid() {
+        return Vec::new();
+    }
+    let mut det = DetFixed::new();
+    let run = cfg.run.max(1);
+    let mut count = 0;
+    y.iter()
+        .map(|&s| {
+            let fire = det.push(narrow_iq(s, Y_BITS, fx.det_bits), fx);
+            let mut event = false;
+            if fire {
+                count += 1;
+                if count >= run {
+                    event = true;
+                    count = 0;
+                }
+            } else {
+                count = 0;
+            }
+            DetectorATrace {
+                c: det.c,
+                fire,
+                event,
+            }
+        })
+        .collect()
+}
+
 /// Every detection event of the fixed-point detector (DC blocker, detector A, run counter
 /// restarting after each event).
 pub fn detections_fixed(x: &[(i16, i16)], cfg: &RxConfig, fx: &FixedRxConfig) -> Vec<usize> {
@@ -1654,5 +1699,102 @@ mod tests {
                 assert_eq!(t[LTF_SYMBOL_LEN - k], iconj(t[k]), "T {tap_bits} k {k}");
             }
         }
+    }
+
+    /// A small generator for the tests below (xorshift64).
+    fn next(s: &mut u64) -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    }
+
+    /// Detector A alone is the second half of the detection path: on the blocker's outputs
+    /// it gives the path's fire and event.
+    #[test]
+    fn detector_a_alone_agrees_with_the_detection_path() {
+        let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
+        let mut s = 0x5eed_0001_u64;
+        // A period of 16 under noise: fires and events, and samples that do not fire.
+        let period: Vec<(i16, i16)> = (0..16)
+            .map(|_| {
+                (
+                    (next(&mut s) % 1200) as i16 - 600,
+                    (next(&mut s) % 1200) as i16 - 600,
+                )
+            })
+            .collect();
+        let x: Vec<(i16, i16)> = (0..1500)
+            .map(|n| {
+                let noise = if (n / 250) % 2 == 0 { 80 } else { 1500 };
+                let (a, b) = period[n % 16];
+                (
+                    a + (next(&mut s) % noise) as i16 - (noise / 2) as i16,
+                    b + (next(&mut s) % noise) as i16 - (noise / 2) as i16,
+                )
+            })
+            .collect();
+        let path = detector_trace_fixed(&x, &cfg, &fx);
+        let y: Vec<IQ> = path.iter().map(|t| t.y).collect();
+        let alone = detector_a_trace_fixed(&y, &cfg, &fx);
+        assert_eq!(alone.len(), path.len());
+        for (n, (a, p)) in alone.iter().zip(&path).enumerate() {
+            assert_eq!((a.fire, a.event), (p.fire, p.event), "sample {n}");
+        }
+        assert!(path.iter().any(|t| t.event) && path.iter().any(|t| !t.fire));
+        assert!(path[100..].iter().any(|t| t.fire) && path[400..].iter().any(|t| !t.fire));
+    }
+
+    /// Detector A's running sums against the sums written out from the definition, at full
+    /// scale: C = Σ x(k)·conj(x(k+16)) over the last 48 products, P₁, P₂ the two energies,
+    /// fire when 2^16·|C|² ≥ 21668·P₁·P₂ on a full window. Samples of ±4095 a component with
+    /// a share of signs repeating at lag 16 take |C| and both energies past 2^30.
+    #[test]
+    fn detector_a_alone_matches_the_definition_at_full_scale() {
+        let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
+        assert_eq!((fx.det_bits, fx.theta_num, fx.theta_shift), (13, 21668, 16));
+        let mut s = 0x5eed_0002_u64;
+        let mut y: Vec<IQ> = Vec::new();
+        for n in 0..3000 {
+            // Of 8, how many samples copy the one 16 before: from all to none and back.
+            let keep = [8, 7, 6, 5, 4, 2, 0, 6][(n / 375) % 8];
+            let fresh = |s: &mut u64| if next(s) & 1 == 0 { 4095 } else { -4095 };
+            let v = if n >= 16 && (next(&mut s) % 8) < keep {
+                y[n - 16]
+            } else {
+                (fresh(&mut s), fresh(&mut s))
+            };
+            y.push(v);
+        }
+        let tr = detector_a_trace_fixed(&y, &cfg, &fx);
+        let (mut fires, mut quiet, mut high_c, mut high_p) = (0, 0, 0, 0);
+        for (n, got) in tr.iter().enumerate().skip(63) {
+            let (mut c, mut p1, mut p2) = ((0i128, 0i128), 0i128, 0i128);
+            for k in n - 63..=n - 16 {
+                let (a, b) = (y[k], y[k + 16]);
+                let (ar, ai, br, bi) = (
+                    i128::from(a.0),
+                    i128::from(a.1),
+                    i128::from(b.0),
+                    i128::from(b.1),
+                );
+                c = (c.0 + ar * br + ai * bi, c.1 + ai * br - ar * bi);
+                p1 += ar * ar + ai * ai;
+                p2 += br * br + bi * bi;
+            }
+            assert_eq!((i128::from(got.c.0), i128::from(got.c.1)), c, "C at {n}");
+            let fire = ((c.0 * c.0 + c.1 * c.1) << 16) >= 21668 * p1 * p2;
+            assert_eq!(got.fire, fire, "fire at {n}");
+            fires += usize::from(fire);
+            quiet += usize::from(!fire);
+            high_c += usize::from(c.0.abs() >= 1 << 30 || c.1.abs() >= 1 << 30);
+            high_p += usize::from(p1 >= 1 << 30 && p2 >= 1 << 30);
+        }
+        assert!(tr[..63].iter().all(|t| !t.fire));
+        assert!(fires > 200 && quiet > 200, "{fires} fire, {quiet} do not");
+        assert!(
+            high_c > 200 && high_p > 2000,
+            "{high_c} high C, {high_p} high P"
+        );
     }
 }
