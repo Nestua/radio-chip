@@ -1579,3 +1579,34 @@ runs of the receiver. Kept in `/data/radio-chip/asic-{p1,p2,p3}_rx_handoff-keep`
 
 **Open:** a register after the history macros' read, in `rx_decide` and in `rx_handoff`
 (a cycle of each schedule; the founder's).
+
+## 2026-12-01 · probe · `rx_decide` alone with a register behind the history memory: the read is 2 ns clear
+
+`rx_decide` alone with its two 512 × 31 macros (the set-up of `v1_rx_decide`, 2026-11-30:
+hold margin 0.2, utilisation 40 %; `src-hr1`, e80ca55's `hw/`; the RTL and its gates in
+`docs/gates/rx_front.md`, this date), three seeds, four threads each, 2 h 20 beside two
+runs of the receiver. The run directories are `/data/radio-chip/asic-{h1,h2,h3}_rx_decide`.
+
+| Run | Seed | Worst slack between flip-flops | its path | Into `rq_a`, `rq_b` (the macros' read) | Out of `rq_*` | Failing endpoints | Hold | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|---|
+| `v1_rx_decide` (before) | the flow's | +0.36 ns | `oc` → `ts_re`, 27 pins, 5.68 ns | — | — | 0 | +0.19 | 1.80 mm² | 5820 |
+| `h1_rx_decide` | the flow's | +0.34 ns | `ts_re` → `qs_re`, 36 pins, 5.71 ns | +2.17 | +1.24 (`cq_im`, an output) | 0 | +0.18 | 1.80 mm² | 5887 |
+| `h2_rx_decide` | 2 | +0.44 ns | `ts_re` → `qs_re`, 35 pins, 5.69 ns | +2.09 | +1.49 (`cq_im`) | 0 | +0.13 | 1.80 mm² | 5887 |
+| `h3_rx_decide` | 3 | +0.38 ns | `ta_re` → `qa_re`, 37 pins, 5.69 ns | +2.08 | +1.30 (`cq_im`) | 0 | +0.17 | 1.80 mm² | 5887 |
+
+The two columns of the register are from `report_checks -to`/`-from` its pins on each
+run's `6_final` database (the worst endpoint of each); the rest from the flow's reports.
+
+- **The macros' read ends in the register with 2.1 ns to spare** in the three runs (the
+  macro's output 4.0 ns after its clock, then the flip-flop), and the least path out of
+  the register has +1.24 ns or more. In the receiver whole the same read with the logic
+  after it was the least path of one seed (`w3`, −0.32 ns, `u_decide.na_re`; entry above).
+- **The block's least paths are the products it had before** (`t*` → `q*`, `oc` → `ts_*`,
+  `na_re` → `pr_*`: +0.34 to +0.69 ns), the same level as `v1`'s +0.36; none of the worst
+  ten of any run starts at a macro or at `rq_*`.
+- 67 flip-flops more (two words of 31 bits and five flags of the schedule), the area the
+  same to 0.01 mm². Hold is met in each (+0.13 ns at the least; the register's own data
+  pins +3.7 ns).
+
+**Not shown:** the receiver whole with this register (and `rx_handoff`'s, which is not
+made yet); the block's +0.34 ns is under the 0.5 ns asked of a block alone, as before.
