@@ -98,7 +98,7 @@ module dc_estimate
 
     // S = A·Σ₂ − e·Σ₁ and the numerator S·d*: registers that follow their inputs; the
     // dividers take the numerator when it has settled.
-    logic signed [PA_W-1:0] pa_re, pa_im, pe_re, pe_im;
+    logic signed [PA_W-1:0] pa_re, pa_im;
     logic signed [SS_W-1:0] ss_re, ss_im;
     logic signed [N_W-1:0]  m_rr, m_ii, m_ir, m_ri, num_re, num_im;
     // The four products of S·d*, each a module the synthesis tool maps by itself
@@ -108,9 +108,18 @@ module dc_estimate
     smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ii (.a(ss_im), .b(d_im), .y(m_ii_w));
     smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ir (.a(ss_im), .b(d_re), .y(m_ir_w));
     smul_alone #(.AW(SS_W), .BW(Q + 2)) u_m_ri (.a(ss_re), .b(d_im), .y(m_ri_w));
-    // The four products of e·Σ₁ likewise (two of them and an add are one cycle); each is
-    // exact in Q + S_W bits, one less than their sum's width.
+    // The four products of e·Σ₁ likewise; each is exact in Q + S_W bits, one less than
+    // their sum's width. Each is registered alone, and e·Σ₁ is not formed: S takes A·Σ₂ and
+    // the two products of a component as one sum a cycle on (lib/sum_alone.sv), where it
+    // took A·Σ₂ − e·Σ₁ before. Two products and their difference in one cycle were the
+    // receiver's least path in one seed (silicon_probe.md, 2026-11-30: pe_re, −0.22 ns).
     wire signed [PA_W-2:0] e_rr_w, e_ii_w, e_ri_w, e_ir_w;
+    logic signed [PA_W-2:0] e_rr, e_ii, e_ri, e_ir;
+    logic [SS_W-1:0]        ss_re_n, ss_im_n;
+    sum_alone #(.W(SS_W), .NA(2), .NB(1)) u_ss_re     // A·Σ₂ − (e_rr − e_ii)
+        (.a({SS_W'(e_ii), SS_W'(pa_re)}), .b(SS_W'(e_rr)), .y(ss_re_n));
+    sum_alone #(.W(SS_W), .NA(1), .NB(2)) u_ss_im     // A·Σ₂ − (e_ri + e_ir)
+        (.a(SS_W'(pa_im)), .b({SS_W'(e_ir), SS_W'(e_ri)}), .y(ss_im_n));
     smul_alone #(.AW(Q), .BW(S_W)) u_e_rr (.a(e_re), .b(s1_re), .y(e_rr_w));
     smul_alone #(.AW(Q), .BW(S_W)) u_e_ii (.a(e_im), .b(s1_im), .y(e_ii_w));
     smul_alone #(.AW(Q), .BW(S_W)) u_e_ri (.a(e_re), .b(s1_im), .y(e_ri_w));
@@ -118,10 +127,12 @@ module dc_estimate
     always_ff @(posedge clk) begin
         pa_re  <= PA_W'(s2_re) * PA_W'(AMP);
         pa_im  <= PA_W'(s2_im) * PA_W'(AMP);
-        pe_re  <= PA_W'(e_rr_w) - PA_W'(e_ii_w);
-        pe_im  <= PA_W'(e_ri_w) + PA_W'(e_ir_w);
-        ss_re  <= SS_W'(pa_re) - SS_W'(pe_re);
-        ss_im  <= SS_W'(pa_im) - SS_W'(pe_im);
+        e_rr   <= e_rr_w;
+        e_ii   <= e_ii_w;
+        e_ri   <= e_ri_w;
+        e_ir   <= e_ir_w;
+        ss_re  <= signed'(ss_re_n);
+        ss_im  <= signed'(ss_im_n);
         m_rr   <= N_W'(m_rr_w);
         m_ii   <= N_W'(m_ii_w);
         m_ir   <= N_W'(m_ir_w);
