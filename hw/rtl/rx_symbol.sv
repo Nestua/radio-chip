@@ -149,12 +149,6 @@ module rx_symbol
         k_lo = '0;
         for (int i = 0; i < 4; i++) if (int'(m) == i) k_lo = KAPPA_BITS'(K_LO[i]);
     endfunction
-    // c·θ modulo 2^P (θ's low P bits).
-    function automatic logic [P-1:0] c_theta(input logic signed [5:0] c, input logic [P-1:0] t);
-        logic [P-1:0] cc;
-        cc      = P'(c);                // sign-extended: c modulo 2^P
-        c_theta = cc * t;               // P bits: the product modulo 2^P
-    endfunction
 
     // ---- packet state -------------------------------------------------------------------
     logic             chan_ok;
@@ -358,15 +352,25 @@ module rx_symbol
 
     // The issue's phase: −c·θ for a pilot, −(φ + c·θ) for a data subcarrier, + half a step.
     wire signed [5:0] r_c   = r_pil ? pilot_c(r_cnt[1:0]) : data_c(r_cnt);
-    wire [P-1:0]      r_ph  = HALF - (r_pil ? '0 : phi) - c_theta(r_c, th_cur);
+    // c·θ modulo 2^P (θ's low P bits, read as signed: the same low P bits of the product)
+    // and the three-term sum, each a module the synthesis tool maps by itself
+    // (lib/smul_alone.sv, lib/sum_alone.sv; ADR 0011): with the coefficient's table in front
+    // they were a path of 57 pins in the receiver whole (silicon_probe.md, 2026-12-01).
+    wire signed [P+5:0] r_cth;
+    smul_alone #(.AW(6), .BW(P)) u_r_cth (.a(r_c), .b(signed'(th_cur)), .y(r_cth));
+    wire [P-1:0]      r_phi = r_pil ? '0 : P'(phi);
+    wire [P-1:0]      r_ph;
+    sum_alone #(.W(P), .NA(1), .NB(2)) u_r_ph (.a(HALF), .b({r_phi, r_cth[P-1:0]}), .y(r_ph));
     // the pilot's sign: the polarity times the base sign
     wire              r_neg = r_pil && (cur_neg ^ PILOT_BASE_NEG[r_cnt[1:0]]);
 
     wire signed [U-1:0] u_re = rd[r1_slot][2*W-1:W];
     wire signed [U-1:0] u_im = rd[r1_slot][W-1:0];
     wire [L-1:0] tab = r1_tab;
-    wire signed [Q-1:0] tc = nco_cos(int'(tab[L-3:0]));
-    wire signed [Q-1:0] ts = nco_sin(int'(tab[L-3:0]));
+    // The table in a module kept through synthesis, so that r1_tab stays in front of it
+    // (nco_table.sv has the measurement).
+    wire signed [Q-1:0] tc, ts;
+    nco_table u_tab (.r(tab[L-3:0]), .c(tc), .s(ts));
 
     // The rotation's four products and the two thresholds g·κ, each a module the synthesis
     // tool maps by itself (lib/smul_alone.sv, lib/mul_alone.sv, ADR 0011): exact in PB + Q
@@ -394,17 +398,15 @@ module rx_symbol
 
     // The demapper of one axis: −v, |v| − t_hi, ||v| − t_hi| − t_lo.
     logic signed [MW-1:0] m0_re, m1_re, m2_re, m0_im, m1_im, m2_im;
-    always_comb begin
-        logic signed [MW-1:0] ar_, ai_;
-        ar_   = r4_re[U-1] ? -MW'(r4_re) : MW'(r4_re);
-        ai_   = r4_im[U-1] ? -MW'(r4_im) : MW'(r4_im);
-        m0_re = -MW'(r4_re);
-        m0_im = -MW'(r4_im);
-        m1_re = ar_ - MW'(r4_thi);
-        m1_im = ai_ - MW'(r4_thi);
-        m2_re = (m1_re[MW-1] ? -m1_re : m1_re) - MW'(r4_tlo);
-        m2_im = (m1_im[MW-1] ? -m1_im : m1_im) - MW'(r4_tlo);
-    end
+    // The two folds of an axis, each a module the synthesis tool maps by itself
+    // (lib/abssub_alone.sv, ADR 0011): in the block's body the four carry chains of an axis
+    // were the receiver's least path in one seed (silicon_probe.md, 2026-12-01).
+    assign m0_re = -MW'(r4_re);
+    assign m0_im = -MW'(r4_im);
+    abssub_alone #(.W(MW)) u_m1_re (.a(MW'(r4_re)), .b(MW'(r4_thi)), .y(m1_re));
+    abssub_alone #(.W(MW)) u_m1_im (.a(MW'(r4_im)), .b(MW'(r4_thi)), .y(m1_im));
+    abssub_alone #(.W(MW)) u_m2_re (.a(m1_re), .b(MW'(r4_tlo)), .y(m2_re));
+    abssub_alone #(.W(MW)) u_m2_im (.a(m1_im), .b(MW'(r4_tlo)), .y(m2_im));
 
     // The scale and the clip: (|m|·q + 2^(down−1)) >> down, at most SOFT_MAX.
     // Each of the six in a module of its own (lib/shclip_alone.sv, ADR 0011), its sign with it.
@@ -642,7 +644,7 @@ module rx_symbol
     // θ's sign bit and the phase below the table's address do not matter (modulo 2^P; the
     // table takes the top L bits).
     logic unused;
-    assign unused = ^{theta[P], r_ph[P-L-1:0]};
+    assign unused = ^{theta[P], r_ph[P-L-1:0], r_cth[P+5:P]};
 
 `ifndef SYNTHESIS
     // θs and pilots of the packet so far, for the order check.

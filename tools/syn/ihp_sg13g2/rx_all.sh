@@ -6,10 +6,20 @@
 #   rx_all.sh <tag> <src> [seed]   runs asic-<tag>_rx_all from the tree <src> (hw/rtl under it)
 #
 # The set-up is that of a run of rx_handoff with rx_data, $PROBE_ROOT/asic-$MACROS_FROM
-# (default HL1; tools/syn/ihp_sg13g2/rx_handoff_data.mk is its config.mk): its macros' views,
-# memory wrapper, constraint and settings, with the front's sources added, the top replaced
+# (default HL1; tools/syn/ihp_sg13g2/rx_handoff_data.mk was its config.mk, and names more
+# files since): its macros' views, memory wrapper, constraint and settings, with the front's
+# sources and the files that config lacks added (a file it names is not added again), the
+# top replaced
 # and twelve macros placed by hand. rx_latch's line and rx_search's ring stay flip-flops, as
 # in front_mem_blocks.sh.
+#
+# OUT_CLOCK_LATENCY=<ns> (optional): the outputs are required against a clock that arrives
+# that much after the port's edge, in place of the edge itself. Whatever takes the outputs
+# is on the same tree, and with the ideal edge the launching flip-flop's clock network delay
+# (2.0 to 2.5 ns here) is counted against the output: rx_age failed by 0.03 to 0.49 ns in
+# three runs for that alone, and the repair worked on it (silicon_probe.md, 2026-11-30 and
+# 12-01). 2.0 is the tree's earliest leaf in w1. Before the clock tree is built the outputs
+# are that much easier than they will be.
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2"); SEED=${3:-1}
 D=$(cd "$(dirname "$0")" && pwd); M=$R/asic-${MACROS_FROM:-HL1}
@@ -19,12 +29,21 @@ cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
 cp "$D/rx_all.sv" "$t/"; cp "$D/rx_all_macros.tcl" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
 front=""
-for f in lib/sumge_alone.sv lib/sum_alone.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic.sv \
+for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
-         narrow_rd.sv rx_decide.sv rx_front.sv; do front="$front /repo/hw/rtl/$f"; done
+         narrow_rd.sv rx_decide.sv rx_front.sv; do
+    grep -q "/repo/hw/rtl/$f" "$M/rx_handoff_data/config.mk" || front="$front /repo/hw/rtl/$f"
+done
 sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv|" \
     -e "s/^export GPL_RANDOM_SEED.*/export GPL_RANDOM_SEED = $SEED/" \
     "$M/rx_handoff_data/config.mk" > "$t/rx_all/config.mk"
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
+if [ -n "${OUT_CLOCK_LATENCY:-}" ]; then
+    cat >> "$t/rx_all/constraint.sdc" <<EOT
+create_clock -name clk_out -period \$clk_period
+set_clock_latency $OUT_CLOCK_LATENCY [get_clocks clk_out]
+set_output_delay [expr \$clk_period * 0.2] -clock clk_out [all_outputs]
+EOT
+fi
 PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "${TAG}_rx_all" "T${TAG}_rx_all" "$SRC"
 date +%H:%M

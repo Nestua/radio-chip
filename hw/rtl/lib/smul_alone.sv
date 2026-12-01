@@ -7,7 +7,7 @@
 // No function of its own: y = a · b, exact, AW + BW bits. A tool that does not know the
 // attribute ignores it.
 // Golden model: none of its own (the callers' models). Gate: the callers' gates
-// (make -C hw dc_estimate).
+// (make -C hw dc_estimate; make -C hw rx_symbol).
 
 `default_nettype none
 
