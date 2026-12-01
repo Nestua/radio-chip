@@ -39,19 +39,25 @@
 //! | 0 … w | the grid: the energies at imax … imax + w, oldest first; the last one that keeps 7/8 of the maximum is T1 | ring, one a cycle |
 //! | w + 2 | T1 registered (the word, the comparison) | |
 //! | c = w + 3 … c + 95 | the final coarse sum: product i from y(T1 − 160 + i) and y(T1 − 144 + i), narrowed to E bits, one product a cycle on one complex multiplier | port 0 and port 1 |
-//! | c + 99 | the sum registered (the words 1, narrowed 1, the product 1, the accumulator 1); the CORDIC asked. A latch asking in the same cycle goes first and the decision asks again in the next | |
+//! | c + 100 | the sum registered (the words 2: the memory's own register and one behind it; narrowed 1, the product 1, the accumulator 1); the CORDIC asked. A latch asking in the same cycle goes first and the decision asks again in the next | |
 //! | g + 1 | the sum at the CORDIC's input, g the cycle it is granted (the arbiter's register) | |
 //! | g + 19, g + 20 | the coarse angle, the step | |
 //! | r = g + 20 … | the rotation of y(T1 + m), m = 0 … 126 + w, through a second NCO into the decision's correlator, one sample a cycle; after each sample that completes a window to be correlated (m = 63 … 62 + w and 127 … 126 + w) the stream waits F − 1 cycles | port 0 |
 //! | f = c + 96 … f + 175 | the fine sum on the same multiplier: product i from y(T1 − 28 + i) in cycle f + 2i and y(T1 + 36 + i) in the next | port 1 |
-//! | f + 179 | the fine sum registered, the CORDIC asked; its angle 19 cycles after the grant, the resolved CFO 2 later | |
-//! | last read + 5 | the last sample out of the NCO, at the correlator (memory 1, NCO 4) | |
+//! | f + 180 | the fine sum registered, the CORDIC asked; its angle 19 cycles after the grant, the resolved CFO 2 later | |
+//! | last read + 6 | the last sample out of the NCO, at the correlator (memory 2, NCO 4) | |
 //! | + F + 7 | its correlation (`ltf_corr`'s stages: the phase 1, F of products, select, fold, product, two of sums, the accumulator) | |
 //! | + 3, + 1, + 2 | the squares, the three sums, the two comparisons | |
 //! | + 1 | **the result registered** | |
 //!
-//! Without a wait at the CORDIC that is 8·w + 268 cycles at F = 4 (364 at w = 12, 396 at
-//! w = 16); the fine sum's branch ends at w + 300 and is the longer one only below w = 5.
+//! Without a wait at the CORDIC that is 8·w + 270 cycles at F = 4 (366 at w = 12, 398 at
+//! w = 16); the fine sum's branch ends at w + 301 and is the longer one only below w = 5.
+//!
+//! A word of the history is used two cycles after its address: the memory registers it, and
+//! a second register stands behind the memory (2026-12-01; 268 and 300 before). A 512-word
+//! macro's output comes 4.0 ns after its clock at 160 MHz, and logic behind it in the same
+//! cycle failed in the open flow or closed by 0.2 ns (`docs/gates/silicon_probe.md`,
+//! 2026-12-01). The energy ring, 81 words of flip-flops, keeps the one cycle.
 //!
 //! The stage counts of blocks that exist are theirs (`cordic`, `nco`, the memory; the
 //! correlator's are `ltf_corr`'s with F in place of 8). Those of blocks not yet written
@@ -72,6 +78,8 @@ use std::collections::BTreeSet;
 
 /// A synchronous memory's read: the word is registered the cycle after its address.
 const MEM: usize = 1;
+/// A read of the history: the memory's own cycle and a register behind its output.
+const HIST: usize = MEM + 1;
 /// From a registered pair of memory words to the registered sum: the narrowing, the
 /// product, the accumulator, a register after each (an allowance: `nco`'s product alone,
 /// from flip-flops, routed with 0.9 ns to spare at 160 MHz on IHP 130 nm).
@@ -232,20 +240,20 @@ fn rotation_start(granted: usize) -> usize {
 /// The cycle the result is registered in, from the last read of the rotation and the
 /// cycle the fine sum was granted the CORDIC.
 fn result_at(last_rotation_read: usize, fold: usize, fine_granted: usize) -> usize {
-    let rotation = last_rotation_read + MEM + NCO + fold + CORR + TAIL;
+    let rotation = last_rotation_read + HIST + NCO + fold + CORR + TAIL;
     let fine = fine_granted + ARB + CORDIC + 2;
     rotation.max(fine) + 1
 }
 
 /// Cycles from the acceptance strobe to the registered result when nothing else asks for
-/// the CORDIC, at w = GI − B: the schedule's table added up, 8·w + 268 at a fold of 4 for
+/// the CORDIC, at w = GI − B: the schedule's table added up, 8·w + 270 at a fold of 4 for
 /// w ≥ 5.
 pub fn schedule_len(w: usize, t: &DecisionTiming) -> usize {
     let fold = t.fold.max(1);
     let coarse = w + MEM + 1 + 1;
-    let coarse_ask = coarse + COARSE_LEN - 1 + MEM + MAC;
+    let coarse_ask = coarse + COARSE_LEN - 1 + HIST + MAC;
     let fine = coarse + COARSE_LEN;
-    let fine_ask = fine + 2 * FINE_LEN - 1 + MEM + MAC;
+    let fine_ask = fine + 2 * FINE_LEN - 1 + HIST + MAC;
     let last = rotation_start(coarse_ask) + rotation_read(PAIR_LEN + w - 2, w, fold);
     result_at(last, fold, fine_ask)
 }
@@ -462,7 +470,7 @@ pub fn run_schedule(
             cc = iadd(cc, imul(est(v0), iconj(est(v1))));
         }
         let coarse_end = history.last(0).max(history.last(1));
-        let coarse_ask = coarse_end + MEM + MAC;
+        let coarse_ask = coarse_end + HIST + MAC;
         let coarse_granted = granted(coarse_ask, deadline, &asked)?;
         let angle_c = cordic_with(cc.0, cc.1, fx, &cordic);
         let step = phase_per_sample(angle_c, STF_PERIOD as u32, fx);
@@ -498,7 +506,7 @@ pub fn run_schedule(
             }
         }
         // (With a coarse window in the stream there is a fine one: T1 ≥ 160.)
-        let fine_ask = history.last(1) + MEM + MAC;
+        let fine_ask = history.last(1) + HIST + MAC;
         let fine_granted = granted(fine_ask, deadline, &asked)?;
         let coarse = -step;
         let raw = -phase_per_sample(

@@ -5125,3 +5125,68 @@ own fail `dc_estimate`; two that pass are equivalent by the operands' bounds. It
   0011's example. Corrected.
 
 **Not shown here:** the timing, in `silicon_probe.md`, this date.
+
+## 2026-12-01 · G0 + G2 + G3 · `rx_decide`: a register behind the history memory; the decision's schedule 8·w + 270
+
+**Why.** The 512-word macro's output comes 4.0 ns after its clock of 6.25 ns. With the
+narrowing's read side and the wire to the multiplier's registers in the same cycle the
+read failed in one run of the receiver whole (−0.32 ns, `w3`) and was the least path of
+`rx_handoff` alone in three seeds of three (`silicon_probe.md`, 2026-12-01). The founder
+decided on 2026-12-01, asked on its own with the figures: a register behind the memory
+in `rx_decide` and in `rx_handoff`, a cycle of each schedule (ADR 0008, decision 4's
+note of that date). This entry is `rx_decide`; `rx_handoff` follows in its own.
+
+**The schedule (G0, `radio_phy::rx_decision`).** A word of the history is used two cycles
+after its address (`HIST` = the memory's cycle + 1); the energy ring, flip-flops, keeps
+one. Worked by hand from the module's table: the coarse sum is registered and asks the
+CORDIC in c + 100 (c + 99 before), so the rotation starts a cycle later, and its last
+word is at the NCO a cycle later again; the fine sum asks in f + 180. **8·w + 270 cycles
+from the strobe to the result** (268 before): 366 of 460 at w = 12, 398 at w = 16; the
+fine branch w + 301. What does not change: the cycle of a read's address relative to
+its sum's start, L, D, and the sample at which a result is applied (`dec_valid` at
+Y(n + L) + 3), so nothing outside the block sees it. **A fold of 8 no longer fits at
+w = 12** (462 cycles of 460; it had none to spare).
+
+**Model gate (G2, `cargo test -p radio-phy --test g2_rx_decision`, 8 tests pass).** The
+tests' cycle counts were changed first and failed against the model as it was (364 for
+366, four tests). After the model's change: every decision still equals
+`RxFrontFixed::push` bit for bit (unchanged tests); the lengths 366, 398, 334, w + 301
+below w = 5; a latch met by both requests now at w = 14 (the requests come 23 + w + 103
+and 23 + w + 279 cycles after a sample's; w = 15 before); no cycle to spare at a model
+latency of 53 samples with a search six cycles longer (366 of 366), where one wait is
+late; D = 15 fits and 16 does not (16 and 17 before); a latency of 53 fits and 52 does
+not (52 and 51); a fold of 8 is late, and fits with none to spare only with a search two
+cycles shorter.
+
+**RTL (G3).** `rq_a`, `rq_b` register the memory's two outputs every cycle; the
+narrowing's read side, the multiplier's operands and the second NCO read those. The
+flags that say what the memory shows (`m_co`, `m_f0`, `m_f1`, `m_last`, `ro_mv`) are
+followed by the ones that say what the registers show (`d_*`, `ro_dv`). 2 × 32 flip-flops
+and five. `hw/vectors/decide.txt` regenerated (the schedule's waits and results; no other
+vector file differs). `hw/tb/tb_decide.cpp` holds the grants and the rotation's first
+read to w + 103, w + 123 and w + 279 cycles after the strobe (102, 122, 278); it failed
+all 204 of them at R = 8, W = 12 before its constants followed (rtl 115, golden 114, and
+so on).
+Gates at the commit of this entry, 0 mismatches each: `make -C hw lint` clean; `decide`
+(18 builds; at R = 8, D = 4: 68, 59, 78, 77 results held to the schedule's cycle and
+204, 177, 234, 231 grants and rotation starts, for W = 12, 16, 8, 4); `decide_t1`;
+`front` (every build); `handoff`; `scripts/check.sh` green.
+
+**Mutants** (each on a private copy of `hw/`; the 9 listed, every one fails its gate).
+`make -C hw decide` on mismatches: the word used a cycle early at the coarse sum (322),
+at the fine sum's first read (76), at the NCO's real part (286), at one narrowing (556);
+port a's register mixed with port b's word (558) and the reverse (466; `front`: 163);
+the fine sum's second flag set by the first read too (57). `decide` stopped by the
+block's own simulation checks: the last-product flag set early ("an angle nobody asked
+for"); the rotation's valid a cycle early ("the result is not registered at its
+sample", and `acquired` 0 for 1). Five first forms failed lint only and are not counted;
+each was rerun in a form that compiles, above.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date.
+
+**Open (the review before the PR, 2026-12-01):** `decide` does not bite the reset of the
+schedule's flags: with the line `{m_co, m_f0, m_f1, m_last, ro_mv} <= '0` deleted the
+gate passes every build (the reviewer's run, on a copy), and so it does with the older
+line of `d_*`, `ro_dv` deleted, on main as well. The gate's resets in flight do not land
+in a cycle where one of these flags is set and matters afterwards. The RTL keeps both
+lines; a reset aimed at those cycles is owed to the testbench.

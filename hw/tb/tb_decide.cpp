@@ -14,8 +14,8 @@
 // T1 is also required at every result, acquired or not.
 // And against radio_phy::rx_decision::run_schedule, in the run at R = 8 and D = 4 (whose clock
 // pattern rvec gave the model), for each full decision, in cycles after its strobe: the grant
-// of the coarse sum's request of the CORDIC (w + 102 and the model's wait), the rotation's
-// first read (20 later), the grant of the fine sum's (w + 278 and its wait), the result.
+// of the coarse sum's request of the CORDIC (w + 103 and the model's wait), the rotation's
+// first read (20 later), the grant of the fine sum's (w + 279 and its wait), the result.
 //
 // usage: sim_decide <vectors.txt> <R> <D> <W>   (R at least 8: ltf_corr)
 //
@@ -152,11 +152,11 @@ struct Gate {
             if (g.has_done && R == 8 && D == 4) {
                 const long at = cycle - f.strobe;
                 if (dut.rot_start) {
-                    if (at != W + 122 + g.coarse_wait) fail("rotation's first read, cycles after the strobe", f.n, at, W + 122 + g.coarse_wait);
+                    if (at != W + 123 + g.coarse_wait) fail("rotation's first read, cycles after the strobe", f.n, at, W + 123 + g.coarse_wait);
                     ++stages;
                 }
                 if (dut.cq_granted) {
-                    const long long want = f.grants == 0 ? W + 102 + g.coarse_wait : W + 278 + g.fine_wait;
+                    const long long want = f.grants == 0 ? W + 103 + g.coarse_wait : W + 279 + g.fine_wait;
                     if (f.grants > 1) fail("a third request of the CORDIC", f.n, f.grants, 1);
                     else if (at != want) fail(f.grants == 0 ? "coarse grant, cycles after the strobe" : "fine grant, cycles after the strobe", f.n, at, want);
                     ++stages;
