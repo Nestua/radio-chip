@@ -4988,3 +4988,30 @@ differing; a harness of its own, not in the repo); thirteen mutants of its own. 
 from d2b3ae5's `hw/`; the commits after it change no RTL but a comment. **Open, as
 before:** a sample at the threshold in `det`'s vectors (the equalities are in the gates
 `sumge` and `det_ge`).
+
+## 2026-12-01 · G3 · `det_a`: the four running sums of stage 2 as `sum_alone` instances
+
+Stage 2's sums (C's two components, 32 bits; P1 and P2, 31 bits: the sum, plus the term
+entering, minus the term leaving) were expressions in the block's body, above ADR 0011's
+width for an add. In the receiver whole, seed 2, the flow's repair put 41 buffers in
+series into `c_re`'s sum (−0.57 ns; `silicon_probe.md`, this date). Each is now an
+instance of `lib/sum_alone.sv` (NA = 2, NB = 1), the leaving term gated by `sub1` at the
+port as before. No value and no cycle differs anywhere: the registers, their enable and
+their reset are as they were.
+
+**Gates** (0 mismatches each, at 3765d52): `make -C hw lint` clean; `make -C hw det`
+(11 segments, 18 943 samples, 5302 fires, 1306 events); `make -C hw det_ge` (2 763 725
+cases); `scripts/check.sh` green.
+
+**Mutants** (each on a private copy of `hw/`; 11, every one fails its gate on
+mismatches). `make -C hw det`: the imaginary sum fed the real sum's register (3165); the
+entering term of C not sign-extended (12 308); P2's leaving term taken when `sub1` is low
+(4826); `sum_alone` adding b (2494); the leaving term of C's real part mixed with the
+imaginary's (9230); P1's with P2's (4046); P2's entering term mixed with P1's (3855); C's
+imaginary register mixed with the real sum (8835); P1's with P2's sum (3698); P1 fed back
+without its lowest bit (10). `make -C hw front`: the leaving term of C's imaginary part
+negated (50). Five first forms failed lint only (an unused signal) and are not counted;
+each was rerun in a form that compiles, above. `make -C hw det_ge` passes a mutant of
+stage 2, as it must: it writes stage 2's registers itself.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date.
