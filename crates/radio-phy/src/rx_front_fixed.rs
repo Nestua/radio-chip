@@ -587,25 +587,14 @@ pub fn detector_trace_fixed(
     if !fx.is_valid() {
         return Vec::new();
     }
-    let mut dc = dc_fixed(cfg, fx);
-    let mut det = DetFixed::new();
-    let run = cfg.run.max(1);
-    let mut count = 0;
-    x.iter()
-        .map(|&(a, b)| {
-            let y = dc_out(&mut dc, (i64::from(a), i64::from(b)));
-            let fire = det.push(narrow_iq(y, Y_BITS, fx.det_bits), fx);
-            let mut event = false;
-            if fire {
-                count += 1;
-                if count >= run {
-                    event = true;
-                    count = 0;
-                }
-            } else {
-                count = 0;
-            }
-            DetectorTrace { y, fire, event }
+    let y = dc_block_fixed(x, cfg, fx);
+    let det = detector_a_trace_fixed(&y, cfg, fx);
+    y.iter()
+        .zip(&det)
+        .map(|(&y, d)| DetectorTrace {
+            y,
+            fire: d.fire,
+            event: d.event,
         })
         .collect()
 }
@@ -615,6 +604,8 @@ pub fn detector_trace_fixed(
 pub struct DetectorATrace {
     /// The lag-16 correlation sum C after this sample, exact.
     pub c: IQ,
+    /// The two energies P₁, P₂ after this sample, exact.
+    pub p: (i64, i64),
     /// The metric is at or above the threshold at this sample.
     pub fire: bool,
     /// A detection event: the run counter reached `run` (it restarts after each event).
@@ -625,7 +616,8 @@ pub struct DetectorATrace {
 /// component), without the DC blocker in front: [`detector_trace_fixed`]'s second half.
 /// For the RTL gate of the detector over the whole range of its sums, which a 12-bit ADC
 /// behind the blocker does not reach (|C|, P₁, P₂ of 2^30 and more need |y| near 4095 over
-/// a window). Empty for an invalid configuration.
+/// a window). The components of y are taken as [`Y_BITS`]-bit values; the caller keeps
+/// them in range. Empty for an invalid configuration.
 pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> Vec<DetectorATrace> {
     if !fx.is_valid() {
         return Vec::new();
@@ -648,6 +640,7 @@ pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> V
             }
             DetectorATrace {
                 c: det.c,
+                p: (det.p1, det.p2),
                 fire,
                 event,
             }
@@ -1709,8 +1702,9 @@ mod tests {
         *s
     }
 
-    /// Detector A alone is the second half of the detection path: on the blocker's outputs
-    /// it gives the path's fire and event.
+    /// Detector A alone is the second half of the detection path (which calls it): on the
+    /// blocker's outputs, computed here by `dc_block_fixed`, it gives the path's y, fire
+    /// and event.
     #[test]
     fn detector_a_alone_agrees_with_the_detection_path() {
         let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
@@ -1735,7 +1729,8 @@ mod tests {
             })
             .collect();
         let path = detector_trace_fixed(&x, &cfg, &fx);
-        let y: Vec<IQ> = path.iter().map(|t| t.y).collect();
+        let y = dc_block_fixed(&x, &cfg, &fx);
+        assert!(path.iter().zip(&y).all(|(t, &v)| t.y == v));
         let alone = detector_a_trace_fixed(&y, &cfg, &fx);
         assert_eq!(alone.len(), path.len());
         for (n, (a, p)) in alone.iter().zip(&path).enumerate() {
@@ -1785,6 +1780,11 @@ mod tests {
             assert_eq!((i128::from(got.c.0), i128::from(got.c.1)), c, "C at {n}");
             let fire = ((c.0 * c.0 + c.1 * c.1) << 16) >= 21668 * p1 * p2;
             assert_eq!(got.fire, fire, "fire at {n}");
+            assert_eq!(
+                (i128::from(got.p.0), i128::from(got.p.1)),
+                (p1, p2),
+                "P at {n}"
+            );
             fires += usize::from(fire);
             quiet += usize::from(!fire);
             high_c += usize::from(c.0.abs() >= 1 << 30 || c.1.abs() >= 1 << 30);

@@ -28,6 +28,7 @@
 namespace {
 
 constexpr int kYBits = 13;
+// C is read as 32 bits: C_W = 2·DET_BITS + 6 at DET_BITS = 13 (the vectors' header).
 constexpr long kCLatency = 1;
 constexpr long kDLatency = 3;
 

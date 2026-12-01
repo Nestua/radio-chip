@@ -830,14 +830,21 @@ fn det_vectors(out: &mut impl Write) -> io::Result<()> {
 
 /// One det_y segment: `reset <label>`, then per sample `<y re> <y im> <C re> <C im> <fire>
 /// <event>`. Returns the counts of samples that fire, that do not on a full window, with
-/// |C| of 2^30 or more in a component, and of events.
-fn det_y_segment(out: &mut impl Write, label: &str, y: &[(i64, i64)]) -> io::Result<[usize; 4]> {
+/// |C| of 2^30 or more in a component, of events, and with both P₁ and P₂ of 2^30 or more.
+/// `full_scale` segments must each hold 500 firing samples, 500 that do not, 500 with such
+/// C and 1000 with such P; the others 500 firing and 500 not.
+fn det_y_segment(
+    out: &mut impl Write,
+    label: &str,
+    y: &[(i64, i64)],
+    full_scale: bool,
+) -> io::Result<[usize; 5]> {
     let tr = detector_a_trace_fixed(y, &RxConfig::new(20e6), &FixedRxConfig::default());
     if tr.len() != y.len() {
         return Err(io::Error::other("invalid FixedRxConfig"));
     }
     writeln!(out, "reset {label}")?;
-    let mut counts = [0; 4];
+    let mut counts = [0; 5];
     for (n, (s, t)) in y.iter().zip(&tr).enumerate() {
         writeln!(
             out,
@@ -853,6 +860,13 @@ fn det_y_segment(out: &mut impl Write, label: &str, y: &[(i64, i64)]) -> io::Res
         counts[1] += usize::from(!t.fire && n >= 63);
         counts[2] += usize::from(t.c.0.abs() >= 1 << 30 || t.c.1.abs() >= 1 << 30);
         counts[3] += usize::from(t.event);
+        counts[4] += usize::from(t.p.0 >= 1 << 30 && t.p.1 >= 1 << 30);
+    }
+    let high = if full_scale { [500, 1000] } else { [0, 0] };
+    if counts[0] < 500 || counts[1] < 500 || counts[2] < high[0] || counts[4] < high[1] {
+        return Err(io::Error::other(format!(
+            "det_y {label}: the segment does not cover what the gate is for: {counts:?}"
+        )));
     }
     Ok(counts)
 }
@@ -861,8 +875,8 @@ fn det_y_segment(out: &mut impl Write, label: &str, y: &[(i64, i64)]) -> io::Res
 /// counter on blocker outputs given directly (`detector_a_trace_fixed`), at the levels that
 /// `det`'s vectors, through a 12-bit ADC and the blocker, do not reach: |C|, P₁ and P₂ of
 /// 2^30 and more. Each segment takes a sample from the one 16 before with a probability
-/// that changes along it, so the metric crosses the threshold both ways with the sums
-/// large. Segments: components of ±4095; of −4096 and 4095 (the most negative value);
+/// that changes along it, so the metric crosses the threshold both ways with P₁ and P₂
+/// large (never with |C| of 2^30: there the metric is far above the threshold). Segments: components of ±4095; of −4096 and 4095 (the most negative value);
 /// the sample 16 before turned by a quarter and by a half (C imaginary, C negative); any
 /// 13-bit value.
 fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
@@ -901,19 +915,21 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
         y
     };
     let same = |v: (i64, i64), _: usize| v;
-    let mut total = [0usize; 4];
-    let mut add = |c: [usize; 4]| (0..4).for_each(|i| total[i] += c[i]);
+    let mut total = [0usize; 5];
+    let mut add = |c: [usize; 5]| (0..5).for_each(|i| total[i] += c[i]);
     let corners = |w: u32| if w & 1 == 0 { 4095 } else { -4095 };
     add(det_y_segment(
         out,
         "corners",
         &segment(3000, &corners, &same),
+        true,
     )?);
     let lowest = |w: u32| if w & 1 == 0 { 4095 } else { -4096 };
     add(det_y_segment(
         out,
         "most_negative",
         &segment(3000, &lowest, &same),
+        true,
     )?);
     // −4096 has no negative in 13 bits: the turns use ±4095.
     let quarter = |v: (i64, i64), k: usize| {
@@ -927,18 +943,21 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
         out,
         "quarter_turns",
         &segment(3000, &corners, &quarter),
+        true,
     )?);
     let half = |v: (i64, i64), _: usize| (-v.0, -v.1);
     add(det_y_segment(
         out,
         "half_turn",
         &segment(2000, &corners, &half),
+        true,
     )?);
     let any = |w: u32| i64::from(w % 8192) - 4096;
     add(det_y_segment(
         out,
         "any_value",
         &segment(3000, &any, &same),
+        false,
     )?);
     if total[0] < 1000 || total[1] < 1000 || total[2] < 1000 || total[3] < 100 {
         return Err(io::Error::other(format!(
