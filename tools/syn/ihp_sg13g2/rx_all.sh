@@ -6,8 +6,10 @@
 #   rx_all.sh <tag> <src> [seed]   runs asic-<tag>_rx_all from the tree <src> (hw/rtl under it)
 #
 # The set-up is that of a run of rx_handoff with rx_data, $PROBE_ROOT/asic-$MACROS_FROM
-# (default HL1; tools/syn/ihp_sg13g2/rx_handoff_data.mk is its config.mk): its macros' views,
-# memory wrapper, constraint and settings, with the front's sources added, the top replaced
+# (default HL1; tools/syn/ihp_sg13g2/rx_handoff_data.mk was its config.mk, and names more
+# files since): its macros' views, memory wrapper, constraint and settings, with the front's
+# sources and the files that config lacks added (a file it names is not added again), the
+# top replaced
 # and twelve macros placed by hand. rx_latch's line and rx_search's ring stay flip-flops, as
 # in front_mem_blocks.sh.
 #
@@ -29,7 +31,9 @@ cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
 front=""
 for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
-         narrow_rd.sv rx_decide.sv rx_front.sv; do front="$front /repo/hw/rtl/$f"; done
+         narrow_rd.sv rx_decide.sv rx_front.sv; do
+    grep -q "/repo/hw/rtl/$f" "$M/rx_handoff_data/config.mk" || front="$front /repo/hw/rtl/$f"
+done
 sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv|" \
     -e "s/^export GPL_RANDOM_SEED.*/export GPL_RANDOM_SEED = $SEED/" \
     "$M/rx_handoff_data/config.mk" > "$t/rx_all/config.mk"

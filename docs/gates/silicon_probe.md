@@ -1673,7 +1673,7 @@ cells, 39 680 flip-flops, 12 macros. Kept on the server in `asic-z{1,2}_rx_all`.
   −0.51): the demapper's `||v| − t_hi| − t_lo`, four carry chains of 17 bits in the block's
   body, about 17 cells of logic and **35 `rebuffer` cells, 33 of them in series** (2.8 ns
   of the 6.57), the pattern of 2026-11-29 and of `w2`. (b) `r_cnt` → flip-flops named `ts`, `tc`
-  (20 endpoints, −0.39, −0.36; 58 and 52 pins) and (c) `r_cnt` → `r1_tab` (2, −0.11): the
+  (20 endpoints, −0.39, −0.36; 58 and 52 pins) and (c) `r_cnt` → `r1_tab` (2, −0.11; 57 pins): the
   issue's phase, the coefficient's table, `c·θ` (6 × 22 bits) and two subtractions of 22
   bits, and in (b) the quarter-wave table behind them in the same cycle. The RTL has the
   register `r1_tab` between the phase and the table; the netlist (`1_2_yosys.v`) has
@@ -1704,7 +1704,8 @@ macros, no failing endpoint, no hold violation (+0.12 to +0.17 ns).
 
 - **The register is back in front of the table.** `sx1`'s netlist has 9 + 9 flip-flops
   `ts`, `tc` and two of `r1_tab`; `sy1`'s has none of the first and all nine of `r1_tab`
-  (`1_2_yosys.v`). Thirteen flip-flops fewer.
+  (`1_2_yosys.v`, by the names of its flip-flops). The block has 13 flip-flops fewer; the
+  names account for 11 of them, the other two were not looked for.
 - **Alone the block shows no gain and no cost**, as with `det_a`'s sums (entry above): the
   block's least paths are the products `|m|·q` and the first stage's, before and after,
   and what failed in the whole was at +0.62 ns and more alone before the change. One run

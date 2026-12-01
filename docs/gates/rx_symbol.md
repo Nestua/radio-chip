@@ -336,7 +336,8 @@ timing repair's buffers in series on it and two more), `r_cnt` → `ts`/`tc` by 
   here: the cycle before its table is an accumulator's add and no run has it failing.
 
 `hw/Makefile`, `blocks.sh`, `rx_data_sram.mk`, `rx_handoff_data.mk` and `rx_all.sh` name
-the new files.
+the new files (`rx_handoff_data.mk` also `sum_alone.sv`, which `dc_estimate` has needed
+since #114 and the file did not name; `rx_all.sh` adds only what the server's config lacks).
 
 **Gates** (working tree on 9c206af plus this change; `make -C hw lint` clean):
 `make -C hw rx_symbol`: 127 packets × 2 passes, 326 661 edges, 0 mismatches;

@@ -355,7 +355,7 @@ module rx_symbol
     // c·θ modulo 2^P (θ's low P bits, read as signed: the same low P bits of the product)
     // and the three-term sum, each a module the synthesis tool maps by itself
     // (lib/smul_alone.sv, lib/sum_alone.sv; ADR 0011): with the coefficient's table in front
-    // they were 57 cells of a cycle in the receiver whole (silicon_probe.md, 2026-12-01).
+    // they were a path of 57 pins in the receiver whole (silicon_probe.md, 2026-12-01).
     wire signed [P+5:0] r_cth;
     smul_alone #(.AW(6), .BW(P)) u_r_cth (.a(r_c), .b(signed'(th_cur)), .y(r_cth));
     wire [P-1:0]      r_phi = r_pil ? '0 : P'(phi);
