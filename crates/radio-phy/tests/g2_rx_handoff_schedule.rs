@@ -1163,6 +1163,12 @@ fn what_cannot_be_built_is_refused() {
         ..t
     };
     assert_eq!(run(pace, r7, &always).map(|_| ()), late);
+    // ... and no start delay helps: the tick of a sample would be the next sample's cycle.
+    let patient = HandoffConfig {
+        start_delay: 30,
+        ..pace
+    };
+    assert_eq!(run(patient, r7, &always).map(|_| ()), late);
 
     // A buffer of seven with a registered count: a ready reader misses a beat in eight.
     let shallow = HandoffTiming {

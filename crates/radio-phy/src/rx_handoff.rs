@@ -26,7 +26,8 @@
 //! T(n) = X(n) + K,    K = memory 1 + its register 1 + rotator 4 + buffer 1 = 7,
 //! ```
 //!
-//! the last cycle before sample n itself can be at the stream's pins. The front's
+//! the last cycle before sample n itself can be at the stream's pins, and it must come before
+//! the next sample's cycle: K < R, so R = 8 is the least (a schedule with K ≥ R is refused). The front's
 //! `acq_valid` comes in cycle X(n) + 4 and is carried to the tick with the window's address
 //! and the CFO word. *Period n* is the cycles T(n) + 1 … T(n + 1): the beats taken in them
 //! are the beats of the model's `push` of sample n, and the model's `room` is the number of
@@ -486,10 +487,13 @@ pub fn run_handoff(
         return Ok(HandoffRun::default());
     }
     let k = t.tick();
-    if k < t.acq_latency {
+    let period = t.clocks_per_sample.max(1);
+    // The tick of a sample after the front's acquisition for it, and before the next
+    // sample's cycle: a tick and a sample in one cycle is not a schedule (the RTL counts
+    // the sample against the tick's registers).
+    if k < t.acq_latency || k >= period {
         return Err(ScheduleError::Late);
     }
-    let period = t.clocks_per_sample.max(1);
     let backoff = backoff_samples(cfg);
     let table = nco_table(fx);
     let through = HIST + t.rotator + t.buffer;

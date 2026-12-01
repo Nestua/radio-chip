@@ -5215,6 +5215,9 @@ shown with a rotator of two stages instead), and the reader that sleeps to the e
 the overrun has seven words to spare, the buffer's depth less one (six). A buffer of 7
 with a registered count is late, 7 with a count free in the beat's cycle fits, 6 does
 not; a rotator of no stage puts the tick before `acq_valid`, one stage in its cycle.
+After the review before the PR: a schedule whose tick is not before the next sample's
+cycle (K ≥ R) is refused by the model whatever the start delay; R = 7 with a start delay
+of 30 samples was accepted before that test was written (it failed first).
 `cargo test --workspace` passes.
 
 **Vectors.** `rvec`'s reader "the first cycle after a tick" follows the tick
@@ -5228,7 +5231,8 @@ the replay's valid, first flag and phase wait a cycle with the word (`vm`, `fm`,
 `tk_sr` is seven bits, `BUF` 8, `EST_LEN` 148, `dc_estimate` started at `ec` = 131.
 51 flip-flops in the RTL: the word's 24, the phase's 22, four flags and the tick's
 one. Against the RTL as it was, `make -C hw handoff` on the
-new vectors: 460 575 mismatches in its first run.
+new vectors: 460 575 mismatches in its first run (with the testbench's tick still 6;
+460 986 with the testbench of this commit, the reviewer's run).
 
 **The testbench had a fault the old tick hid.** `tb_handoff.cpp` took a sample's hold
 "from the cycle after its tick" after it had moved the tick's cycle on for the sample of
