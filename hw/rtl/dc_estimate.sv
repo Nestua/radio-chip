@@ -11,7 +11,7 @@
 // In: start for a cycle with the two sums (18 bits a component), which stay until done; the
 // CFO word, valid from the cycle before start at the latest and until done. Out: done for a
 // cycle, 17 cycles after start's, with the offset, which then stays. In cycles after start:
-//   + 1, + 2   A·Σ₂ and e·Σ₁, then S (30 bits)
+//   + 1, + 2   A·Σ₂ and the four products of e·Σ₁, then S, their sum (31 bits kept)
 //   + 3, + 4   the four products of S·d*, then the numerator (41 bits; 45 are kept)
 //   + 5        the two magnitudes in two restoring dividers side by side: the upper bits
 //              against the divisor (a quotient of 2^11 or more: a rail of the ADC's range
