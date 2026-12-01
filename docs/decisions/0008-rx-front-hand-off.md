@@ -376,6 +376,14 @@ decision engine is written.**
   D = 4 (21 % to spare; 396, 14 %, with no back-off). F = 8 has no cycle to spare at
   w = 12 and does not fit at w = 16: F = 4 and L = 64 stand. The stage counts of the
   blocks not yet written are allowances.
+  **Note, 2026-12-01 (the founder's decision of that date, asked on its own; the probe's
+  entries of `docs/gates/silicon_probe.md`).** A word of the history is registered once
+  more behind the memory, in `rx_decide` and in `rx_handoff`'s second history: a 512-word
+  macro's output comes 4.0 ns after its clock of 6.25, and the logic behind it in the same
+  cycle failed in one run of the receiver whole (−0.32 ns) and closed by 0.2 ns in the
+  others. The decision is 8·w + 270 cycles: 366 of 460 at w = 12 (20 % to spare; 398,
+  13 %, with no back-off). F = 8 no longer fits at w = 12 (462 of 460). L, D and the
+  sample at which a result is applied are as they were.
 - **R = 6 no longer fits** by the same formula (about 460 clocks against 390 at L = 71, the
   correlations being the long pole). ADR 0006's fallback clock is given up with option C;
   if 160 MHz does not close on a board, the fallback is the unfolded decision correlator
