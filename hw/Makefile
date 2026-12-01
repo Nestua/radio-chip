@@ -28,7 +28,7 @@ GEN_TRK   := rtl/gen/rx_track_pkg.sv
 # The operators mapped by themselves (ADR 0011); addround_alone needs round_sat and is named
 # where it is used.
 ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv \
-             rtl/lib/sumge_alone.sv rtl/lib/sum_alone.sv
+             rtl/lib/sumge_alone.sv rtl/lib/sum_alone.sv rtl/lib/abssub_alone.sv
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
 TOP_sumge     := sumge_alone
@@ -73,7 +73,7 @@ SRC_viterbi   := rtl/viterbi.sv
 SRC_fft64     := $(GEN_FFT) $(ALONE) rtl/fft64.sv
 SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_channel.sv tb/channel_chain.sv
 SRC_rx_symbol := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/cordic_iter.sv \
-                 $(ALONE) rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/rx_symbol.sv tb/symbol_chain.sv
+                 $(ALONE) rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_symbol.sv tb/symbol_chain.sv
 SRC_rx_track  := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/cordic_iter.sv rtl/cordic_share.sv \
                  rtl/div_serial.sv rtl/div_share.sv $(ALONE) rtl/rx_track.sv tb/track_chain.sv
 SRC_rx_deint  := $(GEN_SYM) rtl/lib/ram_1w1r.sv rtl/rx_deint.sv
@@ -81,7 +81,7 @@ SRC_rx_signal := rtl/viterbi.sv rtl/conv_encoder.sv rtl/rx_signal.sv tb/signal_c
 SRC_rx_octets := rtl/rx_octets.sv
 SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/round_sat.sv rtl/lib/ram_1w1r.sv \
                  $(ALONE) rtl/fft64.sv rtl/div_serial.sv rtl/div_share.sv rtl/rx_channel.sv rtl/cordic_iter.sv \
-                 rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/rx_symbol.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
+                 rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_symbol.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
                  rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
 SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/ltf_corr.sv

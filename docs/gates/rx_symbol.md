@@ -311,3 +311,46 @@ the term subtracted (196 991); the clip at MAX − 1 (45 781); the comparison ag
 5 − i (137 988); `cur_down` + 1 (70 447). Ten of ten.
 
 **Not shown here:** what it does to timing; runs `HL` go to `silicon_probe.md`.
+
+## 2026-12-01 · G3 · the demapper's folds, the issue's phase and the table, each mapped by itself (ADR 0011)
+
+For the silicon probe (`silicon_probe.md`, this date, run `z1_rx_all`, the receiver whole
+from fc9830a's `hw/`): `r4_im` → `r5_m` missed 160 MHz by 0.51 ns (56 pins, 33 of the
+timing repair's buffers in series on it), `r_cnt` → `ts`/`tc` by 0.39 ns and `r_cnt` →
+`r1_tab` by 0.11 ns. No change of function, model, schedule or vectors:
+
+- **The demapper's folds.** `|v| − t_hi` and `||v| − t_hi| − t_lo` of each axis are four
+  instances of the new `hw/rtl/lib/abssub_alone.sv` (`y = |a| − b` modulo 2^W, kept as a
+  module through synthesis), where an `always_comb` held four carry chains of 17 bits an
+  axis. `−v` stays in the body (one chain).
+- **The issue's phase.** `c·θ` is an instance of `smul_alone` (6 × 22 bits; θ's low P bits
+  read as signed, the same low P bits of the product) and `HALF − φ − c·θ` one of
+  `sum_alone`; the function `c_theta` is gone. The product is under ADR 0011's width; it
+  is in a module because the path failed.
+- **The table.** `nco_cos`/`nco_sin` are read through the new `hw/rtl/nco_table.sv`, kept
+  as a module through synthesis. In `z1`'s netlist the flip-flops of `r1_tab`'s low bits
+  were not there and flip-flops named `ts`, `tc` were (`1_2_yosys.v`): the synthesis had
+  moved the register behind the table, so the table's logic was in the cycle of `c·θ` and
+  the two subtractions. A kept module leaves the register where the RTL has it. The same
+  move is in `rx_handoff`'s rotator (`u_ho.tc` flip-flops in that netlist), not changed
+  here: the cycle before its table is an accumulator's add and no run has it failing.
+
+`hw/Makefile`, `blocks.sh`, `rx_data_sram.mk`, `rx_handoff_data.mk` and `rx_all.sh` name
+the new files.
+
+**Gates** (working tree on 9c206af plus this change; `make -C hw lint` clean):
+`make -C hw rx_symbol`: 127 packets × 2 passes, 326 661 edges, 0 mismatches;
+`make -C hw rx_data`: 58 runs, 590 038 cycles, 0 mismatches.
+
+**Mutants** (each on a private copy of `hw/`, both gates run; mismatches of `rx_symbol`,
+of `rx_data`). In `abssub_alone`: without the magnitude (22 378, 5445); `+ b` (32 120,
+6076); `~a` for `−a` (535, **0**: `rx_data`'s vectors do not bind that bit, `rx_symbol`'s
+do). At its instances: `m2_re` against t_hi (2055, 2862); `m1_im` from the real part
+(14 355, 2913); `m2_im` from `m1_re` (2017, 1990). The phase: without the half step
+(9773, 67); φ also in the pilots' phase (73 918, 5481); `c` negated (66 693, 3336); φ
+added where it is subtracted (69 272, 4285). In `nco_table`: cos and sin exchanged
+(65 771, 7308); the address's bit 0 inverted (19 308, 149). Twelve of twelve fail
+`rx_symbol`. The half-step and the bit-0 mutants first failed on lint only (an unused
+parameter, a width) and were rerun in forms that compile.
+
+**Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.

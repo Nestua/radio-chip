@@ -19,7 +19,7 @@ cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
 cp "$D/rx_all.sv" "$t/"; cp "$D/rx_all_macros.tcl" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
 front=""
-for f in lib/sumge_alone.sv lib/sum_alone.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic.sv \
+for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
          narrow_rd.sv rx_decide.sv rx_front.sv; do front="$front /repo/hw/rtl/$f"; done
 sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv|" \

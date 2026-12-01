@@ -48,7 +48,7 @@ EOC
 EXTRA=()
 mk fft64      0 lib/smul_alone.sv fft64.sv
 mk rx_channel 1 /work/ram_1w1r_ihp.sv lib/add_alone.sv lib/mul_alone.sv lib/smul_alone.sv rx_channel.sv
-mk rx_symbol  1 /work/ram_1w1r_ihp.sv lib/mul_alone.sv lib/smul_alone.sv lib/absmul_alone.sv lib/addround_alone.sv lib/shclip_alone.sv rx_symbol.sv
+mk rx_symbol  1 /work/ram_1w1r_ihp.sv lib/mul_alone.sv lib/smul_alone.sv lib/absmul_alone.sv lib/addround_alone.sv lib/shclip_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv rx_symbol.sv
 mk rx_track   0 lib/smul_alone.sv rx_track.sv
 EXTRA=(-CORE_UTILIZATION "DIE_AREA=0 0 860 720" "CORE_AREA=18 18 842 702")
 mk rx_deint   1 /work/ram_1w1r_ihp.sv rx_deint.sv
