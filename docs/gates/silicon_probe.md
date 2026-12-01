@@ -1495,3 +1495,58 @@ probe's output delay against the clock tree (`rx_age`); in the receiver whole,
 `dc_estimate`'s `pe_re`, the macros' reads and the Viterbi metric within 0.25 ns of zero
 or below, one seed; `rx_latch`'s line write in the front (+0.06 ns in one run of seven).
 Not covered, as before: the slow corner, sign-off.
+
+## 2026-12-01 · probe · the receiver whole, two more seeds: each fails in another place; `det_a`'s running sums as modules
+
+Set-ups as the entry above. Kept in
+`/data/radio-chip/asic-{w2_rx_all,w3_rx_all,e1_det_a,e2_det_a,e3_det_a}-keep`.
+
+**1. The receiver whole**, `rx_all.sh w2 src-dq1 2` and `w3 … 3` (d2b3ae5's `hw/`, `det_a`
+with the squares in halves; hold margin 0.2), sixteen threads each, 6 h 40 and 6 h 23 min
+(9 h 50 min for `w1` with eight): 8.35 and 8.43 mm² of cells, 39 624 flip-flops, 12 macros.
+
+| Run | Seed | Worst setup slack | Failing endpoints | Hold | Between flip-flops | From an input | `rx_age` |
+|---|---|---|---|---|---|---|---|
+| `w1_rx_all` (entry above, `src-sq4`) | 1 | −0.49 ns | 11 | +0.07 | **−0.22**: `u_ho.u_est.pe_re`, 53 pins, 9 buffers of the repair | — | −0.49 |
+| `w2_rx_all` | 2 | −0.57 ns | 8 | +0.16 | **−0.57**: `u_front.u_det.c_re` → itself, 72 pins, 6.73 ns, 7 endpoints | +0.42 | −0.03 |
+| `w3_rx_all` | 3 | −0.36 ns | 7 | +0.09 | **−0.32**: the front's history macro → `u_decide.na_re`, 8 pins, 6.47 ns, 3 endpoints | 0.00 | −0.36 |
+
+- **Between flip-flops: three seeds, three places, none of them the same.** No hold
+  violation in any. Each seed's failing place between flip-flops is at +0.12 ns or more in
+  the other two. (`rx_age`, the output, is negative in all three; last bullet.)
+- **`w2`: the repair's buffers again, not depth.** `c_re`'s running sum in `det_a`'s stage 2
+  (the sum, plus a term, minus a term, 32 bits, in the block's body) has about 25 cells of
+  logic and **41 `rebuffer` cells in series in the middle of it** (3.0 ns of the 6.73).
+  The same chains were seen in `rx_symbol` and `dc_estimate` before their operators became
+  modules (2026-11-29). The sum was above ADR 0011's width and had not been moved: part 2.
+- **`w3`: the macro's own delay leaves little.** The 512 × 32 macro's output is 4.02 ns
+  after its clock; the 2.1 ns left hold the narrowing's read side (three cells) and the
+  wire to `na_re`, which here took 2.45 ns (an `xnor` of 1.03 ns and a buffer of 0.79 ns:
+  load and distance, not logic). The same path was 1.64 and 1.71 ns in the front's runs
+  `y1` and `y2`. Open: a register at the macro's output would end it and costs a cycle of
+  the decision's schedule — the founder's question, not asked yet.
+- `rx_age` as in the entry above (the probe's output delay against the clock tree).
+
+**2. `det_a` alone with the running sums as modules** (`docs/gates/rx_front.md`, this
+date; `src-dr1`, 3765d52's `hw/`; the set-up of `d1` to `d3` with `sum_alone.sv` added,
+ten threads each, 40 min): 0.79 mm², 2281 flip-flops, no failing endpoint, hold +0.17 to
++0.24 ns.
+
+| Run | Seed | Worst slack between flip-flops | its path | From an input |
+|---|---|---|---|---|
+| `d1`–`d3` (before) | the flow's, 2, 3 | +0.53, +0.49, +0.54 ns | stage 1 or P1·P2 | +0.59 to +0.68 |
+| `e1_det_a` | the flow's | +0.38 ns | `p1` → `pp3`, 37 pins, 5.68 ns | +0.61 |
+| `e2_det_a` | 2 | +0.51 ns | `p1` → `pp3`, 38 pins, 5.67 ns | +0.54 |
+| `e3_det_a` | 3 | +0.41 ns | `p1` → `pp3`, 40 pins, 5.65 ns | +0.63 |
+
+- The running sums are in no run's twelve worst paths (to +0.76 ns). They were not there
+  before either: alone the block does not show the chain, so these runs say only that the
+  change costs nothing in the sums. Whether the chain is gone is for the whole to say
+  (`v1_rx_all`, `v2_rx_all`, from this tree, started with this entry).
+- The block's least path is P1·P2 in all three (+0.38, +0.51, +0.41 ns), logic this
+  change does not touch: a 31 × 31 product a cycle, in two runs of three under the 0.5 ns
+  that the working practice asks of a block alone (`tools/syn/README.md`). The flow's
+  seed went from +0.53 (`d1`) to +0.38 ns. It could be made of halves as the squares were.
+
+**Open:** as the entry above, and: a register after the history macros' read (a cycle of
+the schedule; the founder's); P1·P2 in halves; `dc_estimate`'s `pe_re`.
