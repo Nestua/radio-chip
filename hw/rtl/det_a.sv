@@ -134,8 +134,21 @@ module det_a
     end
 
     // ---- stage 2: running sums
+    // Each sum, the term entering and the term leaving, in a module of its own
+    // (lib/sum_alone.sv; ADR 0011): in the receiver whole the flow's repair put 41 buffers
+    // in series into c_re's sum left in the body (silicon_probe.md, 2026-12-01).
     logic [P_W-1:0]        p1, p2;
     logic                  full2, v2;
+    logic [C_W-1:0]        c_re_n, c_im_n;
+    logic [P_W-1:0]        p1_n, p2_n;
+    sum_alone #(.W(C_W), .NA(2), .NB(1)) u_c_re
+        (.a({C_W'(a_re1), unsigned'(c_re)}), .b(sub1 ? C_W'(s_re1) : '0), .y(c_re_n));
+    sum_alone #(.W(C_W), .NA(2), .NB(1)) u_c_im
+        (.a({C_W'(a_im1), unsigned'(c_im)}), .b(sub1 ? C_W'(s_im1) : '0), .y(c_im_n));
+    sum_alone #(.W(P_W), .NA(2), .NB(1)) u_p1
+        (.a({P_W'(ak1), p1}), .b(sub1 ? P_W'(so1) : '0), .y(p1_n));
+    sum_alone #(.W(P_W), .NA(2), .NB(1)) u_p2
+        (.a({P_W'(an1), p2}), .b(sub1 ? P_W'(sq1) : '0), .y(p2_n));
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             c_re <= '0;
@@ -143,10 +156,10 @@ module det_a
             p1   <= '0;
             p2   <= '0;
         end else if (v1 && add1) begin
-            c_re <= c_re + C_W'(a_re1) - (sub1 ? C_W'(s_re1) : '0);
-            c_im <= c_im + C_W'(a_im1) - (sub1 ? C_W'(s_im1) : '0);
-            p1   <= p1 + P_W'(ak1) - (sub1 ? P_W'(so1) : '0);
-            p2   <= p2 + P_W'(an1) - (sub1 ? P_W'(sq1) : '0);
+            c_re <= signed'(c_re_n);
+            c_im <= signed'(c_im_n);
+            p1   <= p1_n;
+            p2   <= p2_n;
         end
         full2 <= full1;
         if (!rst_n) v2 <= 1'b0;
