@@ -33,7 +33,7 @@ namespace {
 constexpr int kR = 8;
 constexpr int kSecond = 700;   // the sample of the second declaration
 constexpr int kTotal = 1400;
-constexpr long kTick = 6;
+constexpr long kTick = 7;
 
 long long sext(uint64_t v, int bits) {
     const uint64_t m = 1ull << (bits - 1);
@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
     long beats = 0;
     for (int reader = 0; reader < 3; ++reader) {
         const Result a = run(0, reader, 0x1234567u);
-        if (a.beats.size() < 600 || a.dc_cycle != 147 || a.stopped || (a.dc_re == 0 && a.dc_im == 0)) {
+        if (a.beats.size() < 600 || a.dc_cycle != 148 || a.stopped || (a.dc_re == 0 && a.dc_im == 0)) {
             std::fprintf(stderr, "reader %d: the single declaration is no reference (%zu beats, offset at +%ld)\n",
                          reader, a.beats.size(), a.dc_cycle);
             return 1;
@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
             beats += static_cast<long>(common);
             const bool dc_same = a.dc_re == b.dc_re && a.dc_im == b.dc_im && a.dc_cycle == b.dc_cycle;
             const bool ok = !b.stopped && dc_same && diff == 0 && samples.size() == a.beats.size() && marks == 1 &&
-                            mark_kind == 2 && b.hold_low == 0 && b.max_fill <= 7;
+                            mark_kind == 2 && b.hold_low == 0 && b.max_fill <= 8;
             if (!ok) {
                 ++bad;
                 if (bad <= 16)

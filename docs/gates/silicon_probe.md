@@ -1610,3 +1610,36 @@ run's `6_final` database (the worst endpoint of each); the rest from the flow's 
 
 **Not shown:** the receiver whole with this register (and `rx_handoff`'s, which is not
 made yet); the block's +0.34 ns is under the 0.5 ns asked of a block alone, as before.
+
+## 2026-12-01 · probe · `rx_handoff` alone with a register behind its history: +0.38 to +0.52 ns, the read 2 ns clear
+
+`rx_handoff` alone with its 512 × 32 macro (the set-up of `p1_rx_handoff`, entry above:
+hold margin 0.2; `src-hh1`, the `hw/` of this entry's branch before the review's commit,
+which changed no RTL; the RTL and its gates in `docs/gates/rx_front.md`, this date),
+three seeds, four threads each, 1 h 10 beside two runs of the receiver. The run
+directories are `/data/radio-chip/asic-{k1,k2,k3}_rx_handoff`.
+
+| Run | Seed | Worst slack between flip-flops | its path | Into `rq_word` (the macro's read) | Out of `rq_word` | Failing endpoints | Hold | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|---|
+| `p1`–`p3` (before) | the flow's, 2, 3 | +0.19, +0.23, +0.18 ns | the macro → `s1_im`, 17 to 20 pins | — | — | 0 | +0.15 to +0.17 | 0.655 mm² | 1513 |
+| `k1_rx_handoff` | the flow's | +0.52 ns | `s2` → `p3_re`, 33 pins, 5.56 ns (the rotator's product) | +2.16 | +3.60 (`s1_re`) | 0 | +0.14 | 0.659 mm² | 1551 |
+| `k2_rx_handoff` | 2 | +0.52 ns | `c2` → `p3_re`, 36 pins, 5.60 ns | +2.09 | +3.47 (`s1_re`) | 0 | +0.08 | 0.659 mm² | 1551 |
+| `k3_rx_handoff` | 3 | +0.38 ns | `u_est.d_im` → `u_est.m_ri`, 30 pins, 5.77 ns | +2.17 | +3.76 (`s1_re`) | 0 | +0.13 | 0.659 mm² | 1551 |
+
+The register's two columns are from `report_checks -to`/`-from` its pins on each run's
+`6_final` database (the worst endpoint of each); the rest from the flow's reports.
+
+- **The macro's read is out of the block's worst paths**: it ends in the register with
+  2.1 ns to spare, and the sums and the replay's subtraction behind the register have
+  3.5 ns or more. Before, the read with the sum's add behind it was the least path of
+  every run.
+- **The block's least paths are now products**: the replay's rotator (`s2`, `c2` →
+  `p3_*`) and `dc_estimate`'s S·d* (`d_*` → `m_*`), +0.38 to +0.62 ns at the worst of
+  each run. Two runs of three are above the 0.5 ns asked of a block alone; `k3` is not
+  (+0.38, one endpoint group under 0.6).
+- 38 flip-flops more in the netlist (51 in the RTL; the tool's count, not looked into),
+  the area 0.004 mm² more. Hold is met in each; `k2`'s least is +0.08 ns, not at the
+  register (its data pins have +3.85 ns).
+
+**Not shown:** the receiver whole with the two registers (`rx_decide`'s, #115, and this
+one); the runs of the whole in flight (`z1`, `z2`) are of the tree before both.

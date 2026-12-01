@@ -5190,3 +5190,71 @@ gate passes every build (the reviewer's run, on a copy), and so it does with the
 line of `d_*`, `ro_dv` deleted, on main as well. The gate's resets in flight do not land
 in a cycle where one of these flags is set and matters afterwards. The RTL keeps both
 lines; a reset aimed at those cycles is owed to the testbench.
+
+## 2026-12-01 · G0 + G2 + G3 · `rx_handoff`: a register behind the second history; the tick seven cycles after a sample
+
+The second half of the founder's decision of this date (ADR 0008, the note under decision
+4): the word of `rx_handoff`'s 512-word history goes to a register and to nothing else.
+The block's least path alone was that read with an add behind it (+0.18 to +0.23 ns in
+three seeds; `silicon_probe.md`, this date).
+
+**The schedule (G0, `radio_phy::rx_handoff`'s module text).** `HIST = MEM + 1` where a
+word of the history is used. K, the cycles from a sample to its tick, is 7 (memory 1, its
+register 1, rotator 4, buffer 1): the last value samples 8 cycles apart allow, the cycle
+after the tick being the next sample's. The buffer is K + 1 = 8 beats. The estimate's
+words come in t + 3 … t + 130, the sums are registered in t + 131, the offset in t + 148
+(147); the first sample is at the pins in t + 155 (153) of the t + 161 given: six cycles
+to spare, eight before. What does not change: the beats of a period are one call of
+`RxHandoffFixed::push`, and the verdict, the hold and the marks act at the tick.
+
+**Model gate (G2, `cargo test -p radio-phy --test g2_rx_handoff_schedule`, 18 tests
+pass).** The tests' numbers were changed first and six tests failed against the model as
+it was (the tick 6 for 7 and what follows from it). After the model's change two more
+moved: a start delay of 19 samples is now late (153 given, 155 needed; the exact fit is
+shown with a rotator of two stages instead), and the reader that sleeps to the edge of
+the overrun has seven words to spare, the buffer's depth less one (six). A buffer of 7
+with a registered count is late, 7 with a count free in the beat's cycle fits, 6 does
+not; a rotator of no stage puts the tick before `acq_valid`, one stage in its cycle.
+After the review before the PR: a schedule whose tick is not before the next sample's
+cycle (K ≥ R) is refused by the model whatever the start delay; R = 7 with a start delay
+of 30 samples was accepted before that test was written (it failed first).
+`cargo test --workspace` passes.
+
+**Vectors.** `rvec`'s reader "the first cycle after a tick" follows the tick
+(`c mod 8 = 0`), and its cover asks for a buffer of 8. `hw/vectors/handoff.txt`
+regenerated; no other vector file differs (`rx_data`'s are behind the stream).
+
+**RTL (G3).** `rq_word` registers the memory's output every cycle; the sums and the
+replay's subtraction read it. `m_v`, `m_second` (the estimate's word in the memory's
+output) are followed by `w_v`, `w_second` (in the register), each cut by a declaration;
+the replay's valid, first flag and phase wait a cycle with the word (`vm`, `fm`, `phm`).
+`tk_sr` is seven bits, `BUF` 8, `EST_LEN` 148, `dc_estimate` started at `ec` = 131.
+51 flip-flops in the RTL: the word's 24, the phase's 22, four flags and the tick's
+one. Against the RTL as it was, `make -C hw handoff` on the
+new vectors: 460 575 mismatches in its first run (with the testbench's tick still 6;
+460 986 with the testbench of this commit, the reviewer's run).
+
+**The testbench had a fault the old tick hid.** `tb_handoff.cpp` took a sample's hold
+"from the cycle after its tick" after it had moved the tick's cycle on for the sample of
+that cycle, which with K = 7 and R = 8 is every sample's: the hold of each sample was
+dropped and the next shown a period late (7176 mismatches of `hold` with the RTL right).
+The comparison now takes the hold before the cycle's sample is played.
+
+Gates at the commit of this entry, 0 mismatches each: `handoff` (six runs: R = 8, 11, 16
+at W = 12; W = 16, 8, 4 at R = 8; 53 segments and 645 280 beats in the first),
+`handoff_forced` (240 cases, 0 differ), `rx_data` (58 runs), `dc_estimate`; `make -C hw
+lint` clean; `scripts/check.sh` green.
+
+**Mutants** (each on a private copy of `hw/`; 13, every one fails a gate). `handoff` on
+mismatches, its first run: the word's real part read before the register (413 885), its
+imaginary part (435 373); the estimate started a cycle early (415 543); `EST_LEN` 147
+(310, the offsets' cycle); `BUF` 7 (152 659); the tick a cycle early (185 278); the
+replay's first flag a cycle early (794), its phase (359 816), its valid (455 368); the
+second symbol's flag a cycle early (416 265). `handoff_forced` only, `handoff` passing:
+`w_v` without the declaration's cut (48 cases of 240), `m_v` without it (45). `BUF` 9 is
+stopped by the block's own check ("a word for a full buffer"). Seven first forms failed
+lint only (a signal left without a reader) and are not counted; each was rerun in a form
+that compiles, above. `rx_data` passes every mutant: it does not see the hand-off's
+cycles.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date.

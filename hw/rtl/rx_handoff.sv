@@ -10,9 +10,9 @@
 // rx_front's acq_fft assumes; the front's acq_valid with acq_fft and acq_cfo, which comes
 // four cycles after the cycle of the sample it is applied at.
 //
-// The tick. Everything the model does at sample n is done in one cycle, six after the
-// sample's (memory 1, rotator 4, buffer 1: the last cycle before sample n itself can be at
-// the stream's pins), in the model's order: the verdict kept since the last tick; the hold
+// The tick. Everything the model does at sample n is done in one cycle, seven after the
+// sample's (memory 1, its register 1, rotator 4, buffer 1: the last cycle before sample n
+// itself can be at the stream's pins), in the model's order: the verdict kept since the last tick; the hold
 // down at the frame's last sample; a declaration (the open stream closed with its mark, what
 // was read ahead dropped, the new packet opened, the hold up); the rail flags and the
 // give_up (2 of the last 4 ADC samples on a rail, 24 of 32 once the verdict said patient);
@@ -29,8 +29,12 @@
 //
 // The offset, in cycles after the tick t of a declaration (rx_handoff.rs has the table):
 // the 128 samples of the two long symbols addressed in t + 1 … t + 128, their two sums
-// registered in t + 130, and dc_estimate.sv's 17 cycles from there: the offset registered
-// in t + 147. The replay's first address goes out in that cycle.
+// registered in t + 131, and dc_estimate.sv's 17 cycles from there: the offset registered
+// in t + 148. The replay's first address goes out in that cycle.
+//
+// The history's word goes to a register and to nothing else (rq_word): the 512-word macro
+// gives it most of a cycle after the clock, and an add behind it in the same cycle was this
+// block's least path and the receiver's (ADR 0008, the note of 2026-12-01).
 //
 // The replay: one address a cycle while the words on their way and the beats in the buffer
 // are fewer than BUF (a registered count), each word less the offset through a rotator of
@@ -103,8 +107,8 @@ module rx_handoff
     localparam int BACKOFF     = GI_LEN - W;
     localparam int CLIP_COUNT  = 2;       // of the last 4
     localparam int PAT_COUNT   = 24;      // of the last 32
-    localparam int BUF         = 7;       // beats in the buffer and on their way
-    localparam int EST_LEN     = 147;     // cycles from a declaration's tick to the offset
+    localparam int BUF         = 8;       // beats in the buffer and on their way
+    localparam int EST_LEN     = 148;     // cycles from a declaration's tick to the offset
     localparam int C_W         = 17;      // sample counts from T1's window (see wr_off)
     localparam int WATCHDOG    = SIGNAL_END + 80 * MAX_SYMBOLS + BACKOFF;
 
@@ -114,7 +118,7 @@ module rx_handoff
     logic [POS_W-1:0]   wr_cnt;        // samples written, modulo HISTORY
     logic               rd_en;
     logic [POS_W-1:0]   rd_ptr;
-    logic [2*X_W-1:0]   rd_word;
+    logic [2*X_W-1:0]   rd_word, rq_word;
     always_ff @(posedge clk) begin
         if (!rst_n)        wr_cnt <= '0;
         else if (in_valid) wr_cnt <= wr_cnt + 1'b1;
@@ -127,15 +131,17 @@ module rx_handoff
         .clk, .we(in_valid), .waddr(wr_cnt), .wdata({in_re, in_im}),
         .re(rd_en), .raddr(rd_ptr), .rdata(rd_word)
     );
+    // The word where logic may use it, a cycle after the memory gives it.
+    always_ff @(posedge clk) rq_word <= rd_word;
 
     // ---------------------------------------------------------------- the tick's inputs
-    logic [5:0] tk_sr;
+    logic [6:0] tk_sr;
     logic       tick;
     logic       rail_q;                 // the newest sample sits on a rail
     logic                 acq_p;        // an acquisition waits for its sample's tick
     logic [POS_W-1:0]     acq_fft_q;
     logic signed [P-1:0]  acq_cfo_q;
-    assign tick = tk_sr[5];
+    assign tick = tk_sr[6];
     function automatic logic on_rail(input logic signed [X_W-1:0] v);
         return v == {1'b1, {(X_W-1){1'b0}}} || v == {1'b0, {(X_W-1){1'b1}}};
     endfunction
@@ -144,7 +150,7 @@ module rx_handoff
             tk_sr <= '0;
             acq_p <= 1'b0;
         end else begin
-            tk_sr <= {tk_sr[4:0], in_valid};
+            tk_sr <= {tk_sr[5:0], in_valid};
             if (acq_valid) acq_p <= 1'b1;
             else if (tick) acq_p <= 1'b0;
         end
@@ -353,19 +359,21 @@ module rx_handoff
     end
 
     // ---------------------------------------------------------------- the offset
-    // The two sums: the word of the address of cycle t + k is here in t + k + 1.
+    // The two sums: the word of the address of cycle t + k is here in t + k + 2.
     localparam int S_W = X_W + 6;                     // 18
-    logic                    w_v, w_second;
+    logic                    m_v, m_second, w_v, w_second;
     logic signed [X_W-1:0]   w_re, w_im;
     logic signed [S_W-1:0]   s1_re, s1_im, s2_re, s2_im;
     wire signed [S_W-1:0]    s1n_re, s1n_im, s2n_re, s2n_im;
-    assign w_re = signed'(rd_word[2*X_W-1:X_W]);
-    assign w_im = signed'(rd_word[X_W-1:0]);
+    assign w_re = signed'(rq_word[2*X_W-1:X_W]);
+    assign w_im = signed'(rq_word[X_W-1:0]);
     always_ff @(posedge clk) begin
-        // (Not the word of an estimate that a declaration abandons in this cycle: it
-        // would arrive after the sums are cleared.)
-        w_v      <= est_rd && !declare;
-        w_second <= ec > 8'(LTF_SYMBOL_LEN);
+        // (Not a word of an estimate that a declaration abandons while it is on its way:
+        // it would arrive after the sums are cleared.)
+        m_v      <= est_rd && !declare;
+        m_second <= ec > 8'(LTF_SYMBOL_LEN);
+        w_v      <= m_v && !declare;
+        w_second <= m_second;
         if (declare) begin
             s1_re <= '0;
             s1_im <= '0;
@@ -379,29 +387,29 @@ module rx_handoff
             s2_im <= s2n_im;
         end
     end
-    // Each add is behind the history's read in the same cycle (an SRAM macro's read is most
-    // of a cycle on 130 nm), so each is a module the synthesis tool maps by itself
-    // (lib/add_alone.sv), as rx_channel's are; so is the replay's subtraction below.
+    // Each add is a module the synthesis tool maps by itself (lib/add_alone.sv), as
+    // rx_channel's are; so is the replay's subtraction below.
     add_alone #(.W(S_W)) u_s1_re (.a(s1_re), .b(S_W'(w_re)), .y(s1n_re));
     add_alone #(.W(S_W)) u_s1_im (.a(s1_im), .b(S_W'(w_im)), .y(s1n_im));
     add_alone #(.W(S_W)) u_s2_re (.a(s2_re), .b(S_W'(w_re)), .y(s2n_re));
     add_alone #(.W(S_W)) u_s2_im (.a(s2_im), .b(S_W'(w_im)), .y(s2n_im));
 
     // The offset from the sums (dc_estimate.sv): started when both are registered, in
-    // t + 130; registered 17 cycles later, in EST_LEN.
+    // t + 131; registered 17 cycles later, in EST_LEN.
     logic est_start, est_done;
-    assign est_start = open && !dc_v && ec == 8'(2 * LTF_SYMBOL_LEN + 2);
+    assign est_start = open && !dc_v && ec == 8'(2 * LTF_SYMBOL_LEN + 3);
     dc_estimate u_est (
         .clk, .rst_n, .start(est_start), .cfo(cfo_q), .s1_re, .s1_im, .s2_re, .s2_im,
         .done(est_done), .dc_re, .dc_im
     );
 
     // ---------------------------------------------------------------- the replay's rotator
-    // nco.sv's four stages with the phase given per sample and 13 bits out.
+    // nco.sv's four stages with the phase given per sample and 13 bits out. The word's flags
+    // and phase wait a cycle with it (vm, fm, phm) while it is in rq_word.
     localparam int PW   = Y_BITS + Q;                 // product sum width
     localparam int DROP = Q - 1;                      // Y + Q − 1 down to Y bits
-    logic                     v0, v1, v2, v3, v4, f0, f1, f2, f3, f4;
-    logic [P-1:0]             ph0;
+    logic                     vm, v0, v1, v2, v3, v4, fm, f0, f1, f2, f3, f4;
+    logic [P-1:0]             phm, ph0;
     wire signed [Y_BITS-1:0]  y0_re, y0_im;
     logic signed [Y_BITS-1:0] y1_re, y1_im, y2_re, y2_im, z_re, z_im, n_re, n_im;
     logic [1:0]               q1;
@@ -427,12 +435,14 @@ module rx_handoff
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Y_BITS)) u_rs_im (.in(p3_im), .out(n_im));
     always_ff @(posedge clk) begin
         if (!rst_n || flush) begin
-            {v0, v1, v2, v3, v4} <= '0;
+            {vm, v0, v1, v2, v3, v4} <= '0;
         end else begin
-            {v0, v1, v2, v3, v4} <= {fetch, v0, v1, v2, v3};
+            {vm, v0, v1, v2, v3, v4} <= {fetch, vm, v0, v1, v2, v3};
         end
-        f0    <= ft == '0;
-        ph0   <= phase;
+        fm    <= ft == '0;
+        phm   <= phase;
+        f0    <= fm;
+        ph0   <= phm;
         // stage 1: the sample and the table address of its phase
         f1    <= f0;
         y1_re <= y0_re;
@@ -475,7 +485,7 @@ module rx_handoff
 `ifndef SYNTHESIS
     always_ff @(posedge clk) begin
         if (rst_n && tick && in_valid)
-            $error("rx_handoff: a sample in the cycle of the tick before it (R below 7)");
+            $error("rx_handoff: a sample in the cycle of the tick before it (R below 8)");
         if (rst_n && v4 && fcnt == 4'd8)
             $error("rx_handoff: a word for a full buffer");
     end
