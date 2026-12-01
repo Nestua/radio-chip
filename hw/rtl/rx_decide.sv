@@ -7,14 +7,17 @@
 // A decision starts with rx_search's acc_valid (cycle 0 below; w = W) and reads two memories
 // that go on being written: the search's energy ring and the history kept here (y(n) at
 // address n mod HISTORY, written in the cycle y_valid shows it; with y, the carries of its
-// narrowing to EST_BITS, so that a read has no carry chain behind the memory's output).
+// narrowing to EST_BITS, so that a read has no carry chain behind the memory's output). A
+// word read is registered once more behind the memory and used from that register, two
+// cycles after its address: the macro's output is too late in its cycle for logic after it
+// (silicon_probe.md, 2026-12-01).
 //   0 … w        the grid: the ring at imax … imax + w, oldest first. T1 is the last position
 //                whose energy keeps 7/8 of the maximum's; registered in w + 2.
 //   c = w + 3    the final coarse sum: Σ v(T1 − 160 + i)·conj(v(T1 − 144 + i)), i < COARSE_LEN,
 //                v the history narrowed to EST_BITS (half to even), a product a cycle, both
-//                read ports; the sum registered and the CORDIC asked in c + 99.
+//                read ports; the sum registered and the CORDIC asked in c + 100.
 //   f = c + 96   the fine sum on the same multiplier, port b alone: v(T1 − 28 + i) in
-//                f + 2i, v(T1 + 36 + i) in the next, i < FINE_LEN; the CORDIC asked in f + 179.
+//                f + 2i, v(T1 + 36 + i) in the next, i < FINE_LEN; the CORDIC asked in f + 180.
 //   g + 20       (g: the cycle the coarse request is granted) the rotation: y(T1 + m),
 //                m = 0 … 126 + w, on port a through a second NCO (phase 0 at m = 0, the step
 //                the coarse angle's) into ltf_corr1, one sample a cycle; after each sample
@@ -28,7 +31,7 @@
 //   the CFO      coarse = −(coarse angle << 2); the fine angle is the lag-64 step itself;
 //                residual = the low 16 bits of (−fine angle − coarse), signed; the word
 //                handed on is coarse + residual (no coarse weight: ADR 0007).
-//   res_valid    the result registered: 8·w + 268 cycles after acc_valid when the CORDIC is
+//   res_valid    the result registered: 8·w + 270 cycles after acc_valid when the CORDIC is
 //                free at both requests, one more for each cycle a latch makes the coarse
 //                request wait.
 // No decision is made (res_valid at once, no sums) when T1 is less than 160 samples into the
@@ -133,7 +136,8 @@ module rx_decide
     // (narrow_wr.sv, narrow_rd.sv; gate make -C hw narrow): the narrowing is made once, at
     // the write, from the DC blocker's register, and a read is followed by HG-bit increments
     // only. The memory's output is late (the macro's clock to output is 3.95 ns of the 6.25:
-    // silicon_probe.md, 2026-11-30).
+    // silicon_probe.md, 2026-11-30), so it goes into a register of its own, rq_a and rq_b,
+    // and everything reads those.
     localparam int HG   = 4;                      // bits a carry group
     localparam int HN   = E / HG;                 // groups
     localparam int HV_W = 2 * Y_BITS + 2 * HN;    // {carries re, carries im, y_re, y_im}
@@ -141,7 +145,8 @@ module rx_decide
     logic [POS_W-1:0]      hw;                    // the sample at the write port
     logic                  re_a, re_b;
     logic [POS_W-1:0]      ad_a, ad_b;
-    logic [HV_W-1:0]       rd_a, rd_b;
+    logic [HV_W-1:0]       rd_a, rd_b;            // the memory's outputs
+    logic [HV_W-1:0]       rq_a, rq_b;            // registered
     logic [HN-1:0]         wc_re, wc_im;          // the carries of the sample being written
     narrow_wr #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_wc_re (.y(y_re), .c(wc_re));
     narrow_wr #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_wc_im (.y(y_im), .c(wc_im));
@@ -207,7 +212,8 @@ module rx_decide
     end
 
     // ---- the multiplier and the two sums
-    logic                  d_co, d_f0, d_f1, d_last;      // what the memory shows
+    logic                  m_co, m_f0, m_f1, m_last;      // what the memory shows
+    logic                  d_co, d_f0, d_f1, d_last;      // what rq_a, rq_b show
     logic                  n_v, n_fine, n_last;
     logic                  p_v, p_fine, p_last;
     logic signed [E-1:0]   na_re, na_im, nb_re, nb_im;
@@ -224,20 +230,21 @@ module rx_decide
     logic                  rq_fine, got_coarse, got_fine;
 
     narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_ea_re (
-        .y(rd_a[2*Y_BITS-1:Y_BITS]), .c(rd_a[HV_W-1 -: HN]), .v(ea_re));
+        .y(rq_a[2*Y_BITS-1:Y_BITS]), .c(rq_a[HV_W-1 -: HN]), .v(ea_re));
     narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_ea_im (
-        .y(rd_a[Y_BITS-1:0]), .c(rd_a[2*Y_BITS +: HN]), .v(ea_im));
+        .y(rq_a[Y_BITS-1:0]), .c(rq_a[2*Y_BITS +: HN]), .v(ea_im));
     narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_eb_re (
-        .y(rd_b[2*Y_BITS-1:Y_BITS]), .c(rd_b[HV_W-1 -: HN]), .v(eb_re));
+        .y(rq_b[2*Y_BITS-1:Y_BITS]), .c(rq_b[HV_W-1 -: HN]), .v(eb_re));
     narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_eb_im (
-        .y(rd_b[Y_BITS-1:0]), .c(rd_b[2*Y_BITS +: HN]), .v(eb_im));
+        .y(rq_b[Y_BITS-1:0]), .c(rq_b[2*Y_BITS +: HN]), .v(eb_im));
 
     assign cq_re = rq_fine ? cf_re : cc_re;
     assign cq_im = rq_fine ? cf_im : cc_im;
 
     // ---- the rotation: the second NCO, the one-symbol correlator
     logic signed [P-1:0]      step, coarse, fine_w;
-    logic                     ro_dv;                       // a rotation word on rd_a
+    logic                     ro_mv;                       // a rotation word on rd_a
+    logic                     ro_dv;                       // on rq_a
     logic                     z_v, c_v;
     logic signed [Z_BITS-1:0] z_re, z_im;
     logic signed [C_W-1:0]    c_re, c_im;
@@ -246,7 +253,7 @@ module rx_decide
 
     nco u_nco (
         .clk, .rst_n(rst_n && !acc_valid),
-        .in_valid(ro_dv), .in_re($signed(rd_a[2*Y_BITS-1:Y_BITS])), .in_im($signed(rd_a[Y_BITS-1:0])),
+        .in_valid(ro_dv), .in_re($signed(rq_a[2*Y_BITS-1:Y_BITS])), .in_im($signed(rq_a[Y_BITS-1:0])),
         .in_step(step),
         .out_valid(z_v), .out_re(z_re), .out_im(z_im)
     );
@@ -313,7 +320,10 @@ module rx_decide
     assign res_energy       = en;
 
     always_ff @(posedge clk) begin
-        // -- the memories' outputs into the multiplier
+        // -- the memory's outputs, registered
+        rq_a <= rd_a;
+        rq_b <= rd_b;
+        // -- into the multiplier
         if (d_co) begin
             na_re <= ea_re;
             na_im <= ea_im;
@@ -365,6 +375,7 @@ module rx_decide
         if (!rst_n) begin
             busy <= 1'b0;
             {g_run, gd_v, g_done, co_run, fi_run, ro_run} <= '0;
+            {m_co, m_f0, m_f1, m_last, ro_mv} <= '0;
             {d_co, d_f0, d_f1, d_last, n_v, n_last, p_v, p_last, ro_dv} <= '0;
             {t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last, ez_v} <= '0;
             {cq_req, rq_fine, got_coarse, got_fine, fa_v} <= '0;
@@ -432,10 +443,14 @@ module rx_decide
                 fi <= fi + 1'b1;
                 if (int'(fi) == FREADS - 1) fi_run <= 1'b0;
             end
-            d_co   <= co_run;
-            d_f0   <= fi_run && !fi[0];
-            d_f1   <= fi_run && fi[0];
-            d_last <= (co_run && int'(ci) == COARSE_LEN - 1) || (fi_run && int'(fi) == FREADS - 1);
+            m_co   <= co_run;
+            m_f0   <= fi_run && !fi[0];
+            m_f1   <= fi_run && fi[0];
+            m_last <= (co_run && int'(ci) == COARSE_LEN - 1) || (fi_run && int'(fi) == FREADS - 1);
+            d_co   <= m_co;
+            d_f0   <= m_f0;
+            d_f1   <= m_f1;
+            d_last <= m_last;
             n_v    <= d_co || d_f1;
             n_last <= d_last;
             p_v    <= n_v;
@@ -487,7 +502,8 @@ module rx_decide
                     if (int'(rm) == ROT - 1) ro_run <= 1'b0;
                 end
             end
-            ro_dv <= ro_read && !acc_valid;
+            ro_mv <= ro_read && !acc_valid;
+            ro_dv <= ro_mv && !acc_valid;
             if (z_v && !acc_valid) mz <= mz + 1'b1;
             ez_v <= z_v && int'(mz) < 2 * LTF_SYMBOL_LEN && !acc_valid;
             if (ez_v && !acc_valid) en <= en_next;
