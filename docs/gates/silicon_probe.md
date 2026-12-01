@@ -1616,7 +1616,7 @@ made yet); the block's +0.34 ns is under the 0.5 ns asked of a block alone, as b
 `rx_handoff` alone with its 512 × 32 macro (the set-up of `p1_rx_handoff`, entry above:
 hold margin 0.2; `src-hh1`, the `hw/` of this entry's branch before the review's commit,
 which changed no RTL; the RTL and its gates in `docs/gates/rx_front.md`, this date),
-three seeds, four threads each, 50 min beside two runs of the receiver. The run
+three seeds, four threads each, 1 h 10 beside two runs of the receiver. The run
 directories are `/data/radio-chip/asic-{k1,k2,k3}_rx_handoff`.
 
 | Run | Seed | Worst slack between flip-flops | its path | Into `rq_word` (the macro's read) | Out of `rq_word` | Failing endpoints | Hold | Cell area | Flip-flops |
