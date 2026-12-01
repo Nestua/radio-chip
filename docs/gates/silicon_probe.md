@@ -1550,3 +1550,32 @@ ten threads each, 40 min): 0.79 mm², 2281 flip-flops, no failing endpoint, hold
 
 **Open:** as the entry above, and: a register after the history macros' read (a cycle of
 the schedule; the founder's); P1·P2 in halves; `dc_estimate`'s `pe_re`.
+
+## 2026-12-01 · probe · `rx_handoff` alone after `dc_estimate`'s change: the history macro's read is its least path
+
+`rx_handoff` alone with its 512 × 32 macro (the set-up of `b_ho_m2`, 2026-11-29, with
+`sum_alone.sv` added and the hold margin 0.2 in place of 0.1; `src-pe1`, 6ed4a49's `hw/`;
+`docs/gates/rx_front.md`, this date), three seeds, six threads each, 35 min beside two
+runs of the receiver. Kept in `/data/radio-chip/asic-{p1,p2,p3}_rx_handoff-keep`.
+
+| Run | Seed | Worst slack between flip-flops | its path | `dc_estimate`'s least path | Failing endpoints | Hold | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|
+| `b_ho_m2` (before, hold margin 0.1) | the flow's | +0.26 ns | the macro → `s1_im`, 14 pins; `ss_re` → `m_ri` the same | +0.26 (`ss_re` → `m_ri`), +0.39 (`e_im` → `pe_re`) | 0 | +0.17 | 0.615 mm² | 1455 |
+| `p1_rx_handoff` | the flow's | +0.19 ns | the macro → `s1_im`, 20 pins, 5.99 ns | +0.66 (`d_im` → `m_ii`) | 0 | +0.15 | 0.655 mm² | 1513 |
+| `p2_rx_handoff` | 2 | +0.23 ns | the macro → `s1_im`, 17 pins, 5.94 ns | +0.65 (`d_im` → `m_ii`) | 0 | +0.16 | 0.655 mm² | 1513 |
+| `p3_rx_handoff` | 3 | +0.18 ns | the macro → `s1_im`, 20 pins, 6.00 ns | +0.60 (`d_im` → `m_ii`) | 0 | +0.17 | 0.655 mm² | 1513 |
+
+- **`dc_estimate` is out of the block's worst paths**: +0.60 to +0.66 ns in the three runs
+  (+0.26 and +0.39 before, one run). The products of e·Σ₁ and the sum S are in no run's
+  list (to +0.73 ns).
+- **The block's least path in every run is the history macro's read into the sums `s1`,
+  `s2`** (+0.18 to +0.25 ns, four to five of the worst five paths): the macro's output
+  4.0 ns after its clock, then the sum's add. With the front's macro read (`w3`, −0.32 ns
+  in the whole; entry above) this is the same thing twice: a read of a 512-word macro and
+  logic after it in one cycle. Under the 0.5 ns asked of a block alone; in the whole it
+  was −0.02 ns (`w1`), +0.25 and +0.27 (`w2`, `w3`).
+- The area is 0.04 mm² more than `b_ho_m2`'s; the two differ in the hold margin as well as
+  in the RTL, so the share of each is not known.
+
+**Open:** a register after the history macros' read, in `rx_decide` and in `rx_handoff`
+(a cycle of each schedule; the founder's).

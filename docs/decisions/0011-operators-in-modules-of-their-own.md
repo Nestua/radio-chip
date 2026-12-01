@@ -87,6 +87,10 @@ no function of its own, kept through synthesis):
 Decision 3 otherwise stands: one module a shape, exact, nothing a caller could not have
 written as an expression.
 
+Decision 1's example of an add left in the body after products, `dc_estimate`'s `pe`, is
+history: it failed in one seed of the receiver whole (2026-11-30) and went into a module
+as the decision says (`docs/gates/rx_front.md`, 2026-12-01).
+
 ## Consequences
 
 - More small instances in the RTL and a file list that names the library modules for

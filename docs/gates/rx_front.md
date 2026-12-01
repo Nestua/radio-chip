@@ -5084,3 +5084,44 @@ it; `det`, `det_ge` and `front` pass it).
 
 **Open:** none new. The sample at the threshold in `det`'s vectors stays as it was
 (equalities are in `sumge` and `det_ge`).
+
+## 2026-12-01 · G3 · `dc_estimate`: the products of e·Σ₁ registered alone, S as one sum a cycle on
+
+`pe_re` (two products of e·Σ₁ and their difference in one cycle) was the receiver's least
+path between flip-flops in one seed of the whole (−0.22 ns; `silicon_probe.md`,
+2026-11-30). e·Σ₁ is no longer formed: each of its four products has a register of its
+own, and S = A·Σ₂ − e·Σ₁ takes A·Σ₂ and a component's two products as one sum in the
+cycle that took the difference before (`lib/sum_alone.sv`, 31 bits; NA = 2, NB = 1 for the
+real part, NA = 1, NB = 2 for the imaginary). The same count of cycles from Σ₁, Σ₂ and e
+to S; these registers follow their inputs and have no enable. 56 more flip-flops by the
+RTL (four products of 29 bits in place of two sums of 30; 58 more counted in the flow's
+runs, which differ in the hold margin too). No value of S and nothing after it differs.
+
+**Gates** (0 mismatches each, at 6ed4a49): `make -C hw lint` clean; `make -C hw
+dc_estimate` (1736 vectors, 1736 offsets, 248 estimates abandoned); `make -C hw handoff`
+(the six configurations); `scripts/check.sh` green.
+
+**Mutants** (each on a private copy of `hw/`; 8, every one fails its gate on
+mismatches). `make -C hw dc_estimate`: the real part's two products exchanged (3993); a
+product of the imaginary part not sign-extended (2090); one negated at its register
+(3758); the imaginary part's first product mixed with its second at the sum (3559) or at
+its register (3559); A·Σ₂'s real part mixed with its imaginary (3957); S's imaginary
+register mixed with the real sum (3837). `make -C hw handoff`: a product of the imaginary
+part negated at the sum (437 032). Six first forms failed lint only and are not counted;
+five were rerun in forms that compile, above. The sixth, a product taken before its
+register (a cycle early), was run by the reviewer (below) and passes both gates.
+
+**The pre-PR review** (an independent agent, 2026-12-01) did not refute the change:
+widths by reading, and `main`'s `dc_estimate` beside the branch's with S, the numerator
+and every output compared each cycle, three seeds of 20 M cycles with inputs changing
+every cycle, full-scale sums and resets (0 differing; a harness of its own, not in the
+repo; it fails a product a cycle early or late in 13 M cycles). Six more mutants of its
+own fail `dc_estimate`; two that pass are equivalent by the operands' bounds. It found:
+- **A product taken a cycle early passes `dc_estimate` and `handoff`.** It is equivalent
+  under the module's contract — the sums and the CFO word are held from before start
+  until done — and no vector breaks the contract. As before the change for `pe`: these
+  registers were never seen moving by a gate. Not closed; the contract is `rx_handoff`'s.
+- The flip-flop count, a stale line of the module's header and of `sum_alone`'s, ADR
+  0011's example. Corrected.
+
+**Not shown here:** the timing, in `silicon_probe.md`, this date.
