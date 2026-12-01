@@ -1643,3 +1643,79 @@ The register's two columns are from `report_checks -to`/`-from` its pins on each
 
 **Not shown:** the receiver whole with the two registers (`rx_decide`'s, #115, and this
 one); the runs of the whole in flight (`z1`, `z2`) are of the tree before both.
+
+## 2026-12-01 · probe · the receiver whole from the tree before the two registers: two seeds fail in two new places; `rx_symbol`'s folds, phase and table as modules
+
+Set-up as the whole receiver's entries above, with one change to the probe:
+`rx_all.sh` now takes `OUT_CLOCK_LATENCY`, and these runs have it at 2.0 ns: the outputs
+are required against a clock that arrives 2.0 ns after the port's edge (the tree's earliest
+leaf in `w1`), in place of the edge itself. `rx_age` was negative in `w1` to `w3` for the
+tree's delay alone (entries of 2026-11-30 and above), and the repair worked on it. **The
+output figures below are not comparable with those entries.** Hold margin 0.2.
+
+**1. The receiver whole**, `OUT_CLOCK_LATENCY=2.0 rx_all.sh z1 src-m2 1` and `z2 … 2`
+(fc9830a's `hw/`: `dc_estimate`'s S as one sum, `det_a`'s sums as modules; before the
+registers behind the two history macros), sixteen threads each, 7 h 28 and 7 h 34 min
+beside each other and, from 12:30, beside two more runs of sixteen: 8.65 and 8.47 mm² of
+cells, 39 680 flip-flops, 12 macros. Kept on the server in `asic-z{1,2}_rx_all`.
+
+| Run | Seed | Worst setup slack | Failing endpoints | Hold | Between flip-flops | From an input | `rx_age` |
+|---|---|---|---|---|---|---|---|
+| `z1_rx_all` | 1 | −0.51 ns | 25 | +0.08 | **−0.51**: `u_data.u_sym.r4_im` → `r5_m`, 56 pins, 6.57 ns | +0.17 | +1.59 |
+| `z2_rx_all` | 2 | −0.33 ns | 6 | +0.19 | **−0.33**: `u_ho.u_est.e_re` → `e_ri`, 20 pins, 6.45 ns | +0.12 | +1.68 |
+
+- **Five seeds of the whole now, five places** (`w1` to `w3`, these two). What failed in
+  `w1` to `w3` is positive here where the tree has the change for it: `det_a`'s running
+  sums are in neither run's twelve worst paths, `dc_estimate`'s S is at +0.09 ns
+  (`e_ii` → `ss_re`, `z2`). The history macros' reads, not yet registered in this tree,
+  are at +0.16 and +0.22 ns in `z1` (`u_decide`'s → `na_im`, `u_ho`'s → `s1_re`).
+- **`z1`: `rx_symbol`, three groups, 25 endpoints.** (a) `r4_im` → `r5_m` (3 endpoints,
+  −0.51): the demapper's `||v| − t_hi| − t_lo`, four carry chains of 17 bits in the block's
+  body, about 17 cells of logic and **35 `rebuffer` cells, 33 of them in series** (2.8 ns
+  of the 6.57), the pattern of 2026-11-29 and of `w2`. (b) `r_cnt` → flip-flops named `ts`, `tc`
+  (20 endpoints, −0.39, −0.36; 58 and 52 pins) and (c) `r_cnt` → `r1_tab` (2, −0.11): the
+  issue's phase, the coefficient's table, `c·θ` (6 × 22 bits) and two subtractions of 22
+  bits, and in (b) the quarter-wave table behind them in the same cycle. The RTL has the
+  register `r1_tab` between the phase and the table; the netlist (`1_2_yosys.v`) has
+  `r1_tab`'s two quadrant bits only (of 9) and 9 + 9 flip-flops `ts`, `tc` behind the table: the
+  synthesis took the table for a memory with a registered read and moved the register to
+  its output. The same is in `rx_handoff`'s rotator (`u_ho.tc`), where the cycle in front
+  is an accumulator's add.
+- **`z2`: `dc_estimate`'s product `e_re · Σ₁.im`, 6 endpoints.** Inside `smul_alone`, 20
+  pins and no `rebuffer` cell; four cells of drive 1 take 0.90, 0.43, 1.12 and 0.48 ns
+  (a `nand2_1` behind the register, a `nor4_1`), and the register's own output 0.42 ns:
+  load and distance, not depth. The same product is at +0.19 ns for `e_rr` in this run
+  and is in no worst path of `z1`. Not changed here; open.
+- No hold violation; no failing path from an input or to an output.
+
+**2. `rx_symbol` alone with the folds, the phase and the table as modules**
+(`docs/gates/rx_symbol.md`, this date; `src-sy1`, the working tree of that entry; the
+set-up of 2026-11-28's `b_rx_symbol` with today's file list, hold margin 0.2, four threads
+each beside the two runs of the whole, 1 h 55 to 2 h 10 min). `sx1` is the same set-up
+from 9c206af's `hw/` (`src-m3`), before the change. 0.79 mm² of cells in each, two
+macros, no failing endpoint, no hold violation (+0.12 to +0.17 ns).
+
+| Run | Tree | Seed | Worst slack between flip-flops | its path | The phase | The folds (`r4` → `r5_m`) | Flip-flops |
+|---|---|---|---|---|---|---|---|
+| `sx1_rx_symbol` | before | the flow's | +0.46 ns | `r5_m` → `r6_mag` | +0.62: `r_cnt` → `tc` (31 pins) | above +0.63 | 1574 |
+| `sy1_rx_symbol` | after | 1 | +0.48 ns | `r5_m` → `r6_mag` | +0.61: `r_cnt` → `r1_tab` (39 pins) | above +0.70 | 1561 |
+| `sy2_rx_symbol` | after | 2 | +0.43 ns | `pq_zre` → `p2_rr` | above +0.70 | +0.70 | 1561 |
+| `sy3_rx_symbol` | after | 3 | +0.50 ns | `r5_m` → `r6_mag` | +0.58: `r_cnt` → `r1_tab` (33 pins) | above +0.67 | 1561 |
+
+- **The register is back in front of the table.** `sx1`'s netlist has 9 + 9 flip-flops
+  `ts`, `tc` and two of `r1_tab`; `sy1`'s has none of the first and all nine of `r1_tab`
+  (`1_2_yosys.v`). Thirteen flip-flops fewer.
+- **Alone the block shows no gain and no cost**, as with `det_a`'s sums (entry above): the
+  block's least paths are the products `|m|·q` and the first stage's, before and after,
+  and what failed in the whole was at +0.62 ns and more alone before the change. One run
+  of three is under the 0.5 ns asked of a block alone (`sy2`, +0.43, a product of the
+  first stage that this change does not touch). Whether the two places are gone is for
+  the whole to say; no run of the whole from this tree is made yet.
+
+**Not shown.** One corner; no sign-off; two seeds of the whole, three of the block. Why
+the repair leaves cells of drive 1 on `z2`'s path. The whole from the tree with the two
+registers (`a1_rx_all`, `a2_rx_all`, 9c206af, in flight) and from this one.
+
+**Open:** `dc_estimate`'s `e` products by load (`z2`); the table behind a register in
+`rx_handoff`'s rotator and `nco` (moved by the synthesis as it was here); as the entries
+above otherwise.

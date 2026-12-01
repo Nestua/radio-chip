@@ -316,7 +316,7 @@ the term subtracted (196 991); the clip at MAX − 1 (45 781); the comparison ag
 
 For the silicon probe (`silicon_probe.md`, this date, run `z1_rx_all`, the receiver whole
 from fc9830a's `hw/`): `r4_im` → `r5_m` missed 160 MHz by 0.51 ns (56 pins, 33 of the
-timing repair's buffers in series on it), `r_cnt` → `ts`/`tc` by 0.39 ns and `r_cnt` →
+timing repair's buffers in series on it and two more), `r_cnt` → `ts`/`tc` by 0.39 ns and `r_cnt` →
 `r1_tab` by 0.11 ns. No change of function, model, schedule or vectors:
 
 - **The demapper's folds.** `|v| − t_hi` and `||v| − t_hi| − t_lo` of each axis are four
