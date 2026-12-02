@@ -13,7 +13,8 @@
 # deeper than the 64-word macros and wider than the 512-word one, and stay flip-flops. The
 # macros' views and the wrapper are taken from a run that had them, $PROBE_ROOT/asic-$MACROS_FROM
 # (default HL1, its design rx_handoff_data). Macros are placed by the flow. Every port has the
-# placeholder of 20 % of the period as external delay; the hold margin is the probe's 0.2 ns.
+# placeholder of 20 % of the period as external delay; the hold margin is the probe's 0.3 ns
+# for runs with macros (the founder, 2026-12-02; 0.2 in the runs journalled before).
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2")
 M=$R/asic-${MACROS_FROM:-HL1}; MD=${MACROS_DESIGN:-rx_handoff_data}
@@ -35,7 +36,7 @@ export CORE_UTILIZATION = 40
 export PLACE_DENSITY ?= 0.60
 export TNS_END_PERCENT = 100
 export SYNTH_MEMORY_MAX_BITS = 16384
-export HOLD_SLACK_MARGIN = 0.2
+export HOLD_SLACK_MARGIN = 0.3
 EOC
     cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
     grep -E '^export ADDITIONAL_' "$M/$MD/config.mk" >> "$t/$top/config.mk"
