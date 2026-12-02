@@ -1799,3 +1799,54 @@ of four without it. Hold at the macros' pins in every seed.
 journalled above were removed: `w1` to `w3`, `z1`, `z2` (`rx_all`) and `m1`, `t1`, `u1` to
 `u3`, `x1`, `x3`, `y1`, `y2` (`rx_front`). Each has its kept copy (`asic-<run>-keep`:
 reports, logs, the final database, parasitics and netlist).
+
+## 2026-12-02 · probe · the whole with the reader's ready: one seed closes, the other fails in `dc_estimate` (−0.32 ns) and hold at the history macro; the hold margin is 0.3 from here on; `dc_estimate`'s products in halves
+
+**1. `c1_rx_all`, `c2_rx_all`** (the entry above: `src-r1`, main's `hw/` at 25c212b with
+#118's `rx_data.sv` in its logic; hold margin 0.2, `OUT_CLOCK_LATENCY=2.0`, 8 threads
+each; 20:59 UTC on 12-01 to 07:02 and 07:21).
+
+| Run | Seed | Worst slack between flip-flops | Failing endpoints | Hold | From an input | `rx_age` | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|
+| `c1_rx_all` | 1 | **+0.06 ns** | 0 | +0.08 ns | +0.29 | +1.47 | 8.50 mm² | 39 772 |
+| `c2_rx_all` | 2 | **−0.32 ns** | 5 | **−0.03 ns, 1 endpoint** | +0.28 | +1.57 | 8.66 mm² | 39 772 |
+
+- **`c2`: all five endpoints are in `dc_estimate`.** Four of `m_ii` (S·d*'s product,
+  31 × 13, inside `smul_alone`): from `d_im` −0.32 ns, 38 pins, 6.15 ns, with the launch's
+  clock 0.31 ns behind the capture's (2.42 against 2.11 ns) and two cells of 0.46 and
+  0.50 ns; from `ss_im` −0.10. One of `pa_re` (A·Σ₂, a product by a constant in the
+  block's body): from `rx_handoff`'s `s2_re`, −0.07 ns, 59 pins of which 47 are `rebuffer`
+  cells of the timing repair in series (2.8 ns), the chain of `det_a`'s sums (2026-12-01)
+  on an expression that is not in a kept module.
+- **`c1`: no failing endpoint; the least path is again `dc_estimate`'s** (`e_im` → `e_ii`,
+  +0.06 ns, 25 pins, 6.05 ns), then the Viterbi's (+0.22).
+- **The reader's `in_ready` is not among the worst paths listed in either run** (40 a
+  path group), as in `b1`, `b2` without the change: these four runs do not show a gain
+  from it.
+- **Hold: `c2` fails by 0.03 ns at one pin of `rx_decide`'s 512-word history macro**
+  (from `fi`), the pins of 2026-11-30's entry; `c1`'s least hold is the same macro's
+  (+0.08).
+- **The same tree does not close from one seed to the next**: `b1`/`b2` +0.26/+0.19,
+  `c1`/`c2` +0.06/−0.32, where the two trees differ in the reader's ready only and the
+  failing block is another. `dc_estimate`'s products have been the least path of the
+  whole in three runs now (2026-11-30, −0.22; `z2`, −0.33; `c2`), each time another
+  product.
+
+**2. The hold margin is 0.3 ns for runs with memory macros** (the founder, 2026-12-02):
+`rx_all.sh` sets it whatever the set-up taken has, `front_mem_blocks.sh` likewise
+(`tools/syn/README.md`). 0.2 failed at a macro's pins in `b1` (0.02 ns) and `c2`
+(0.03 ns) and on 2026-11-30. `d1_rx_all`, `d2_rx_all` (main 35136a9, `src-m5`, seeds 1
+and 2, margin 0.3, 12 threads each, started 06:45 UTC) are in flight.
+
+**3. `dc_estimate` with every product in two halves and A·Σ₂ in a module**
+(`docs/gates/rx_front.md`, this date; no change of function or latency). Alone: +0.71 ns
+before, +1.03 to +1.05 ns after in three seeds, 13 % more cell area (that entry has the
+table). `g1_rx_all`, `g2_rx_all` (that entry's tree before the review's changes of an
+unread operand and comments, `src-e1`; seeds 1 and 2, margin 0.3, 4 threads each, started
+08:28 UTC) are in flight.
+
+**Not shown.** That either change holds in the whole (`d`, `g` in flight). One corner; no
+sign-off; two seeds a tree. What the margin 0.3 costs in setup.
+
+**Housekeeping.** The working directories of `a1`, `a2`, `b1`, `b2`, `c1`, `c2` were
+removed after their kept copies were made (reports, logs, the final database).

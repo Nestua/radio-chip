@@ -5258,3 +5258,88 @@ that compiles, above. `rx_data` passes every mutant: it does not see the hand-of
 cycles.
 
 **Not shown here:** the timing, in `silicon_probe.md`, this date.
+
+## 2026-12-02 · G3 · `dc_estimate`: every product in two halves, A·Σ₂ as a module; no change of function or latency
+
+**Why.** In the receiver whole the estimator's products have been the least path in three
+runs, each time in another product and by load or the clock's skew, not by depth
+(`silicon_probe.md`): e·Σ₁ −0.22 ns (2026-11-30, before its registers) and −0.33 ns (`z2`,
+drive-1 cells of 0.9 to 1.1 ns); S·d* −0.32 ns in `c2` (2026-12-02: `d_im` → `m_ii`, 38
+pins, the launch's clock 0.31 ns behind the capture's, two cells of 0.46 and 0.50 ns). In
+`c2` also A·Σ₂, a product by a constant in the body: `s2_re` → `pa_re` −0.07 ns with 47
+buffers of the timing repair in series (the chain of `det_a`'s sums, 2026-12-01).
+
+**The change** (`hw/rtl/dc_estimate.sv` only; this entry's commit).
+- e·Σ₁: Σ₁ in halves of 9 bits (the low one without a sign), eight products 11 × 10 and
+  11 × 9 where four were 11 × 18, each `smul_alone` and a register; S takes A·Σ₂ and four
+  halves in `sum_alone` (five operands, 31 bits) where it took two products.
+- S·d*: S in halves of 16 and 15 bits, eight products 17 × 13 and 15 × 13 where four were
+  31 × 13; the numerator is `sum_alone` of four halves (45 bits) where it was one add in
+  the body.
+- A·Σ₂ = (Σ₂ << 10) − Σ₂ in `sum_alone` (A = 2^(Q−1) − 1 by its definition).
+- The products' registers are pairs (232 + 164 flip-flops where 180 + 116 were); `pa`,
+  `ss`, `num` and everything behind hold what they held, in the same cycles.
+
+**Gates.** `make -C hw lint` clean; `make -C hw dc_estimate`: 1736 vectors, 1736 offsets
+compared, 248 estimates abandoned, 0 mismatches; `make -C hw handoff`: 228 152 cycles, 0
+mismatches; `make -C hw handoff_forced`: 240 cases, none differs. The vectors are not
+regenerated (nothing in the model changes).
+
+**Mutants** (private copies of `hw/`, one change each, `dc_estimate` and `handoff`): 18 of
+18 fail both gates. Four failed in lint only at first (a bit left unread) and were made
+again as an exclusive-or with the wrong source; their second result is counted.
+
+| Mutant | `dc_estimate` | `handoff` |
+|---|---|---|
+| `pa_re` shifted by Q | 3518 | 434 602 |
+| `pa_im` less twice Σ₂ | 1880 | 11 373 |
+| Σ₁'s low half with a sign (`s1l_re`) | 1690 | 242 400 |
+| `s1l_im` mixed with the real part | 2578 | 303 315 |
+| `s1h_re` mixed with the imaginary part | 3918 | 438 201 |
+| `e_rr_h` shifted one more | 3631 | 422 361 |
+| `e_ii_l` and `e_rr_l` exchanged in S | 3245 | 415 906 |
+| `e_ir_h` not shifted | 3683 | 426 477 |
+| `e_ri_h` by `e_im` | 3748 | 435 657 |
+| `e_ii_l` by `e_re` | 2674 | 382 593 |
+| S's low half with a sign (`ssl_re`) | 1200 | 183 144 |
+| `ssh_im` mixed with the real part | 3835 | 417 063 |
+| `m_ii_h` shifted one less | 2458 | 401 454 |
+| `m_rr_h` not shifted | 2572 | 393 564 |
+| `m_ri_l` and `m_ir_l` exchanged in the numerator | 1500 | 299 055 |
+| `m_ir_h` by `d_im` | 2612 | 419 360 |
+| `m_rr_l` from S's imaginary part | 456 | 26 518 |
+| `m_ri_h`'s register mixed with the low half | 2464 | 449 057 |
+
+(mismatches as each bench prints them.)
+
+**The block alone through the open flow** (IHP SG13G2, typical corner, 6.25 ns, 40 %
+utilisation, every port with 20 % of the period as external delay, no macro, 4 threads
+each beside two runs of the whole, 39 min; set-up `asic-Te_dc_estimate` on the build
+server: `rx_front_rom_pkg.sv`, `lib/smul_alone.sv`, `lib/sum_alone.sv`, `dc_estimate.sv`).
+`e0` is main's `hw/` (35136a9, `src-m5`), the others this entry's (`src-e1`, before a line
+of the header's comment was added).
+
+| Run | Tree | Seed | Worst slack between flip-flops | its path | From an input | Hold | Flip-flops | Cell area |
+|---|---|---|---|---|---|---|---|---|
+| `e0_dc_estimate` | before | the flow's | +0.71 ns | `d_im` → `m_ii` (30 pins) | +1.17 | +0.27 | 707 | 0.344 mm² |
+| `e1_dc_estimate` | after | 1 | +1.03 ns | `d_im` → `m_ii_l` (28 pins) | +1.38 | +0.27 | 813 | 0.390 mm² |
+| `e2_dc_estimate` | after | 2 | +1.03 ns | `d_re` → `m_ir_h` (29 pins) | +1.46 | +0.27 | 813 | 0.390 mm² |
+| `e3_dc_estimate` | after | 3 | +1.05 ns | `d_re` → `d2` (31 pins) | +1.49 | +0.27 | 813 | 0.390 mm² |
+
+- **+0.32 ns alone, for 13 % more cell area.** The pairs are 100 flip-flops more than
+  the products' registers were; the netlists differ by 106 (the run before has 6 fewer
+  than the RTL's 713; not looked for). The least path
+  after is still a half product of S·d* in two seeds and |d|²'s square in the third
+  (`d2`, +0.77 before, not changed).
+- No run of the whole from this tree is made yet; what failed there was load and skew
+  (above), which a block alone at 40 % does not show. One run before, three after.
+
+**Review** (independent, 2026-12-02): no defect in the RTL. The reviewer ran main's module
+and this one side by side for 60 million cycles (three seeds, corner-weighted operands,
+abandoned estimates): outputs, `pa`, `ss`, `num`, the dividers' state and the halves put
+together against the old products' registers, 0 differences; the split expressions on
+free operands, 60 million samples, 0 differences; three mutants differ there. Taken from
+it: `c2`'s result is journalled with this change (`silicon_probe.md`, 2026-12-02, second
+entry), the flip-flop count above, `sum_alone`'s header, the numerator's unread operand
+as `rx_decide` passes it. Each low half's product has one bit that is always a copy of
+its sign (a signed multiplier with an operand that has none): eight flip-flops, left.

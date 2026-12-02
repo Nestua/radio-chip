@@ -13,6 +13,11 @@
 # and twelve macros placed by hand. rx_latch's line and rx_search's ring stay flip-flops, as
 # in front_mem_blocks.sh.
 #
+# The hold margin asked of the repair is 0.3 ns (the founder, 2026-12-02), whatever the
+# set-up taken has: 0.2 left the deinterleaver macro's pins 0.02 ns short in one seed of
+# the whole and the 512-word history macro's short before (silicon_probe.md, 2026-11-30 and
+# 12-02). HOLD_SLACK_MARGIN=<ns> in the environment gives another.
+#
 # OUT_CLOCK_LATENCY=<ns> (optional): the outputs are required against a clock that arrives
 # that much after the port's edge, in place of the edge itself. Whatever takes the outputs
 # is on the same tree, and with the ideal edge the launching flip-flop's clock network delay
@@ -36,6 +41,7 @@ for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv li
 done
 sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv|" \
     -e "s/^export GPL_RANDOM_SEED.*/export GPL_RANDOM_SEED = $SEED/" \
+    -e "s/^export HOLD_SLACK_MARGIN.*/export HOLD_SLACK_MARGIN = ${HOLD_SLACK_MARGIN:-0.3}/" \
     "$M/rx_handoff_data/config.mk" > "$t/rx_all/config.mk"
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "${OUT_CLOCK_LATENCY:-}" ]; then

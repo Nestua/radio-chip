@@ -42,7 +42,9 @@ than once to runs that were larger, slower or later-read than the question neede
   sign-off. A margin under 0.2 ns in the whole has not held from one seed to the next.
 - A run from a tree that is not the commit's is named as such in the journal.
 - Setup and hold both: a larger `HOLD_SLACK_MARGIN` buys hold at the macros' pins with
-  setup margin elsewhere.
+  setup margin elsewhere. Runs with memory macros ask 0.3 ns (the founder, 2026-12-02;
+  `rx_all.sh` and `front_mem_blocks.sh` set it); 0.2 failed at a macro's pins in single
+  seeds. The `.mk` files are the configs as run, with 0.2.
 
 ## Commands (on the build server, `/data/radio-chip`)
 
