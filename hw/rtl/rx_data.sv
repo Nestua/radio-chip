@@ -245,11 +245,12 @@ module rx_data
     logic [N_W-1:0]  start_cur, base_w, free_w;
     logic [K_W:0]    idx_w;
     logic [K_W-1:0]  wd_w;
-    logic [6:0]      fft_cnt_w;
+    logic [6:0]      fft_cnt_s, fft_cnt_w;
     logic            drain_0, drain_1, ready_0, ready_1;
 
     // The ready from the state after the edge: the window, its base, its free beats, the FFT's
-    // flush and the tail as given, the rest as it is.
+    // flush and the tail as given, the rest as it is. It reads the next state of the block below,
+    // so it is called there after the last assignment to any of it.
     function automatic logic ready_of(input logic [K_W:0] idx, input logic [N_W-1:0] base,
                                       input logic [N_W-1:0] free, input logic [6:0] fft_cnt,
                                       input logic drain);
@@ -289,7 +290,8 @@ module rx_data
         exp_d     = exp_q;
         got_d     = got_q;
         sigblk_d  = sigblk_q;
-        fft_cnt_d = fft_cnt_q == '0 ? '0 : fft_cnt_q - 7'd1;
+        fft_cnt_s = fft_cnt_q == '0 ? '0 : fft_cnt_q - 7'd1;
+        fft_cnt_d = fft_cnt_s;
         fft_v_d   = 1'b0;
         fft_next_d = 1'b0;
         win_last  = 1'b0;
@@ -331,7 +333,7 @@ module rx_data
         // the end of a sum and a comparison, and the ready below is formed for both cases
         // beside it).
         idx_w     = idx_q + 1'b1;
-        fft_cnt_w = idx_q >= (K_W+1)'(2) ? 7'd64 : fft_cnt_d;
+        fft_cnt_w = idx_q >= (K_W+1)'(2) ? 7'd64 : fft_cnt_s;
         base_w    = idx_q >= (K_W+1)'(2) ? base_q + N_W'(80)
                   : idx_q == '0 ? N_W'(64) : N_W'(144);
         // The next data window's free beats: its nominal place with σ before the last θ's
@@ -416,9 +418,9 @@ module rx_data
         // beat's cycle), and the one that holds. A first beat's window is T1, where the ready
         // is 1 whatever the rest of the old state. With one ready from the state after
         // win_last, a sum and a comparison followed win_last's own: the receiver's least path
-        // in two runs (silicon_probe.md, 2026-12-01).
+        // in two runs (silicon_probe.md, 2026-12-02).
         ready_0 = ready_of(t_new ? '0 : idx_q, base_q, free_q,
-                           fft_cnt_q == '0 ? '0 : fft_cnt_q - 7'd1, drain_0);
+                           fft_cnt_s, drain_0);
         ready_1 = ready_of(idx_w, base_w, free_w, fft_cnt_w, drain_1);
         ready_d = win_last ? ready_1 : ready_0;
     end

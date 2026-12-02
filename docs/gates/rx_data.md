@@ -581,16 +581,16 @@ The cadence is **246 clocks a symbol** (the pilots one edge later). At 1dd55ed:
 regenerated vectors 58 runs, 590 038 cycles, 0 mismatches; `scripts/check.sh` green. The
 independent review recomputed every row of the hand table and the cadence: all agree.
 
-## 2026-12-01 · the reader's ready formed for both cases of a window's end, no change of function
+## 2026-12-02 · the reader's ready formed for both cases of a window's end, no change of function
 
-**Why.** In the receiver whole from 9c206af (`silicon_probe.md`, this date, `a1_rx_all` and
+**Why.** In the receiver whole from 9c206af (`silicon_probe.md`, 2026-12-02, `a1_rx_all` and
 `a2_rx_all`) the one failing endpoint of each run is `in_ready`'s register, from `sigma_q`
 or `base_q`: −0.04 and −0.14 ns, 46 and 50 pins. The chain is the window's start
 (`base_q + σ`), its comparison with the beat count (`win_last`), the state after the
 window (`base_d`, `free_d`, `idx_d`, the flush count), a second sum (`base_d + σ`) and the
 comparisons of the ready, one behind the other in a cycle.
 
-**The change** (`hw/rtl/rx_data.sv` only; the working tree of this entry, on 25c212b). The
+**The change** (`hw/rtl/rx_data.sv` only; this entry's commit, on 25c212b). The
 state after a window's end (`idx_w`, `base_w`, `free_w`, `fft_cnt_w`, `wd_w`) is formed
 whether or not a window ends; the ready is a function `ready_of` of that part of the state,
 evaluated for no window's end (`ready_0`, the state as it is; window 0 at a first beat) and
@@ -612,7 +612,7 @@ has their second result.
 | the ready's selection exchanged | the bench's stop (a sample into the FFT's skid) |
 | the ready always `ready_1` | the gate fails (no mismatch count printed) |
 | `drain_d` always `drain_1` | 1160 mismatches |
-| `ready_0` with the flush count not stepped | 611 mismatches |
+| `ready_0` with the flush count not stepped (`fft_cnt_q`) | 611 mismatches |
 | `ready_0` with `drain_q` for `drain_0` | 154 mismatches |
 | `ready_1` with the old `free_q` | 616 mismatches |
 | the flush 63 for 64 | the bench's stop |
@@ -632,15 +632,26 @@ against 208 after SIGNAL's). From the state before it (`ready_0`): the count is 
 window's own start, and the θ and the verdict this window waited for have been seen. So
 `ready_1` is 1 there and `ready_0` is 1 there, the selection cannot be told from either
 input by any packet, and the gate cannot bite it: these are equivalent by the reader's
-invariants, not gaps of the vectors. Likewise `drain_q` a cycle late is read by nothing
+invariants, not gaps of the vectors. The argument takes the θs counted to be the open
+packet's own, one a window complete. Likewise `drain_q` a cycle late is read by nothing
 (the next window is 16 beats on, and the ready takes `drain_0` itself); a first beat with
-the old window finds 1 beat against free beats of 223 or more; SIGNAL's window ends long
+the old window finds 1 beat against free beats of 223 or more once a packet has run
+(`idx_q` and `free_q` have no reset value: before the first packet that mutant rests on
+the simulator's zeros, and the code as it is does not, taking window 0); SIGNAL's window ends long
 before the verdict that `drain` waits for.
 
 It follows that the ready could be `ready_0` alone, with `win_last` out of its cone
 altogether. That is not done here: it would rest on the argument above, where the
 selection is the old function by construction. It is the next step if the selection is
 still the least path.
+
+**Review** (independent, 2026-12-02): no defect. The reviewer read every next-state
+signal against the old code and compared the two next-state blocks as combinational
+modules over 60 million random states and inputs (2.6 million window ends, 6.7 million
+first beats): 0 differences, and two of the mutants above differ there (free state, not
+the reader's reachable one). It found no counter-example to the argument above. Taken
+from it: the stepped flush count has one name (`fft_cnt_s`), `ready_of`'s place in the
+block is stated, and the two assumptions above.
 
 **Not shown.** That the path is gone: no run of the block alone is made (the reader is
 the top level of `rx_data`, a run of hours either way); the whole from this tree is
