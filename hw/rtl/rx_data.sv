@@ -242,7 +242,33 @@ module rx_data
     logic [ST_W-1:0] exp_d, got_d;
     logic [2:0]      since_d;
     logic            win_last, fft_v_d, fft_next_d, dstep;
-    logic [N_W-1:0]  start_cur, start_d;
+    logic [N_W-1:0]  start_cur, base_w, free_w;
+    logic [K_W:0]    idx_w;
+    logic [K_W-1:0]  wd_w;
+    logic [6:0]      fft_cnt_s, fft_cnt_w;
+    logic            drain_0, drain_1, ready_0, ready_1;
+
+    // The ready from the state after the edge: the window, its base, its free beats, the FFT's
+    // flush and the tail as given, the rest as it is. It reads the next state of the block below,
+    // so it is called there after the last assignment to any of it.
+    function automatic logic ready_of(input logic [K_W:0] idx, input logic [N_W-1:0] base,
+                                      input logic [N_W-1:0] free, input logic [6:0] fft_cnt,
+                                      input logic drain);
+        logic [N_W-1:0] start;
+        start = base + N_W'(signed'(sigma_d));         // read only for data windows
+        if (mark_d)
+            return ended_d;
+        else if (!open_d || drain)
+            return 1'b1;
+        else if (idx < (K_W+1)'(3))
+            return 1'b1;
+        else if (n_d < free)
+            return 1'b1;
+        else if (thetas_d < idx - (K_W+1)'(2) || (idx >= (K_W+1)'(4) && !vseen_d))
+            return 1'b0;
+        else
+            return n_d != start || (fft_cnt == '0 && bins_ok);
+    endfunction
 
     always_comb begin
         open_d    = open_q;
@@ -264,7 +290,8 @@ module rx_data
         exp_d     = exp_q;
         got_d     = got_q;
         sigblk_d  = sigblk_q;
-        fft_cnt_d = fft_cnt_q == '0 ? '0 : fft_cnt_q - 7'd1;
+        fft_cnt_s = fft_cnt_q == '0 ? '0 : fft_cnt_q - 7'd1;
+        fft_cnt_d = fft_cnt_s;
         fft_v_d   = 1'b0;
         fft_next_d = 1'b0;
         win_last  = 1'b0;
@@ -302,22 +329,28 @@ module rx_data
             if (!s_fail && wd_q != '0) exp_d = ST_W'(ndbps_of(s_rate));
         end
 
+        // The state after a window complete, formed whether or not one is (win_last comes at
+        // the end of a sum and a comparison, and the ready below is formed for both cases
+        // beside it).
+        idx_w     = idx_q + 1'b1;
+        fft_cnt_w = idx_q >= (K_W+1)'(2) ? 7'd64 : fft_cnt_s;
+        base_w    = idx_q >= (K_W+1)'(2) ? base_q + N_W'(80)
+                  : idx_q == '0 ? N_W'(64) : N_W'(144);
+        // The next data window's free beats: its nominal place with σ before the last θ's
+        // move, less one (data symbol 1: θ0's move not counted; later, σ as it is now: θ of
+        // the window just complete is still to come).
+        free_w    = idx_q == (K_W+1)'(2) ? N_W'(144 + 80 - 1)
+                  : base_q + N_W'(80) + N_W'(signed'(sigma_q)) - N_W'(1);
+        wd_w      = idx_q >= (K_W+1)'(3) ? wd_q + 1'b1 : wd_q;
+
         // A window complete.
         if (win_last) begin
-            idx_d = idx_q + 1'b1;
-            if (idx_q >= (K_W+1)'(2)) begin
-                fft_cnt_d = 7'd64;
-                base_d    = base_q + N_W'(80);
-            end else begin
-                base_d    = idx_q == '0 ? N_W'(64) : N_W'(144);
-            end
-            // The next data window's free beats: its nominal place with σ before the last θ's
-            // move, less one (data symbol 1: θ0's move not counted; later, σ as it is now: θ of
-            // the window just complete is still to come).
-            free_d = idx_q == (K_W+1)'(2) ? N_W'(144 + 80 - 1)
-                   : base_q + N_W'(80) + N_W'(signed'(sigma_q)) - N_W'(1);
+            idx_d     = idx_w;
+            fft_cnt_d = fft_cnt_w;
+            base_d    = base_w;
+            free_d    = free_w;
             if (idx_q >= (K_W+1)'(3)) begin
-                wd_d = wd_q + 1'b1;
+                wd_d = wd_w;
                 // After the verdict's own update (a window may complete in its cycle).
                 if (vseen_d && vok_d) exp_d = exp_d + ST_W'(ndbps_d);
             end
@@ -330,8 +363,10 @@ module rx_data
         since_d = dstep ? 3'd0 : (since_q == 3'd7 ? 3'd7 : since_q + 3'd1);
 
         // The tail: the frame's last window, or a failed SIGNAL (0 symbols), once the verdict
-        // is seen.
-        if (open_q && vseen_d && wd_d >= symbols_d) drain_d = 1'b1;
+        // is seen. For a window complete and for none, and the one that holds.
+        drain_0 = drain_q || (open_q && vseen_d && wd_q >= symbols_d);
+        drain_1 = drain_q || (open_q && vseen_d && wd_w >= symbols_d);
+        drain_d = win_last ? drain_1 : drain_0;
 
         // A mark.
         if (t_mark) begin
@@ -379,20 +414,15 @@ module rx_data
             end
         end
 
-        // The registered ready.
-        start_d = base_d + N_W'(signed'(sigma_d));     // read only for data windows
-        if (mark_d)
-            ready_d = ended_d;
-        else if (!open_d || drain_d)
-            ready_d = 1'b1;
-        else if (idx_d < (K_W+1)'(3))
-            ready_d = 1'b1;
-        else if (n_d < free_d)
-            ready_d = 1'b1;
-        else if (thetas_d < idx_d - (K_W+1)'(2) || (idx_d >= (K_W+1)'(4) && !vseen_d))
-            ready_d = 1'b0;
-        else
-            ready_d = n_d != start_d || (fft_cnt_d == '0 && bins_ok);
+        // The registered ready: for no window complete in this cycle and for one (never a first
+        // beat's cycle), and the one that holds. A first beat's window is T1, where the ready
+        // is 1 whatever the rest of the old state. With one ready from the state after
+        // win_last, a sum and a comparison followed win_last's own: the receiver's least path
+        // in two runs (silicon_probe.md, 2026-12-02).
+        ready_0 = ready_of(t_new ? '0 : idx_q, base_q, free_q,
+                           fft_cnt_s, drain_0);
+        ready_1 = ready_of(idx_w, base_w, free_w, fft_cnt_w, drain_1);
+        ready_d = win_last ? ready_1 : ready_0;
     end
 
     always_ff @(posedge clk) begin

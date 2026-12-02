@@ -1720,3 +1720,82 @@ registers (`a1_rx_all`, `a2_rx_all`, 9c206af, in flight) and from this one.
 **Open:** `dc_estimate`'s `e` products by load (`z2`); the table behind a register in
 `rx_handoff`'s rotator and `nco` (moved by the synthesis as it was here); as the entries
 above otherwise.
+
+## 2026-12-02 · probe · the receiver whole closes setup at 160 MHz in two seeds from 25c212b; hold fails by 0.02 ns at a macro's pins in one; the reader's ready in `rx_data`
+
+The receiver whole (`tools/syn/ihp_sg13g2/rx_all.sh`, the set-up of the entry above:
+twelve macros placed by hand, hold margin 0.2, `OUT_CLOCK_LATENCY=2.0`, typical corner,
+6.25 ns) from two trees, two seeds each.
+
+| Run | Tree | Seed | Worst slack between flip-flops | Failing endpoints | Hold | From an input | `rx_age` | Cell area | Flip-flops |
+|---|---|---|---|---|---|---|---|---|---|
+| `a1_rx_all` | 9c206af (`src-m3`) | 1 | **−0.04 ns** | 1 | +0.05 ns | +0.19 | +1.63 | 8.37 mm² | 39 785 |
+| `a2_rx_all` | 9c206af | 2 | **−0.14 ns** | 1 | +0.02 ns | +0.09 | +1.53 | 8.36 mm² | 39 785 |
+| `b1_rx_all` | 25c212b (`src-m4`) | 1 | **+0.26 ns** | 0 | **−0.02 ns, 4 endpoints** | +0.51 | +1.52 | 8.39 mm² | 39 772 |
+| `b2_rx_all` | 25c212b | 2 | **+0.19 ns** | 0 | +0.11 ns | +0.28 | +1.58 | 8.47 mm² | 39 772 |
+
+9c206af has the registers behind the two history memories (#115, #116) and not
+`rx_symbol`'s modules; 25c212b has both. `a1`, `a2`: 12:30 to 20:25 and 20:39 UTC on
+2026-12-01. `b1`, `b2`: started 18:35 UTC, 16 threads each, routed by 02:38 and 01:57 UTC.
+
+**`b1` and `b2` were finished in two goes.** The server's disk filled (0 bytes free) while
+they were in their last steps: `b1` failed copying the routed database for the fill step,
+`b2` writing the final report. Both were started again with the flow's own `make` line on
+the same directories after the truncated files were removed, so the fill (which this
+set-up does not use: a copy), the extraction and the final report are from the second go
+and everything up to and including the detailed route from the first. The routed
+databases (`5_route.odb`, written 02:38 and 01:57) are whole files of the size of the
+other runs'. `c1` and `c2` (below) were in the detailed route at the time and kept
+running.
+
+**Findings.**
+- **No setup violation in either seed from 25c212b: the first runs of the whole receiver
+  that close setup at 160 MHz.** Least paths: `b1` `rx_decide`'s `ts_im` → `qs_im` (+0.26), the
+  Viterbi's `bm_pm` → `path` (+0.29), `rx_symbol`'s `r5_m` → `r6_mag` (+0.36); `b2`
+  `cordic`'s `y` → `y` and `fft64`'s `nw_i` → `pre` (+0.19 each). Two seeds, one corner:
+  under the 0.5 ns asked of a block alone, and each run of the whole so far has had its
+  least path in another place.
+- **`rx_symbol`'s two places of `z1` are in no worst path.** The folds (`r4` → `r5_m`,
+  −0.51 ns in `z1`) and the phase with the table (`r_cnt` → `ts`/`tc`, −0.39) are not
+  among the worst paths listed for `b1` or `b2` (40 a path group); the block's least is the product behind them
+  (+0.36). `dc_estimate`'s `e` products (`z2`, −0.33) are not among them either, without
+  a change: in `a1` they are at +0.02 and +0.17. That one is placement.
+- **`a1`, `a2`: one endpoint each, the reader's `in_ready` in `rx_data`**, from `sigma_q`
+  (46 pins, 6.13 ns) and `base_q` (50 pins, 6.26 ns): a chain of logic, no slow cell and
+  five `rebuffer` cells in `a2`'s. The window's start, its comparison with the beat count,
+  the state after the window, a second sum and the ready's comparisons follow each other
+  in a cycle. In `b1` and `b2` (the same `rx_data.sv`) the endpoint is not among the
+  worst paths listed.
+- **Hold: `b1` fails by 0.02 ns at four data pins of the deinterleaver's 64 × 22 macro**
+  (`u_deint.u_bank0`, from `rx_symbol`'s `soft_v`), with the margin of 0.2 asked of the
+  repair. The same pins are the least hold of `a1` and `a2` (+0.05, +0.02). The entry of
+  2026-11-30 had the same at the 512-word history macro. A larger margin for runs with
+  macros is a question for the founder; not changed here.
+
+**The reader's ready** (`docs/gates/rx_data.md`, this date; no change of function): the
+ready is formed for a window's end and for none side by side, and `win_last` selects.
+`c1_rx_all`, `c2_rx_all` (`src-r1`: that entry's `rx_data.sv` before the review's two
+changes of naming and comment, the same logic; seeds 1 and 2, 8
+threads each, started 20:59 UTC) are in the detailed route as this is written; their
+estimates so far, against `b`'s:
+
+| Run | After placement | After the clock tree | After the global route |
+|---|---|---|---|
+| `b1` / `b2` | −0.89 / −0.78 | −0.02 / −0.08 | −0.20 / −0.22 |
+| `c1` / `c2` | −0.77 / −1.29 | −0.16 / −0.09 | −0.11 / −0.18 |
+
+The estimates do not tell the two trees apart, and `b` shows the path passes without the
+change in two seeds; the change is for the path that failed on the tree before (`a1`, `a2`, the same two
+seeds); on the tree it is applied to, the endpoint has not failed.
+
+**Not shown.** One corner (typical); no sign-off; two seeds a tree. That `c1`, `c2` end
+as `b` did. That the change of the ready gains anything: the endpoint failed in two runs
+of four without it. Hold at the macros' pins in every seed.
+
+**Open:** the hold margin for runs with macros; the ready as `ready_0` alone
+(`rx_data.md`); as the entries above otherwise.
+
+**Housekeeping.** To free the disk, the working directories (`<top>/run`) of fourteen runs
+journalled above were removed: `w1` to `w3`, `z1`, `z2` (`rx_all`) and `m1`, `t1`, `u1` to
+`u3`, `x1`, `x3`, `y1`, `y2` (`rx_front`). Each has its kept copy (`asic-<run>-keep`:
+reports, logs, the final database, parasitics and netlist).
