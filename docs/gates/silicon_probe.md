@@ -1850,3 +1850,83 @@ sign-off; two seeds a tree. What the margin 0.3 costs in setup.
 
 **Housekeeping.** The working directories of `a1`, `a2`, `b1`, `b2`, `c1`, `c2` were
 removed after their kept copies were made (reports, logs, the final database).
+
+## 2026-12-02 · probe · the whole with the hold margin 0.3: hold is met (+0.10 ns at a macro, +0.17 ns), setup fails in both seeds (−0.30, −0.39 ns) in four places of three blocks; the final report stops at the grid's check, and rows are cut beside the macros
+
+**1. `d1_rx_all`, `d2_rx_all`** (main 35136a9, `src-m5`; seeds 1 and 2, hold margin 0.3,
+`OUT_CLOCK_LATENCY=2.0`, 12 threads each; 06:45 to 13:55 and 14:15 UTC). Both were routed
+and extracted; **the flow's final report did not complete** (item 2), so the figures are
+static timing on `6_final.odb` with `6_final.spef` (`tools/probe_run.sh paths`, and
+`report_worst_slack`, `report_checks -path_delay min` on the same; typical corner). No
+area or cell counts for that reason.
+
+| Run | Seed | Worst slack between flip-flops | Failing endpoints | Hold | From an input | `rx_age` | Hold buffers |
+|---|---|---|---|---|---|---|---|
+| `d1_rx_all` | 1 | **−0.30 ns** | 6 | **+0.10 ns** | +0.14 | +1.57 | 1925 + 101 |
+| `d2_rx_all` | 2 | **−0.39 ns** | 22 | **+0.17 ns** | +0.21 | +1.51 | 2009 + 79 |
+
+- **Hold is met in both, with the least at a macro's pins in `d1`** (+0.10 ns,
+  `rx_symbol`'s slot memory, 64 × 32, `A_DIN`, from `p4_im` through one mux; its library
+  hold time is 0.53 ns); `d2`'s least is +0.17 ns, between flip-flops (`rx_latch`'s
+  `out_im` to `nco`'s `y1_im`). At 0.2 the four runs before gave −0.02, +0.11, +0.08 and
+  −0.03 (`b1`, `b2`, `c1`, `c2`): two runs against four, 0.14 ns apart among themselves.
+- **What it cost in cells**: 2026 and 2088 hold buffers, against 745 and 678 in `c1`,
+  `c2` at 0.2 (endpoints with hold violations found by the repair after the clock tree:
+  2235 and 2306 against 1002 and 779).
+- **`d1`'s failing endpoints**: five of `rx_decide`'s correlator's sum (`u_corr`,
+  `q_re` → `g_re`, −0.30 ns, 44 pins, with one `a221oi_1` of 1.23 ns, a cell of the
+  least size left on a heavy net) and one of `dc_estimate`'s products (`e_im` → `e_ir`,
+  −0.09 ns, 29 pins, launch clock 0.06 ns late).
+- **`d2`'s**: one of `dc_estimate`'s `e_rr` (−0.39 ns, 23 pins, the launch's
+  clock 0.12 ns behind the capture's and one `nand2_1` of 1.05 ns: not depth alone) and eight more of its
+  `e_ii`, `e_ri` (to −0.13); eight of the front's CORDIC, stage 2 (`y` → `x`, −0.37 ns,
+  43 pins, one `nand4_1` of 1.26 ns and an `o21ai_1` of 0.70 ns); five of `rx_decide`'s
+  `rhs` (from `res_energy`, −0.31 ns, 52 pins, no slow cell: depth).
+- **`dc_estimate`'s e·Σ₁ products fail in both** (they are the products #119 has since
+  put in halves; `g1`, `g2`, in flight, have that change as it was before the review,
+  `src-e1`). The other three places closed
+  in `b1`, `b2`, `c1` and are new as failing endpoints of the whole: the correlator's sum
+  and the CORDIC's stage each with one unsized cell of over 1.2 ns, which reads as the
+  repair's residue, not the logic's depth; `rhs` was the third least path of `d1` too
+  (+0.11).
+- **Whether the larger margin is what cost the setup is not shown.** The same tree at
+  0.2 gave +0.06 and −0.32 (`c1`, `c2`; `src-r1` and `src-m5` differ in #118's review changes, not in function), so
+  seed 1 lost 0.35 ns and seed 2 0.06 ns with three times the hold buffers; four runs,
+  each placed anew, do not separate the margin from the placement.
+
+**2. The final report stopped at the check of the supply grid** (`[ERROR PSM-0069] Check
+connectivity failed on VSS`, the same in both runs: 860 shapes and 220 filler cells, of
+ten ground rails). The rails are those of the rows in the 40 µm between two macros of the
+upper row (`rx_deint`'s second bank's two; x 3245.8 to 3281.3 µm, y 4736 to 4805). Not
+timing, and nothing of the design: the hand placement of `rx_all_macros.tcl`.
+
+- **A stripe grazes the gap's edge.** The grid's ground stripes on TopMetal1 are 75.6 µm
+  apart (the power stripes between them), 2.2 µm wide; the one here lies at 3281.06 to
+  3283.26 and overlaps the rails' ends by 0.22 µm, where no via is made: each run's
+  `2_4_floorplan_pdn.log` has ten lines `[WARNING PDN-0110] No via inserted between
+  Metal1 and TopMetal1 at (3281.06, …) … on VSS`, seven hours before the final report.
+  The other gaps have a stripe in mid-gap for each net (off the pitch for one of them;
+  read from `d1`'s final database by the review); this one has that for VDD only. The row
+  of macros is centred in the core and the core follows the cell area, so the place moves
+  with the die: 4863.6 µm here, 4864.7 in `b1`/`b2` (no such line, and their reports
+  completed), 4879.6 in `c1`, 4870.9 in `g1` (no such line; its report is not reached yet).
+- Reproduced from `d1`'s `2_2_floorplan_macro.odb` in a minute
+  (`tools/syn/ihp_sg13g2/pdn_check.sh d1_rx_all`: `cut_rows`, the platform's `pdn.tcl`,
+  `pdngen`, `check_power_grid`): VSS fails with those ten rails, VDD passes. With
+  `-halo_width_x 20.5` given to `cut_rows` both pass (no row is left in a 40 µm gap).
+  `g1`'s floorplan as it is passes. (That floorplan of `d1` went with its working
+  directory; the script wants a run whose directory is still there.)
+- **`rx_all.sh` now writes `cut_rows -halo_width_x 20.5` as the run's `TAPCELL_TCL`**
+  (the platform sets it with `?=`; `make print-TAPCELL_TCL` with the line added to
+  `d1`'s config printed `/work/rx_all/tapcell.tcl`). It applies to all twelve macros: every
+  row beside one ends 20.5 µm from it, not 2, and the strips between the 512-word
+  macros and the core's edge (about 38 µm wide over 220 and 460 µm) are halved.
+  `h3_rx_all`, `h4_rx_all` (main 5fe0992, `src-m6`, seeds 3 and 4, margin 0.3, 12 threads
+  each, started 14:40 UTC) run with it; their floorplan's log will say first.
+
+**Not shown.** Area and counts of `d1`, `d2`. The grid with the wider cut on any die but
+`d1`'s, the narrowed strips at the core's edge among it; a whole run with it. That the margin 0.3 costs setup, or how
+much. `g1`, `g2`, `h3`, `h4` in flight. One corner; no sign-off.
+
+**Housekeeping.** `d1`, `d2`: the flow's working directories (`rx_all/run`) removed after the kept copies (reports,
+logs, final database, with the extraction and constraints added this time).

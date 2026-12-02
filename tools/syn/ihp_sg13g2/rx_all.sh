@@ -18,6 +18,12 @@
 # the whole and the 512-word history macro's short before (silicon_probe.md, 2026-11-30 and
 # 12-02). HOLD_SLACK_MARGIN=<ns> in the environment gives another.
 #
+# Rows are cut 20.5 um to either side of every macro, so that the 40 um between two macros
+# of a row holds none. The grid serves the rails of such a gap by a stripe in it, and where
+# a stripe of the regular pitch only grazes the gap's edge no via is made and none is added:
+# d1 and d2 ended at the final report's check of the grid for ten ground rails so, which
+# 1 um of die decides (silicon_probe.md, 2026-12-02; pdn_check.sh beside this file).
+#
 # OUT_CLOCK_LATENCY=<ns> (optional): the outputs are required against a clock that arrives
 # that much after the port's edge, in place of the edge itself. Whatever takes the outputs
 # is on the same tree, and with the ideal edge the launching flip-flop's clock network delay
@@ -43,6 +49,8 @@ sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv
     -e "s/^export GPL_RANDOM_SEED.*/export GPL_RANDOM_SEED = $SEED/" \
     -e "s/^export HOLD_SLACK_MARGIN.*/export HOLD_SLACK_MARGIN = ${HOLD_SLACK_MARGIN:-0.3}/" \
     "$M/rx_handoff_data/config.mk" > "$t/rx_all/config.mk"
+echo 'cut_rows -halo_width_x 20.5' > "$t/rx_all/tapcell.tcl"
+echo 'export TAPCELL_TCL = /work/rx_all/tapcell.tcl' >> "$t/rx_all/config.mk"
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "${OUT_CLOCK_LATENCY:-}" ]; then
     cat >> "$t/rx_all/constraint.sdc" <<EOT
