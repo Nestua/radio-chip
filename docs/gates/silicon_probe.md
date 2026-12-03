@@ -2003,3 +2003,50 @@ separated either. One corner; no sign-off.
 
 **Housekeeping.** `g1`, `g2`, `h3`, `h4`: the flow's working directories removed after the
 kept copies (reports, logs, final database, extraction, constraints, path reports).
+
+## 2026-12-03 · probe · the whole with `rx_data`'s end by a mark off `win_last`: two seeds of four close setup (+0.09, +0.08 ns), the other two fail by 0.08 and 0.04 ns in `dc_block`'s accumulator; hold +0.05 to +0.12 ns
+
+**Runs.** `i1_rx_all` to `i4_rx_all`: `src-s1`, main 5fe0992's `hw/` with this entry's
+commit's `rx_data.sv` (`docs/gates/rx_data.md`, 2026-12-03); seeds 1 to 4, hold margin
+0.3, `OUT_CLOCK_LATENCY=2.0`, rows cut beside the macros, 8 threads each; 00:30 UTC to
+11:38, 10:41, 11:34, 10:53. The flow's own final report in all four (the grid's check
+passes); typical corner.
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers |
+|---|---|---|---|---|---|---|---|---|---|
+| `i1_rx_all` | 1 | **−0.08 ns** | +0.05 | 1 | +0.09 ns | +0.93 | 8.54 mm² | 39 878 | 2275 + 61 |
+| `i2_rx_all` | 2 | +0.03 ns | **−0.04** | 2 | +0.12 ns | +1.67 | 8.52 mm² | 39 878 | 2129 + 76 |
+| `i3_rx_all` | 3 | **+0.09 ns** | +0.37 | 0 | +0.06 ns | +1.62 | 8.44 mm² | 39 878 | 2153 + 60 |
+| `i4_rx_all` | 4 | **+0.15 ns** | +0.08 | 0 | +0.05 ns | +1.57 | 8.41 mm² | 39 878 | 1941 + 64 |
+
+- **`i3` and `i4` have no failing endpoint** (worst of all groups +0.09 and +0.08 ns, the
+  latter from an input).
+- **No path from `rx_data`'s `sigma_q` is among the forty listed in any run**; in `g1`,
+  `g2`, `h4` it was the least (−0.07, −0.31, −0.08 ns).
+- **Both failures are `dc_block`'s accumulator `m`** (the front's first block).
+  `i1`: `m_re` → `m_re`, −0.08 ns, one endpoint, 59 pins of which 30 are `rebuffer` cells
+  of the timing repair (2.19 ns together), clocks level (2.06, 2.07): the chain of
+  2026-12-01's `det_a` and 12-02's `dc_estimate`, on a sum that is in the block's body.
+  `i2`: `in_im[8]` → `m_im`, −0.04 ns and a second endpoint, 34 pins, with seven of the hold
+  repair's delay cells on the path (3.13 ns together), as `h3`'s; `i4`'s least path is
+  the like (+0.08 ns, nine cells, 3.78 ns).
+- **Hold** is met in all four: the least at `rx_decide`'s 512-word history macro in `i1`,
+  `i2`, `i4` and at `rx_symbol`'s slot memory in `i3`. Ten runs at 0.3 now, +0.05 to
+  +0.22 ns.
+- `i3`'s least path is `rx_handoff`'s `out_cfo` → `dc_estimate`'s `e_re` (+0.09 ns, 20
+  pins, one `a21oi_1` of 1.32 ns).
+
+**Read together.** With hold margin 0.3, seeds 1 to 4: −0.07, −0.31, −0.04, −0.08 ns
+before this change (`g1`, `g2`, `h3`, `h4`) and −0.08, −0.04, +0.09, +0.08 ns with it.
+The pairs of the same seed differ in threads (and `g` from `i` in the rows' cut and
+`dc_estimate`'s text) as well, and one seed's place is not the next's: what the runs show
+is that the reader's path is gone from the list, and that the failures left are the
+front's first accumulator, from itself behind the repair's buffers and from the input
+behind the hold repair's delays.
+
+**Not shown.** That the same tree closes in every seed (two of four do). The slow corner;
+sign-off. Why the hold repair delays the inputs (read on 2026-12-03 as the port's ideal
+edge against a clock 2 ns later; no measurement yet).
+
+**Housekeeping.** `i1` to `i4`: the flow's working directories removed after the kept
+copies.
