@@ -2017,7 +2017,7 @@ passes); typical corner.
 | `i1_rx_all` | 1 | **−0.08 ns** | +0.05 | 1 | +0.09 ns | +0.93 | 8.54 mm² | 39 878 | 2275 + 61 |
 | `i2_rx_all` | 2 | +0.03 ns | **−0.04** | 2 | +0.12 ns | +1.67 | 8.52 mm² | 39 878 | 2129 + 76 |
 | `i3_rx_all` | 3 | **+0.09 ns** | +0.37 | 0 | +0.06 ns | +1.62 | 8.44 mm² | 39 878 | 2153 + 60 |
-| `i4_rx_all` | 4 | **+0.15 ns** | +0.08 | 0 | +0.05 ns | +1.57 | 8.41 mm² | 39 878 | 1941 + 64 |
+| `i4_rx_all` | 4 | +0.15 ns | **+0.08** | 0 | +0.05 ns | +1.57 | 8.41 mm² | 39 878 | 1941 + 64 |
 
 - **`i3` and `i4` have no failing endpoint** (worst of all groups +0.09 and +0.08 ns, the
   latter from an input).
@@ -2025,7 +2025,9 @@ passes); typical corner.
   `g2`, `h4` it was the least (−0.07, −0.31, −0.08 ns).
 - **Both failures are `dc_block`'s accumulator `m`** (the front's first block).
   `i1`: `m_re` → `m_re`, −0.08 ns, one endpoint, 59 pins of which 30 are `rebuffer` cells
-  of the timing repair (2.19 ns together), clocks level (2.06, 2.07): the chain of
+  of the timing repair (2.19 ns together) and one is a delay cell of the hold repair
+  (`dlygate4sd3_1`, 0.38 ns, the path's largest cell and more than the 0.08 ns it lacks),
+  clocks level (2.06, 2.07): the chain of
   2026-12-01's `det_a` and 12-02's `dc_estimate`, on a sum that is in the block's body.
   `i2`: `in_im[8]` → `m_im`, −0.04 ns and a second endpoint, 34 pins, with seven of the hold
   repair's delay cells on the path (3.13 ns together), as `h3`'s; `i4`'s least path is
@@ -2041,12 +2043,12 @@ before this change (`g1`, `g2`, `h3`, `h4`) and −0.08, −0.04, +0.09, +0.08 n
 The pairs of the same seed differ in threads (and `g` from `i` in the rows' cut and
 `dc_estimate`'s text) as well, and one seed's place is not the next's: what the runs show
 is that the reader's path is gone from the list, and that the failures left are the
-front's first accumulator, from itself behind the repair's buffers and from the input
-behind the hold repair's delays.
+front's first accumulator, from itself behind the repair's buffers and from the input,
+with the hold repair's delay cells on the failing path in both.
 
 **Not shown.** That the same tree closes in every seed (two of four do). The slow corner;
 sign-off. Why the hold repair delays the inputs (read on 2026-12-03 as the port's ideal
 edge against a clock 2 ns later; no measurement yet).
 
-**Housekeeping.** `i1` to `i4`: the flow's working directories removed after the kept
-copies.
+**Housekeeping.** `i1` to `i4`: the flow's working directories (`rx_all/run`) removed after the
+kept copies.
