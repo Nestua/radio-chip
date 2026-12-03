@@ -1930,3 +1930,76 @@ much. `g1`, `g2`, `h3`, `h4` in flight. One corner; no sign-off.
 
 **Housekeeping.** `d1`, `d2`: the flow's working directories (`rx_all/run`) removed after the kept copies (reports,
 logs, final database, with the extraction and constraints added this time).
+
+## 2026-12-03 · probe · the whole with `dc_estimate`'s halves, four runs at hold margin 0.3: hold met (+0.15 to +0.22 ns), setup short by 0.04 to 0.31 ns, the path now `rx_data`'s `sigma_q` to `mend_q` in three of four; the final report completes with the rows cut
+
+**Runs** (`OUT_CLOCK_LATENCY=2.0`, hold margin 0.3, typical corner; the flow's own final
+report in all four):
+
+- `g1_rx_all`, `g2_rx_all`: `src-e1`, main 35136a9 with #119's `dc_estimate.sv` as it was
+  before the review (it differs from main's in a comment and in a zero operand given by a
+  named signal); seeds 1 and 2, 4 threads each, 08:28 UTC on 12-02 to 23:29 and 00:13;
+  `rx_all.sh` before the rows' cut.
+- `h3_rx_all`, `h4_rx_all`: main 5fe0992 (`src-m6`), seeds 3 and 4, 12 threads each, 14:40
+  to 22:34 and 22:11 UTC on 12-02; `rx_all.sh` with `cut_rows -halo_width_x 20.5`.
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers |
+|---|---|---|---|---|---|---|---|---|---|
+| `g1_rx_all` | 1 | **−0.07 ns** | +0.30 | 5 | +0.19 ns | +1.59 | 8.72 mm² | 39 878 | 2696 + 114 |
+| `g2_rx_all` | 2 | **−0.31 ns** | +0.35 | 7 | +0.22 ns | +1.43 | 8.53 mm² | 39 878 | 2155 + 78 |
+| `h3_rx_all` | 3 | +0.05 ns | **−0.04** | 1 | +0.15 ns | +1.31 | 8.44 mm² | 39 878 | 2303 + 99 |
+| `h4_rx_all` | 4 | **−0.08 ns** | +0.42 | 1 | +0.16 ns | +1.28 | 8.74 mm² | 39 878 | 3206 + 125 |
+
+- **No run closes setup; none fails hold.** The least hold is at a macro's pins in each
+  (`rx_deint`'s first bank in `g1`, `rx_decide`'s history in `g2`, `rx_symbol`'s slot
+  memory in `h3`, `h4`). Six runs at 0.3 now, +0.10 to +0.22 ns (`d1`, `d2` by
+  static timing on the final database).
+- **`rx_data`'s `sigma_q` → `mend_q`, `ended_q`, `mark_q` is the least path between
+  flip-flops in `g1` (−0.07, −0.06, −0.03 ns), `g2` (−0.31, −0.30, −0.28) and `h4`
+  (−0.08; `ended_q` +0.02, `mark_q` +0.05).** 43 to 46 pins, 6.07 to 6.31 ns, the launch's
+  clock 0.14 ns behind the capture's in `g1`, `g2` (0.06 in `h4`), and one cell of over 1 ns two thirds along (an `o21ai_1`, the least size, of 1.06 and
+  1.13 ns, the same cell of the netlist, in `g1`, `g2`; a `nor4_2` of 1.03 ns in `h4`);
+  the listed paths to `idx_q`, `base_q`, `wd_q` and others of the reader's state pass the
+  same cell. In `b`, `c`, `d` it was not among the forty worst
+  listed; the logic is #118's and before.
+- **`dc_estimate`**: in `g1` two endpoints of one half-product fail by 0.05 and 0.04 ns
+  (`e_re` → `e_ri_h`, 18 pins, 5.96 ns, clocks level); in `g2`, `h3`, `h4` no path of
+  `dc_estimate` is among the forty listed (in `g1` eleven of the forty are
+  `e_re` → `e_ri_h`, −0.05 to +0.27 ns). In `d1`, `d2`,
+  before the halves, its products failed by 0.09 and 0.39 ns with 1 and 9 endpoints.
+- **`g2`'s other four endpoints are the front's CORDIC, stage 2** (`y` → `y`, `x`,
+  −0.13 ns, 45 pins; the launch's clock 0.08 to 0.09 ns behind), as in `d2`.
+- **`h3`'s one failing endpoint is from an input** (`in_re[8]` → `dc_block`'s `m_re`,
+  −0.04 ns, 37 pins, 7.12 ns from the port), and its path carries nine delay cells of the
+  hold repair (`hold*`, `dlygate4sd3_1`, 3.43 ns together: three before the input's
+  buffer, five in the logic, one before the flip-flop) beside two `buf_1` of 0.71 and
+  0.45 ns. A reading, not shown: the input is timed from the port's edge and the
+  flip-flop's clock comes 2.19 ns later, so the repair delays the input for hold and the
+  path then misses setup; no hold figure of these endpoints before the repair was taken,
+  and the cells in the logic may serve other short paths. `d1`'s input paths carry seven
+  to nine such cells too (3.47 to 3.68 ns, +0.14 ns); `h3` is where it crosses zero. The
+  outputs had the like from the other side (`OUT_CLOCK_LATENCY`, 2026-11-30); the inputs
+  have no such constraint. Between flip-flops `h3` has +0.05 ns (`rx_handoff`'s `ft` →
+  `vm`).
+- **The final report completes with the rows cut** (`h3`, `h4`: `All shapes on net VSS
+  are connected`, and VDD; no `PDN-0110` between Metal1 and TopMetal1 in the floorplan's
+  log; die 4878.8 µm). `g1`, `g2` completed without it (die 4870.9).
+- **Hold buffers**: 2233 to 3331 a run, against 745 and 678 at 0.2 (`c1`, `c2`). Cell area
+  8.44 to 8.74 mm² against 8.50 and 8.66 in `c`, which has 106 fewer flip-flops (the
+  halves' registers).
+
+**Read together.** At margin 0.2 the tree before the halves gave +0.26, +0.19, +0.06,
+−0.32 ns (`b`, `c`); at 0.3, −0.30, −0.39 before the halves (`d`) and −0.07, −0.31,
+−0.04, −0.08 with them (`g`, `h`). The halves take `dc_estimate` out of the worst paths
+(one residue of 0.05 ns in four runs). The least path is `rx_data`'s reader's in three
+runs and an input's in the fourth; the CORDIC's stage fails beside the reader in one.
+
+**Not shown.** Whether 0.3 costs setup against 0.2 on the same tree and seed (no pair
+differs in the margin alone). `g` and `h` differ in the rows' cut, the seeds, the threads
+(4 and 12) and the synthesised netlist (top area 9.361 against 9.391 mm² in
+`synth_stat.txt`, from trees that differ in `dc_estimate`'s zero operand and comments;
+which of these moves the area was not looked for), so the cut's effect on timing is not
+separated either. One corner; no sign-off.
+
+**Housekeeping.** `g1`, `g2`, `h3`, `h4`: the flow's working directories removed after the
+kept copies (reports, logs, final database, extraction, constraints, path reports).
