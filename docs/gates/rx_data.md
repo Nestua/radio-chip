@@ -657,3 +657,82 @@ block is stated, and the two assumptions above.
 the top level of `rx_data`, a run of hours either way); the whole from this tree is
 `c1_rx_all` and `c2_rx_all`, `silicon_probe.md`. The equivalence of the eight survivors
 is an argument, not a proof (no formal property yet).
+
+## 2026-12-03 · the end by a mark from the steps expected before a window's end, no change of function
+
+**Why.** In three of four runs of the receiver whole (`silicon_probe.md`, 2026-12-03, `g1`,
+`g2`, `h4`) the least path between flip-flops is `sigma_q` → `mend_q`, `ended_q`, `mark_q`:
+−0.07, −0.31 and −0.08 ns, 43 to 46 pins. The chain is the window's start (`base_q + σ`),
+its comparison with the beat count (`win_last`, on a slow cell), the steps expected after
+the window (`exp_d + ndbps`), their comparison with the steps decoded, and the end by a
+mark.
+
+**The change** (`hw/rtl/rx_data.sv` only). The steps expected are named after the verdict
+(`exp_v`) and after a data window complete as well (`exp_w`, formed whether or not one
+is); `exp_d` takes `exp_w` at a window's end, as before by a sum behind `win_last`, now by
+a selection. The end by a mark (`mend_d`) reads `exp_v` through a function `mend_of`, not
+the steps after `win_last`. No register, port or cycle is changed.
+
+**Why `exp_v` is the same there.** `mend_d` is 1 only with `mark_d`. A window completes
+only on a sample taken (`t_samp`) from an open packet (`open_q`). `mark_d` is 1 either by
+this cycle's beat being a mark (`t_mark`, then no sample is taken) or by `mark_q` without
+a first beat; and `mark_q` is never 1 with `open_q` (a mark clears `open_d` where it sets
+`mark_d`; only a first beat sets `open_d`, and it clears `mark_d`; reset has both 0). So
+in a cycle with `mark_d` there is no `win_last`, and `exp_d` there is `exp_v`. An argument
+from the code, not a formal property (the repository has no formal flow yet). The review
+compared the reader of main and of this commit cycle by cycle under random stimulus, the
+sub-blocks' outputs free (80 million cycles from reset, 50 million from arbitrary states
+with that invariant): no difference in any register, next state or output, and no cycle
+with `win_last` and `mark_d`; its harness is not in the repository.
+
+**Gates.** `make -C hw lint` clean; `make -C hw rx_data`: 58 runs, 590 038 cycles, 189 793
+beats, 10 011 events, 59 ages, 0 mismatches (vectors not regenerated: nothing in the model
+changes). `scripts/check.sh` green.
+
+**Mutants** (private copies of `hw/`, one change each, `make -C hw rx_data`): 13 (the
+last is the review's). One
+(`exp_d` not stepped at a window) failed in lint only at first and was made again in a form
+that lints; the table has its second result.
+
+| Mutant | Result |
+|---|---|
+| `mend_d` from `exp_w` | 2013 mismatches |
+| `exp_d` not stepped at a window's end | 487 mismatches |
+| `exp_d` stepped without a window's end | 1814 mismatches |
+| `exp_w` with the registered `ndbps_q` | 312 mismatches |
+| the pause since the last step 4 for 5 | 112 mismatches |
+| the steps compared less one | 2013 mismatches |
+| `exp_w` stepped from window 2 (SIGNAL's) | passes |
+| `exp_w` without `vseen_d` | passes |
+| `exp_w` without `vok_d` | passes |
+| **`mend_d` from the registered `exp_q`** | **passes** |
+| **`exp_v` from `exp_q` (before the verdict's update)** | **passes** |
+| no steps expected: the end at once, whatever `s_valid && mark_q` | passes |
+| **no steps expected: never the end** | **passes** |
+
+- **Four are equivalent.** The verdict is not seen before SIGNAL's window is complete
+  (`rx_signal`'s, taken as given here), so window 2 never ends with `vseen_d`; `vok_d` is
+  not 1 without `vseen_d`; after a failed verdict the steps expected are read by nothing
+  (`mend_d` needs `vok_d`; one verdict a packet). The first was in the code before
+  (`idx_q >= 3`) and passed then too (2026-12-02's `wd_w` from window 2). The fourth:
+  where no steps are expected and `s_valid && mark_q`, the verdict is good and no data
+  window is complete (else it sets the steps), so `end_at_v` is 1, `rx_end` with it, and
+  the end by a mark is held off by `!rx_end` already: `!(s_valid && mark_q)` is 1 wherever
+  it is read.
+- **Three pass through holes of the vectors that were there before the change.**
+  - *The end with no steps expected is in no run* (the review's mutant, that end never
+    given: 0 mismatches; of the vectors' ten ends by a mark two are before SIGNAL's window
+    and eight with steps expected). The run missing: a mark's beat after a good verdict
+    and before data window 1 is complete.
+  - *The steps expected in the verdict's own cycle* (`mend_d` from `exp_q`; `exp_v` from
+    `exp_q`): they differ from the code only where the verdict sets the steps for a window
+    complete before it and a mark's beat is taken in that same cycle. The run missing: a
+    mark in the verdict's cycle after data window 1 (a pace search in `rx_data_vec.rs`, as
+    `window-at-verdict`'s). The same mutation of the code before this change is not bitten
+    either.
+  - **Open, in `BACKLOG.md`'s R0-09 line: both runs, before R0-09 is called done.**
+
+**The receiver whole** (`silicon_probe.md`, 2026-12-03, `i1` to `i4`): no path from
+`sigma_q` among the forty listed in any of four seeds; two seeds close setup.
+
+**Review.** The independent pre-PR review's findings are in the PR.

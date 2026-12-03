@@ -247,6 +247,7 @@ module rx_data
     logic [K_W-1:0]  wd_w;
     logic [6:0]      fft_cnt_s, fft_cnt_w;
     logic            drain_0, drain_1, ready_0, ready_1;
+    logic [ST_W-1:0] exp_v, exp_w;
 
     // The ready from the state after the edge: the window, its base, its free beats, the FFT's
     // flush and the tail as given, the rest as it is. It reads the next state of the block below,
@@ -268,6 +269,15 @@ module rx_data
             return 1'b0;
         else
             return n_d != start || (fft_cnt == '0 && bins_ok);
+    endfunction
+
+    // The end by a mark's condition on the decoded steps, for a count of steps expected. It
+    // reads the block below's got_d and since_d, so it is called there after them.
+    function automatic logic mend_of(input logic [ST_W-1:0] exp);
+        if (exp == '0)
+            return !(s_valid && mark_q);
+        else
+            return got_d == exp && since_d >= 3'd5;
     endfunction
 
     always_comb begin
@@ -329,6 +339,11 @@ module rx_data
             if (!s_fail && wd_q != '0) exp_d = ST_W'(ndbps_of(s_rate));
         end
 
+        // The steps expected: after the verdict, and after a data window complete as well
+        // (after the verdict's own update: a window may complete in its cycle).
+        exp_v = exp_d;
+        exp_w = idx_q >= (K_W+1)'(3) && vseen_d && vok_d ? exp_v + ST_W'(ndbps_d) : exp_v;
+
         // The state after a window complete, formed whether or not one is (win_last comes at
         // the end of a sum and a comparison, and the ready below is formed for both cases
         // beside it).
@@ -349,11 +364,8 @@ module rx_data
             fft_cnt_d = fft_cnt_w;
             base_d    = base_w;
             free_d    = free_w;
-            if (idx_q >= (K_W+1)'(3)) begin
-                wd_d = wd_w;
-                // After the verdict's own update (a window may complete in its cycle).
-                if (vseen_d && vok_d) exp_d = exp_d + ST_W'(ndbps_d);
-            end
+            exp_d     = exp_w;
+            if (idx_q >= (K_W+1)'(3)) wd_d = wd_w;
         end
 
         // The trellis steps of the data block.
@@ -402,16 +414,20 @@ module rx_data
         // The end by a mark, registered: before SIGNAL's window is complete, at once; after it,
         // with the verdict seen (not in its own cycle when the mark came earlier: end_at_v),
         // when the frame is not over and the complete windows' steps are decoded.
+        // From the steps expected after the verdict, not after a window complete: a window
+        // completes on a sample taken from an open packet, and a mark is either this cycle's
+        // beat (then no sample is taken) or registered (then no packet is open: a mark
+        // closes it and a first beat clears the mark), so there is no window complete in a
+        // cycle with mark_d. With the steps after win_last here, a sum and a comparison
+        // followed win_last's own: the receiver's least path between flip-flops in three
+        // runs of four (silicon_probe.md, 2026-12-03). In a first beat's cycle the mark is
+        // cleared and there is no such end, whatever the steps expected.
         mend_d = 1'b0;
         if (mark_d && !ended_d && !rx_end) begin
             if (!sig_done)
                 mend_d = 1'b1;
-            else if (vseen_d && vok_d && wd_q < symbols_d) begin
-                if (exp_d == '0)
-                    mend_d = !(s_valid && mark_q);
-                else
-                    mend_d = got_d == exp_d && since_d >= 3'd5;
-            end
+            else if (vseen_d && vok_d && wd_q < symbols_d)
+                mend_d = mend_of(exp_v);
         end
 
         // The registered ready: for no window complete in this cycle and for one (never a first
