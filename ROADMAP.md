@@ -29,6 +29,29 @@ an investor or a grant reviewer. Durations are estimates; stages overlap.
   1024-QAM, 6 GHz); Wi-Fi 7 after that.
 - **HaLow (802.11ah)** — the same OFDM, roughly 10× slower clocking, 863–868 MHz in the EU.
 
+### Machine-type links (the founder, 2026-12-03)
+
+Many small devices at low rate (5G's mMTC corner) is a market the core should stay able to
+serve. Nothing here is a decision or a stage: a new profile is a PHY architecture decision and
+takes an ADR, and the standards' numbers below are to be checked against the documents before
+one is written.
+
+- **HaLow is our answer there**: no operator, no SIM, on the same core. In the EU's 863–868 MHz
+  it is a narrow answer: about 25 mW, channels of 1 or 2 MHz and a duty-cycle limit.
+- **DECT NR+ (ETSI TS 103 636, DECT-2020 NR) is the candidate for a fourth profile**, after
+  HaLow: the non-cellular member of 5G (a radio interface of ITU-R M.2150, for machine-type
+  and low-latency links), an ETSI standard, licence-exempt at 1880–1900 MHz in Europe, OFDM
+  with turbo coding and a mesh MAC.
+- **NB-IoT and LTE-M (3GPP) are not planned, and not closed off.** NB-IoT's PHY is small
+  (180 kHz, 15 kHz subcarriers down; LTE-M is 1.4 MHz) and its blocks are of our kinds (OFDM,
+  a convolutional code down), with its own synchronisation, a single-carrier uplink and a
+  turbo encoder to add; the cost is the 3GPP protocol stack, the certification with every
+  operator and the patent licences, against modules sold for a few dollars. Two things keep it
+  possible without new silicon: the core stays parameterised (FFT size, subcarrier spacing,
+  sample rate, code polynomials), and the sub-GHz radio taken for HaLow should tune
+  700–960 MHz, which holds the sub-GHz NB-IoT bands of Europe (B28, B20, B8); B3 at 1800 MHz,
+  which some operators use, lies outside.
+
 ## Parameters of the one design (the founder, 2026-11-20; ADR 0009)
 
 So that the long-range configuration is one setting of a general Wi-Fi design and not a
