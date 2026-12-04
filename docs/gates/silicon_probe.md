@@ -2303,5 +2303,5 @@ main b418ad8's (compared by checksum); the recipe of the blocks alone (seed 1, 1
   analysis run again on the kept results of `r1` and `r2`, the worst path into any of its
   61 flip-flops): +0.45 ns and +0.41 ns, both from `rx_track`'s request `req_o`.
 
-**Not shown.** Two units behind the front's arbiter, alone or in the whole (ADR 0012 is
-proposed; nothing of it is in the repo). More than one seed; the slow corner.
+**Not shown.** Two units behind the front's arbiter, alone or in the whole (ADR 0012 was
+accepted after this run; nothing of it is in the repo yet). More than one seed; the slow corner.

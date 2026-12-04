@@ -1,7 +1,7 @@
 # ADR 0012 — The front's CORDIC folded: one iterative unit per requester
 
-Status: **proposed** · asked for by the founder 2026-12-04 ("prepare it") after the cost of
-PR #126 was put to him · amends ADR 0006 ("One CORDIC", under its shared resources) in the
+Status: **accepted** by the founder 2026-12-04 (asked for the same day, "prepare it", after
+the cost of PR #126 was put to him; accepted as proposed with PR #127) · amends ADR 0006 ("One CORDIC", under its shared resources) in the
 implementation only: no result and no cycle at `cordic_arb`'s valids and grants is meant
 to change, and none was seen to in the chain gates (66 runs); the arbiter's own gate under
 the new contract is decision 5.
@@ -72,7 +72,7 @@ lines in all, the same lines as main's. The arbiter's own gate, `cordic_arb`, st
 `cordic_iter`'s guard ("an input while busy"): its bench asks back to back, which the
 folded unit does not take.
 
-## Decision (proposed)
+## Decision
 
 1. **`cordic_arb` holds two `cordic_iter` units, one for the latch and one for the
    decision.** Its ports, the cycle of every grant and the cycle of every angle stay as
