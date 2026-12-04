@@ -5534,3 +5534,30 @@ one add-or-subtract kept) was not tried.
 here, or the CORDIC is to be folded (one micro-rotation a clock; the module's header
 names that as possible), which would make both the area and this path moot
 at the cost of latency.
+
+## 2026-12-04 · prototype, not in the repo · `cordic_arb` with two `cordic_iter` units: the chain gates 0 mismatches on the committed vectors; the arbiter's own gate stops, its bench asking back to back
+
+For ADR 0012 (proposed). A private copy of main b418ad8's `hw/`, two files changed:
+`rtl/cordic_arb.sv` (ports as they are; a register a requester in place of the one; a
+`cordic_iter` behind each; `b_grant = b_req && !a_req` kept; `angle` taken from the unit
+whose valid is up) and `Makefile` (`cordic_iter.sv` for `cordic.sv` in the lists that
+build the arbiter).
+
+`make -C hw <gate>` each, vectors not regenerated:
+
+| Gate | Runs | Result |
+|---|---|---|
+| `latch` (D = 3 at R = 8, 16; D = 4 at R = 6, 8; D = 5 at R = 5) | 5 | 0 mismatches |
+| `search` | 15 | 0 mismatches |
+| `decide` | 18 | 0 mismatches |
+| `decide_t1` | 4 | 0 mismatches |
+| `front` | 18 | 0 mismatches |
+| `handoff` | 6 | 0 mismatches |
+| `cordic_arb` | — | stops: `cordic_iter: an input while busy` (unit a) |
+
+The 66 result lines are main's own, counts of resets in flight included (the review's
+comparison). The arbiter's bench asks in consecutive cycles, which the folded unit does
+not take; under ADR 0012 the gate is rewritten first and run on the present block.
+
+**Not shown.** Anything about the prototype beyond these vectors: no mutants, no flow, no
+gate of its own. It is evidence for the ADR, not a block.
