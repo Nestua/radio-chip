@@ -45,6 +45,10 @@ than once to runs that were larger, slower or later-read than the question neede
   setup margin elsewhere. Runs with memory macros ask 0.3 ns (the founder, 2026-12-02;
   `rx_all.sh` and `front_mem_blocks.sh` set it); 0.2 failed at a macro's pins in single
   seeds. The `.mk` files are the configs as run, with 0.2.
+- The ports' clock: `rx_all.sh` takes `OUT_CLOCK_LATENCY` and `IN_CLOCK_LATENCY` (ns), the
+  clock that whatever is beyond the outputs and the inputs has, and the whole's runs since
+  2026-12-03 give 2.0 to both. Without them the tree's 2 ns is counted against the outputs,
+  and the hold repair delays every input by 3 ns and more.
 
 ## Commands (on the build server, `/data/radio-chip`)
 

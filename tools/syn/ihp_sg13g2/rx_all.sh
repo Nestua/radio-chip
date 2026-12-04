@@ -31,6 +31,14 @@
 # three runs for that alone, and the repair worked on it (silicon_probe.md, 2026-11-30 and
 # 12-01). 2.0 is the tree's earliest leaf in w1. Before the clock tree is built the outputs
 # are that much easier than they will be.
+#
+# IN_CLOCK_LATENCY=<ns> (optional): the same for the inputs, which are then launched by a
+# clock that arrives that much after the port's edge. With the ideal edge the inputs change
+# 2 ns before the clock reaches the flip-flops and the memory they go to, and the hold
+# repair delays them: seven to nine delay cells an input, 3.1 to 3.8 ns, and dc_block's
+# accumulator behind them missed setup in two runs (h3, i2; silicon_probe.md, 2026-12-03).
+# With 2.0 the cells are two an input, 0.8 ns (k1, m2; 2026-12-04). Before the clock tree
+# is built the inputs are that much harder than they will be.
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2"); SEED=${3:-1}
 D=$(cd "$(dirname "$0")" && pwd); M=$R/asic-${MACROS_FROM:-HL1}
@@ -57,6 +65,13 @@ if [ -n "${OUT_CLOCK_LATENCY:-}" ]; then
 create_clock -name clk_out -period \$clk_period
 set_clock_latency $OUT_CLOCK_LATENCY [get_clocks clk_out]
 set_output_delay [expr \$clk_period * 0.2] -clock clk_out [all_outputs]
+EOT
+fi
+if [ -n "${IN_CLOCK_LATENCY:-}" ]; then
+    cat >> "$t/rx_all/constraint.sdc" <<EOT
+create_clock -name clk_in -period \$clk_period
+set_clock_latency $IN_CLOCK_LATENCY [get_clocks clk_in]
+set_input_delay [expr \$clk_period * 0.2] -clock clk_in \$non_clock_inputs
 EOT
 fi
 PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "${TAG}_rx_all" "T${TAG}_rx_all" "$SRC"

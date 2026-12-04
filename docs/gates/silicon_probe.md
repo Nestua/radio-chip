@@ -2052,3 +2052,82 @@ edge against a clock 2 ns later; no measurement yet).
 
 **Housekeeping.** `i1` to `i4`: the flow's working directories (`rx_all/run`) removed after the
 kept copies.
+
+## 2026-12-04 · probe · the whole with the inputs' clock 2 ns late and `dc_block`'s sums in modules: the hold repair's cells at the inputs fall from 3.1–3.8 ns to 0.8 ns; `dc_block`'s accumulator −0.57 and +0.27 ns before the modules, +0.86 and +1.02 ns with them; one seed of two closes either way (+0.19, +0.04 ns), `m1` fails by 0.22 ns in `det_a`'s first stage
+
+**The constraint** (`tools/syn/ihp_sg13g2/rx_all.sh`, `IN_CLOCK_LATENCY`, this entry's
+commit; the runs had the same lines from a copy of the script on the server). The inputs
+are launched by a second clock, `clk_in`, that is 2.0 ns after the port's edge, as the
+outputs have been required against `clk_out` since 2026-11-30: whatever gives the samples
+is on a tree like ours. `constraint.sdc` of all four runs ends
+`set_input_delay [expr $clk_period * 0.2] -clock clk_in $non_clock_inputs`.
+
+**Runs.** Seeds 1 and 2, hold margin 0.3, `OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`,
+rows cut, 8 threads each, started 2026-12-03 12:52 UTC, typical corner, the flow's own
+final report in all four. `k1_rx_all`, `k2_rx_all`: `src-s1`, main 41d5c0b's `hw/` (ended
+23:11, 23:50). `m1_rx_all`, `m2_rx_all`: `src-s2`, that with this entry's commit's
+`dc_block.sv` (`docs/gates/rx_front.md`, 2026-12-04; ended 22:16, 22:46).
+
+| Run | Tree | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `k1_rx_all` | main | 1 | −0.45 ns | **−0.57** | 5 | +0.19 ns | +0.99 | 8.97 mm² | 39 878 | 2502 + 3 |
+| `k2_rx_all` | main | 2 | **+0.19 ns** | +0.27 | 0 | +0.12 ns | +1.49 | 8.96 mm² | 39 878 | 2277 |
+| `m1_rx_all` | with `dc_block`'s modules | 1 | **−0.22 ns** | +0.30 | 4 | +0.13 ns | +1.53 | 8.42 mm² | 39 878 | 2395 |
+| `m2_rx_all` | with `dc_block`'s modules | 2 | **+0.04 ns** | +0.39 | 0 | +0.08 ns | +1.52 | 8.72 mm² | 39 878 | 2144 + 90 |
+
+(Hold buffers: the counts the repair's log gives after the clock tree and after the global
+route; where one number stands the second pass's count was not in the lines read.)
+
+- **The inputs' delay cells.** The shortest path from `in_im[8]` to the 512-word history
+  macro's `A_DIN[8]` has two `dlygate4sd3_1` in `k1` and in `m2` (0.75 and 0.82 ns
+  together; timing analysis on the kept final databases with their parasitics), where `i2`
+  had seven (3.13 ns) and `h3`, `i4` nine. The hold slack there is now +2.03 and +1.88 ns,
+  and the least from any sample input +1.28 and +1.59 ns: more than the 0.3 asked. Why two
+  cells are left with that much to spare was not looked into. The count of hold buffers in
+  the whole did not fall (2144 to 2505, against 1941 to 2275 in `i1`–`i4`).
+- **`dc_block`'s accumulator, the worst path to any of its 48 flip-flops** (the same
+  analysis):
+
+  | Run | From a flip-flop | From an input |
+  |---|---|---|
+  | `k1` | −0.45 ns (`n` → `m_re[22]`) | −0.57 ns (`in_re[0]` → `m_re[22]`) |
+  | `k2` | +0.34 ns | +0.27 ns |
+  | `m1` | +1.63 ns | +1.02 ns |
+  | `m2` | +1.38 ns | +0.86 ns |
+
+  `k1`'s five failing endpoints are all `m_re`. Its failing paths carry no chain: one
+  buffer named for the hold repair (`buf_16`, 0.06 ns) and two `rebuffer` cells (0.20 ns)
+  on the input's, none on the flip-flop's; both go through one `a221oi_1` of 1.04 ns. So
+  the constraint took the delay cells off the input and the body's two sums still failed
+  in this seed by themselves, at the input by 0.57 ns with 1.25 ns of the cycle given to
+  the outside. With the sums in modules the accumulator is not among the listed paths of
+  either run.
+- **`m1`'s failure is `det_a`'s first stage**: `dc_block`'s `out_im[4]` → `a_re1[23]`,
+  −0.22 ns, four endpoints, all `a_re1`. The path is a product (`u_m_ki_xi`, a module) and
+  then the sum of two products in `det_a`'s body, in one cycle: five `buf_16` in series
+  from the launching flip-flop (0.81 ns), the product, then the body's sum ending in six
+  `rebuffer` cells of drive 1 (0.44 ns), the capture's clock 0.14 ns before the launch's
+  (2.00 against 2.14). In `m2` the same path is the least, +0.04 ns. It is not among the
+  paths listed for `i1`–`i4` or `k1`, `k2` (eighty a run).
+- **Hold** is met in all four; the least is at `rx_symbol`'s slot memory in `k1`, `k2` and
+  at the deinterleaver's first bank in `m1`, `m2`. Fourteen runs at 0.3 now, +0.05 to
+  +0.22 ns.
+- `k2`'s least path is the Viterbi decoder's `metric` → `ma` (+0.19 ns).
+
+**Read together.** Same seeds, same settings, the trees differing in `dc_block.sv` only:
+−0.57 and +0.19 ns without the modules, −0.22 and +0.04 ns with them, the failing block
+`dc_block` in the one and `det_a` in the other. Two seeds a tree do not order the trees by
+their worst slack; what the runs show is narrower: the accumulator's own paths have 0.9 to
+1.6 ns to spare with the modules in both seeds where they had −0.57 to +0.34 ns without,
+and the next path in line is a sum in `det_a`'s body behind a product.
+
+**Not shown.** That either tree closes in every seed. What the inputs' constraint does to
+setup by itself: `k` against `i` differs in the constraint alone (same `hw/`), −0.57 and
++0.19 ns against −0.08 and −0.04 ns in seeds 1 and 2, which is one worse and one better.
+The slow corner; sign-off.
+
+**Next.** `det_a`'s first-stage sum (two products added in the body) as a module, by
+ADR 0011, without a change of latency.
+
+**Housekeeping.** `k1`, `k2`, `m1`, `m2`: the flow's working directories (`rx_all/run`)
+removed after the kept copies (reports, logs, final database, parasitics, constraints).

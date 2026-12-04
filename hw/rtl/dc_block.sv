@@ -3,6 +3,7 @@
 // sample after reset (a start-up gear: the first sample sets M to x exactly, then the pole
 // slows to 2^−DC_SHIFT). Golden model: radio_phy::rx_front_fixed::DcFixed (detector_trace_fixed,
 // RxFrontFixed::push step 1). Gate G3: make -C hw det.
+// The difference and M's sum are instances of lib/sum_alone.sv (ADR 0011).
 //
 // Widths: |x·2^F| ≤ 2^(11+F) and M stays within the inputs' range (each update moves it a
 // floored fraction of the way to x·2^F), so e needs Y_BITS + F bits; M_W = Y_BITS + F + 1 leaves
@@ -47,16 +48,29 @@ module dc_block
     end
 
     // ---- e = x·2^F − M, M += e >>> k
+    // The difference and the accumulator's sum are two carry chains of MW bits in one cycle,
+    // a shift between them: each in a module that is mapped by itself (ADR 0011). As
+    // expressions here the timing repair set 30 buffers in series on M's way to itself in
+    // the receiver whole (docs/gates/silicon_probe.md, 2026-12-03).
     logic signed [MW-1:0] m_re, m_im, e_re, e_im;
-    assign e_re = (MW'(in_re) <<< DC_FRAC) - m_re;
-    assign e_im = (MW'(in_im) <<< DC_FRAC) - m_im;
+    logic [MW-1:0]        e_re_u, e_im_u, m_re_n, m_im_n;
+    sum_alone #(.W(MW), .NA(1), .NB(1)) u_e_re
+        (.a(MW'(in_re) << DC_FRAC), .b(m_re), .y(e_re_u));
+    sum_alone #(.W(MW), .NA(1), .NB(1)) u_e_im
+        (.a(MW'(in_im) << DC_FRAC), .b(m_im), .y(e_im_u));
+    assign e_re = signed'(e_re_u);
+    assign e_im = signed'(e_im_u);
+    sum_alone #(.W(MW), .NA(2), .NB(0)) u_m_re
+        (.a({MW'(m_re), MW'(e_re >>> k)}), .b('0), .y(m_re_n));
+    sum_alone #(.W(MW), .NA(2), .NB(0)) u_m_im
+        (.a({MW'(m_im), MW'(e_im >>> k)}), .b('0), .y(m_im_n));
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             m_re <= '0;
             m_im <= '0;
         end else if (in_valid) begin
-            m_re <= m_re + (e_re >>> k);
-            m_im <= m_im + (e_im >>> k);
+            m_re <= signed'(m_re_n);
+            m_im <= signed'(m_im_n);
         end
     end
 

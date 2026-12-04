@@ -5343,3 +5343,53 @@ it: `c2`'s result is journalled with this change (`silicon_probe.md`, 2026-12-02
 entry), the flip-flop count above, `sum_alone`'s header, the numerator's unread operand
 as `rx_decide` passes it. Each low half's product has one bit that is always a copy of
 its sign (a signed multiplier with an operand that has none): eight flip-flops, left.
+
+## 2026-12-04 · G3 · `dc_block`: the difference and the accumulator's sum as modules; no change of function or latency
+
+**Why.** `dc_block`'s accumulator M was the failing path of the receiver whole in `i1`
+(M → M, −0.08 ns, 30 buffers of the timing repair in series), in `h3` and `i2` from the
+input, and in `k1` by itself (−0.45 ns from a flip-flop, −0.57 ns from the input, no chain;
+`silicon_probe.md`, 2026-12-03 and 12-04). The cycle holds two carry chains of 24 bits,
+e = (x << 10) − M and M + (e >> k), written as expressions in the body; ADR 0011 asks for
+modules at that width.
+
+**The change** (`hw/rtl/dc_block.sv` only; this entry's commit). e in
+`sum_alone #(.W(24), .NA(1), .NB(1))` and M's next value in
+`sum_alone #(.W(24), .NA(2), .NB(0))`, one pair for each of re and im; the registers take
+the modules' outputs. No register added or moved.
+
+**G3.** `make -C hw det` (the gate the block's header names) on the committed vectors,
+which were not regenerated: `det G3: 11 segments, 18943 samples (5302 fires, 1306 events),
+18943 y and 18943 fire/event outputs, 0 mismatches`. `make -C hw lint` clean;
+`scripts/check.sh` green.
+
+**Mutants** (private copies of `hw/`, `make -C hw det` each; none in the repo):
+
+| Mutant | Mismatches |
+|---|---|
+| e_re: operands exchanged | 24909 |
+| e_im less `m_re` | 19341 |
+| e_re shifted one less | 19595 |
+| `m_re`'s shift logical | 32071 |
+| `m_im`'s term from `e_re` | 19341 |
+| `m_re`'s shift one more | 16488 |
+| `m_im` from `m_re` | 19362 |
+| `in_im` not sign-extended | 20175 |
+| `m_re` takes `m_im_n` (the unused sum kept by a term masked to zero, lint-clean) | 19559 |
+| e_im from `in_re` | stops at lint (`in_im` unused) |
+| the two inputs exchanged (the lint-clean relative of the last) | 18721 |
+
+Ten of eleven fail on the vectors; the eleventh does not compile under the gate's lint, and
+that is not evidence for the vectors.
+
+**The probe.**
+- The block alone (`front_blocks.sh`'s pattern, 160 MHz, typical corner): +1.44 ns before
+  (`j0_dc_block`, `src-s1`, seed 1) and +1.38, +1.35, +1.35 ns after (`j1`–`j3`, `src-s2`,
+  seeds 1 to 3); cell area 0.0219 mm² before, 0.0235 mm² after. Alone the change gains
+  nothing and costs 7 % of the block's area.
+- In the receiver whole, seeds 1 and 2: the worst path to the accumulator −0.57 and
+  +0.27 ns before (`k1`, `k2`), +1.02 and +0.86 ns after (`m1`, `m2`); `silicon_probe.md`,
+  2026-12-04, has the table. The whole's worst slack is then `det_a`'s first stage in `m1`
+  (−0.22 ns).
+
+**Not shown.** More than two seeds of the whole a tree; the slow corner.
