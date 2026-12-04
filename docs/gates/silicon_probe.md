@@ -2284,3 +2284,24 @@ was not tried.
 **Next.** `rx_decide`'s `res_energy` → `rhs`, the worst path of both runs, the block
 alone first. The working directories of `r1` and `r2` are removed; the kept copies are
 `asic-r1_rx_all-keep`, `asic-r2_rx_all-keep`.
+
+## 2026-12-04 · probe · `cordic_iter` alone, for ADR 0012: 0.031 mm², 61 flip-flops, +1.83 ns between flip-flops; the same unit in the whole's data path +0.45 and +0.41 ns
+
+**Run.** `ci0_cordic_iter`: `src-s5`, whose `cordic_iter.sv` and `rx_front_rom_pkg.sv` are
+main b418ad8's (compared by checksum); the recipe of the blocks alone (seed 1, 160 MHz,
+20 % external delay a port, 4 threads), typical corner, the flow's own final report.
+
+| Run | Least path between flip-flops | From the input port | To the output port | Hold | Cell area | Flip-flops | Power (estimate) |
+|---|---|---|---|---|---|---|---|
+| `q0_cordic` (pipelined, before #126) | +2.16 ns | +1.13 | +3.99 | +0.18 ns | 0.115 mm² | 797 | 33 mW |
+| `q1_cordic` (pipelined, now) | +3.32 ns | +0.90 | +3.69 | +0.13 ns | 0.199 mm² | 797 | 61 mW |
+| `ci0_cordic_iter` | +1.83 ns | +0.79 | +4.00 | +0.29 ns | 0.031 mm² | 61 | 4 mW |
+
+- The unit's least path between flip-flops is from the iteration count `i` to `y` (the
+  variable shift, then the add), 23 pins, 4.27 ns; from the input port, the normalisation.
+- **The same unit in the receiver whole** (the data path's, `u_data.u_cordic`; the timing
+  analysis run again on the kept results of `r1` and `r2`, the worst path into any of its
+  61 flip-flops): +0.45 ns and +0.41 ns, both from `rx_track`'s request `req_o`.
+
+**Not shown.** Two units behind the front's arbiter, alone or in the whole (ADR 0012 is
+proposed; nothing of it is in the repo). More than one seed; the slow corner.
