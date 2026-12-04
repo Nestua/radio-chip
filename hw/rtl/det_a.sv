@@ -118,15 +118,37 @@ module det_a
     logic signed [PR_W:0]  a_re1, a_im1, s_re1, s_im1;   // x(k)·conj(x(n)), x(old)·conj(x(old+16))
     logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(old)|², |x(old+16)|²
     logic                  add1, sub1, full1, v1;
+    // The sum of each pair of products is a module too (lib/sum_alone.sv, ADR 0011): behind
+    // the product it is the cycle's second carry chain, and as an expression here
+    // x(k)·conj(x(n))'s failed in one seed of the receiver whole
+    // (docs/gates/silicon_probe.md, 2026-12-04).
+    logic [PR_W:0]   a_re1_n, a_im1_n, s_re1_n, s_im1_n;
+    logic [PR_W-1:0] ak1_n, an1_n, so1_n, sq1_n;
+    sum_alone #(.W(PR_W+1), .NA(2), .NB(0)) u_a_re1
+        (.a({(PR_W+1)'(m_kr_xr), (PR_W+1)'(m_ki_xi)}), .b('0), .y(a_re1_n));
+    sum_alone #(.W(PR_W+1), .NA(1), .NB(1)) u_a_im1
+        (.a((PR_W+1)'(m_ki_xr)), .b((PR_W+1)'(m_kr_xi)), .y(a_im1_n));
+    sum_alone #(.W(PR_W+1), .NA(2), .NB(0)) u_s_re1
+        (.a({(PR_W+1)'(m_or_qr), (PR_W+1)'(m_oi_qi)}), .b('0), .y(s_re1_n));
+    sum_alone #(.W(PR_W+1), .NA(1), .NB(1)) u_s_im1
+        (.a((PR_W+1)'(m_oi_qr)), .b((PR_W+1)'(m_or_qi)), .y(s_im1_n));
+    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_ak1
+        (.a({PR_W'(m_kr_kr), PR_W'(m_ki_ki)}), .b('0), .y(ak1_n));
+    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_an1
+        (.a({PR_W'(m_xr_xr), PR_W'(m_xi_xi)}), .b('0), .y(an1_n));
+    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_so1
+        (.a({PR_W'(m_or_or), PR_W'(m_oi_oi)}), .b('0), .y(so1_n));
+    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_sq1
+        (.a({PR_W'(m_qr_qr), PR_W'(m_qi_qi)}), .b('0), .y(sq1_n));
     always_ff @(posedge clk) begin
-        a_re1 <= (PR_W+1)'(m_kr_xr) + (PR_W+1)'(m_ki_xi);
-        a_im1 <= (PR_W+1)'(m_ki_xr) - (PR_W+1)'(m_kr_xi);
-        s_re1 <= (PR_W+1)'(m_or_qr) + (PR_W+1)'(m_oi_qi);
-        s_im1 <= (PR_W+1)'(m_oi_qr) - (PR_W+1)'(m_or_qi);
-        ak1   <= PR_W'(m_kr_kr) + PR_W'(m_ki_ki);
-        an1   <= PR_W'(m_xr_xr) + PR_W'(m_xi_xi);
-        so1   <= PR_W'(m_or_or) + PR_W'(m_oi_oi);
-        sq1   <= PR_W'(m_qr_qr) + PR_W'(m_qi_qi);
+        a_re1 <= signed'(a_re1_n);
+        a_im1 <= signed'(a_im1_n);
+        s_re1 <= signed'(s_re1_n);
+        s_im1 <= signed'(s_im1_n);
+        ak1   <= ak1_n;
+        an1   <= an1_n;
+        so1   <= so1_n;
+        sq1   <= sq1_n;
         add1  <= int'(n) >= LAG;
         sub1  <= int'(n) >= DEPTH;
         full1 <= int'(n) >= DEPTH - 1;
