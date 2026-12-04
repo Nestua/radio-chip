@@ -2,6 +2,7 @@
 // [−2^(A−1), 2^(A−1)), 0 for a zero input. Golden model: radio_phy::rx_front_fixed::cordic_angle
 // (the provisional latch and the final coarse and fine CFO of RxFrontFixed). Gate G3:
 // make -C hw cordic.
+// The negations and the micro-rotations' sums are instances of lib/sum_alone.sv (ADR 0011).
 //
 // Datapath, exactly the model's:
 //   1. block normalisation: len = bit length of max(|re|, |im|); both components shifted
@@ -77,10 +78,20 @@ module cordic
         zero[0] <= (mag == '0);
     end
 
+    // The negations, and each micro-rotation's sum and difference, are instances of
+    // lib/sum_alone.sv (ADR 0011). A micro-rotation has both results of x and of y ready and
+    // the test of y only selects between them: as one add-or-subtract in the body, the test
+    // (a zero detect of CW bits) stood before the carry and drove all 2·CW operand bits, and
+    // the timing repair set 73 buffers in series on that net in the receiver whole
+    // (docs/gates/silicon_probe.md, 2026-12-04).
+    logic [CW-1:0] x0_neg, y0_neg;
+    sum_alone #(.W(CW), .NA(1), .NB(1)) u_x0_neg (.a('0), .b(x[0]), .y(x0_neg));
+    sum_alone #(.W(CW), .NA(1), .NB(1)) u_y0_neg (.a('0), .b(y[0]), .y(y0_neg));
+
     always_ff @(posedge clk) begin
         if (x[0][CW-1]) begin
-            x[1] <= -x[0];
-            y[1] <= -y[0];
+            x[1] <= signed'(x0_neg);
+            y[1] <= signed'(y0_neg);
             z[1] <= {1'b1, {(A-1){1'b0}}};   // 2^(A−1), the half turn
         end else begin
             x[1] <= x[0];
@@ -94,14 +105,23 @@ module cordic
         localparam logic signed [A-1:0] ATAN = cordic_atan(i);
         logic y_pos;
         assign y_pos = !y[i+1][CW-1] && (y[i+1] != '0);
+        logic [CW-1:0] x_add, x_sub, y_add, y_sub;
+        sum_alone #(.W(CW), .NA(2), .NB(0)) u_x_add
+            (.a({x[i+1], CW'(y[i+1] >>> i)}), .b('0), .y(x_add));
+        sum_alone #(.W(CW), .NA(1), .NB(1)) u_x_sub
+            (.a(x[i+1]), .b(CW'(y[i+1] >>> i)), .y(x_sub));
+        sum_alone #(.W(CW), .NA(2), .NB(0)) u_y_add
+            (.a({y[i+1], CW'(x[i+1] >>> i)}), .b('0), .y(y_add));
+        sum_alone #(.W(CW), .NA(1), .NB(1)) u_y_sub
+            (.a(y[i+1]), .b(CW'(x[i+1] >>> i)), .y(y_sub));
         always_ff @(posedge clk) begin
             if (y_pos) begin
-                x[i+2] <= x[i+1] + (y[i+1] >>> i);
-                y[i+2] <= y[i+1] - (x[i+1] >>> i);
+                x[i+2] <= signed'(x_add);
+                y[i+2] <= signed'(y_sub);
                 z[i+2] <= z[i+1] + ATAN;
             end else begin
-                x[i+2] <= x[i+1] - (y[i+1] >>> i);
-                y[i+2] <= y[i+1] + (x[i+1] >>> i);
+                x[i+2] <= signed'(x_sub);
+                y[i+2] <= signed'(y_add);
                 z[i+2] <= z[i+1] - ATAN;
             end
             zero[i+2] <= zero[i+1];

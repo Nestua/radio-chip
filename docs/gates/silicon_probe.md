@@ -2219,3 +2219,60 @@ memory read or a second carry.
 
 **Housekeeping.** `n1`, `n2`: the flow's working directories removed after the kept
 copies.
+
+## 2026-12-04 · probe · the whole with the front's CORDIC selecting late: both seeds close setup (+0.15, +0.00 ns) and hold (+0.15, +0.18 ns); the CORDIC's least path +0.45 and +0.49 ns where it was +0.35 and −0.30 ns; 0.15 mm² of cells and a tenth of the estimated power more
+
+**Runs.** `r1_rx_all`, `r2_rx_all`: `src-s4`, main cc4db15's `hw/` (a comment in
+`det_a.sv` apart) with this entry's commit's `cordic.sv` (`docs/gates/rx_front.md`, the
+third entry of 2026-12-04); seeds 1 and 2, hold margin 0.3, `OUT_CLOCK_LATENCY=2.0`,
+`IN_CLOCK_LATENCY=2.0`, rows cut, 8 threads each, 09:01 UTC to 17:03 and 17:11, typical
+corner, the flow's own final report in both. The runs to compare are `n1`, `n2` of the
+entry before: the same seeds and settings, the sources differing in `cordic.sv` only.
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `n1_rx_all` (before) | 1 | +0.27 ns | +0.58 | 0 | +0.06 ns | +1.63 | 8.46 mm² | 39 882 | 2152 + 70 | 1.08 W |
+| `r1_rx_all` | 1 | **+0.15 ns** | +0.50 | 0 | +0.15 ns | +1.62 | 8.62 mm² | 39 882 | 2387 + 87 | 1.18 W |
+| `n2_rx_all` (before) | 2 | −0.30 ns | +0.83 | 7 | +0.19 ns | +1.49 | 8.47 mm² | 39 882 | 2124 + 64 | 1.07 W |
+| `r2_rx_all` | 2 | **+0.00 ns** | +0.72 | 0 | +0.18 ns | +1.46 | 8.62 mm² | 39 882 | 1955 + 83 | 1.19 W |
+
+- **The CORDIC in the whole** (the timing analysis run again on the kept results, the
+  worst path into any of the 779 flip-flops of its `x`, `y` and `z`): `n1` +0.35 ns and
+  `n2` −0.30 ns, both from `y` of micro-rotation 1 through the test and the add or
+  subtract; `r1` +0.45 ns and `r2` +0.49 ns, both from the block's input register to
+  `x[0]` (the normalisation, which this change does not touch), no `rebuffer` cell on
+  either. Every path of a micro-rotation is therefore at +0.45 ns or better in `r1` and
+  +0.49 ns or better in `r2`; which is the worst of them was not read.
+- **The whole's worst path is `rx_decide`'s `res_energy` → `rhs` in both** (+0.15 ns,
+  49 pins; +0.0008 ns, 64 pins): seed 2 closes by less than a picosecond. Twelve groups of
+  paths are within 0.37 ns of zero in `r1` and within 0.34 ns in `r2`, in `rx_decide`,
+  `rx_handoff`'s and the data path's dividers, `rx_track`, `rx_symbol`, the Viterbi
+  decoder, `det_a`, `fft64`.
+- **Hold** is met in both and the repair's second pass reached its margin in both (0.300
+  ns with 87 and 83 buffers, no `RSZ-0064`): with the inputs' clock that pass has stopped
+  short in three runs of eight (`k1`, `k2`, `m1`); eighteen runs at 0.3 in all, +0.05 to
+  +0.22 ns.
+- **The cost in the whole.** Cell area after routing 8.464 → 8.621 mm² (seed 1) and
+  8.467 → 8.616 mm² (seed 2), +0.15 mm² or 1.8 %; the synthesis's area 9.479 → 9.821 mm²,
+  and with the floorplan at 40 % of that the core is 3.6 % larger (23.57 → 24.43 mm² with
+  fill). The flow's power figure (no activity given, so every node at its default rate;
+  the CORDIC in use works at detection events and decisions only) 1.08 → 1.18 W and
+  1.07 → 1.19 W; in `n1` → `r1` 0.053 W of the 0.096 is the clock network's and 0.041 W
+  combinational, the flip-flops' unchanged. Why the clock network's figure rose by a
+  fifth with the same flip-flops was not looked at (the larger core is the only
+  difference known).
+
+**Read together.** The first tree of which both seeds of a pair close, the second by
+nothing. The pair does not show that the change made the whole close: `n1` closed
+without it by more than `r1` does, and two seeds do not order two trees. What it shows is
+that the path that failed is gone from the CORDIC (its least path now the input's, 0.75 ns
+better in seed 2), and that no block's path took its place below zero in these two
+placements.
+
+**Not shown.** That the tree closes in every seed. The slow corner; sign-off. A cheaper
+form of the same (one add-or-subtract with the test's result registered a stage ahead)
+was not tried.
+
+**Next.** `rx_decide`'s `res_energy` → `rhs`, the worst path of both runs, the block
+alone first. The working directories of `r1` and `r2` are removed; the kept copies are
+`asic-r1_rx_all-keep`, `asic-r2_rx_all-keep`.
