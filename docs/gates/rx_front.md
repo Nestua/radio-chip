@@ -5455,3 +5455,82 @@ is no longer merged with it.
 
 **Not shown.** More than two seeds of the whole; the slow corner.
 
+## 2026-12-04 · G3 · `cordic`: the negations and each micro-rotation's sum and difference as modules, the test only selecting; no change of function or latency
+
+**Why.** With `det_a`'s first-stage sums in modules the receiver whole failed in the
+front's CORDIC in seed 2 (`n2`: −0.30 ns into `y`, −0.22 ns into `x` behind 73 `rebuffer`
+cells on the select; `silicon_probe.md`, the second entry of 2026-12-04). A micro-rotation
+was one add-or-subtract for x and one for y in the body, with the test of y (a zero detect
+of 18 bits) before the carry and driving every operand bit. ADR 0011's decision 1 does not
+oblige this change (no memory read and no second carry chain shares the cycle); it is made
+on the probe's evidence and at a cost, below.
+
+**The change** (`hw/rtl/cordic.sv`; `hw/Makefile` names `rtl/lib/sum_alone.sv` for the
+gates `cordic` and `cordic_arb`; this entry's commit). The half turn's two negations are
+`sum_alone` instances (0 − x, 0 − y). Each micro-rotation has four: x + (y >>> i),
+x − (y >>> i), y + (x >>> i), y − (x >>> i); `y_pos` selects a pair at the registers and
+the sign of the angle's step. No register added or moved: the angle is out
+`CORDIC_ITERS` + 1 edges after the input is taken, as before.
+
+**G3.** On the committed vectors, not regenerated: `cordic G3: 6196 cases, 6196 outputs,
+0 mismatches`; `cordic_arb G3: 7476 angles for the latch, 8805 for the decision, 4139
+cycles with both asking, 0 mismatches`. `make -C hw` whole on the change: every gate
+passes. `make -C hw lint` clean; `scripts/check.sh` green.
+
+**Mutants** (private copies of `hw/`, `make -C hw cordic` and `make -C hw cordic_arb`
+each; none in the repo; all compile under the gates' lint):
+
+| Mutant | `cordic` | `cordic_arb` |
+|---|---|---|
+| `x[1]` not negated | 2566 | 6751 |
+| `x0_neg` and `y0_neg` exchanged | 3083 | 8118 |
+| `x0_neg`: the sum 0 + x | 2566 | 6751 |
+| `y0_neg`: the sum 0 + y | 2495 | 6569 |
+| x: add and subtract exchanged at the registers | 6192 | 16270 |
+| y: add and subtract exchanged at the registers | 6192 | 16270 |
+| `x_add`'s shift one more | 4608 | 12113 |
+| `x_sub`'s shift one more | 4011 | 10509 |
+| `y_add`'s shift one more | 6192 | 16270 |
+| `y_sub`'s shift one more | 6192 | 16270 |
+| `x_sub`: operands exchanged | 6192 | 16270 |
+| `y_sub`: operands exchanged | 6192 | 16270 |
+| `y_add` from y and y | 6192 | 16270 |
+| `x_add` from x and x | 6148 | 16157 |
+| `x_sub`'s shift logical | 6170 | 16213 |
+| `x_add`'s shift logical | 0 | 0 |
+| `y_add`'s shift logical | 0 | 0 |
+| `y_sub`'s shift logical | 0 | 0 |
+| `sum_alone`: a subtracted operand added (the review's run) | 6192 | 16270 |
+
+Fifteen of the eighteen of `cordic.sv` fail, and the module's own. The three that pass change no selected value: `x_add` is taken
+only when y > 0, and `y_add` and `y_sub` shift x, which is not negative after the half
+turn (and grows from there), so a logical shift of either is the arithmetic one.
+
+**The probe.**
+- The block alone (160 MHz, typical corner, seed 1; `q0_cordic` from `src-s3` before,
+  `q1_cordic` from `src-s4` after): the least path between flip-flops +2.16 ns (`y` → `x`
+  of a micro-rotation) → +3.32 ns (`y` → `z`); the least path of all is from the input
+  port in both, +1.13 and +0.90 ns, hold +0.18 and +0.13 ns; 797 flip-flops in both.
+- In the receiver whole, seeds 1 and 2 (`r1`, `r2` against `n1`, `n2`): the CORDIC's
+  least path +0.35, −0.30 → +0.45, +0.49 ns, now the input's normalisation; the whole
+  +0.27, −0.30 → +0.15, +0.00 ns, both seeds closing setup and hold (`silicon_probe.md`,
+  the third entry of 2026-12-04).
+
+**Cost.** The adders of the micro-rotations twice over. The block alone 0.115 → 0.199 mm²
+of cells (24 830 → 45 118 instances) and 33 → 61 mW in the flow's estimate; in the whole
++0.15 mm² of cells after routing (1.8 to 1.9 %), the core 3.6 % larger at the floorplan's
+40 %, and the estimate 1.08 → 1.18 W; of the whole's figures the block accounts for
+0.084 of the 0.15 mm² routed and 0.074 of the 0.342 mm² synthesised, the rest being the
+flattened netlist mapped anew with larger cells (`silicon_probe.md`). Against ADR 0008's
+working target for the front (≤ 2.5 mm²) the 0.084 mm² is 3.4 %. The two negations pass a
+constant zero through the module's port, an adder row each (1493 µm² in synthesis against
+1630 for a subtraction); they were not on the failing path.
+
+**Not shown.** More than two seeds of the whole; the slow corner. That the whole needs
+it: seed 1 closed without. A cheaper form (the test's result registered a stage ahead,
+one add-or-subtract kept) was not tried.
+
+**Open, to the founder.** Whether 0.08 mm² and the doubled adders are the price to pay
+here, or the CORDIC is to be folded (one micro-rotation a clock; the module's header
+names that as possible), which would make both the area and this path moot
+at the cost of latency.

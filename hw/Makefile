@@ -85,8 +85,8 @@ SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/rou
                  rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
 SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/ltf_corr.sv
-SRC_cordic    := $(GEN_RTL) rtl/cordic.sv
-SRC_cordic_arb := $(GEN_RTL) rtl/cordic.sv rtl/cordic_arb.sv
+SRC_cordic    := $(GEN_RTL) rtl/lib/sum_alone.sv rtl/cordic.sv
+SRC_cordic_arb := $(GEN_RTL) rtl/lib/sum_alone.sv rtl/cordic.sv rtl/cordic_arb.sv
 SRC_cordic_iter := $(GEN_RTL) rtl/cordic_iter.sv
 SRC_nco       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/nco.sv
 SRC_det       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/dc_block.sv rtl/det_a.sv tb/det_chain.sv
