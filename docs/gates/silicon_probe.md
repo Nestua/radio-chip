@@ -2148,3 +2148,59 @@ latency.
 
 **Housekeeping.** `k1`, `k2`, `m1`, `m2`: the flow's working directories (`rx_all/run`)
 removed after the kept copies (reports, logs, final database, parasitics, constraints).
+
+## 2026-12-04 · probe · the whole with `det_a`'s first-stage sums in modules: seed 1 closes (+0.27 ns, where it failed by 0.22 ns in that stage), seed 2 fails by 0.30 ns in the front's CORDIC; hold +0.06 and +0.19 ns, the repair reaching its margin in both
+
+**Runs.** `n1_rx_all`, `n2_rx_all`: `src-s3`, main b03cb6d's `hw/` with this entry's
+commit's `det_a.sv` (`docs/gates/rx_front.md`, the second entry of 2026-12-04); seeds 1
+and 2, hold margin 0.3, `OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows cut, 8
+threads each, 00:34 UTC to 08:36 and 08:24, typical corner, the flow's own final report in
+both. The runs to compare are `m1`, `m2` of the entry before: the same seeds and settings,
+the sources differing in `det_a.sv` only.
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers |
+|---|---|---|---|---|---|---|---|---|---|
+| `m1_rx_all` (before) | 1 | −0.22 ns | +0.30 | 4 | +0.13 ns | +1.53 | 8.42 mm² | 39 878 | 2395 + 0 |
+| `n1_rx_all` | 1 | **+0.27 ns** | +0.58 | 0 | +0.06 ns | +1.63 | 8.46 mm² | 39 882 | 2152 + 70 |
+| `m2_rx_all` (before) | 2 | +0.04 ns | +0.39 | 0 | +0.08 ns | +1.52 | 8.72 mm² | 39 878 | 2144 + 90 |
+| `n2_rx_all` | 2 | **−0.30 ns** | +0.83 | 7 | +0.19 ns | +1.49 | 8.47 mm² | 39 882 | 2124 + 64 |
+
+- **`det_a`'s first stage.** `n1`: `dc_block`'s `out_im` → `a_re1` +0.28 ns and `out_re` →
+  `a_im1` +0.29 ns, the second and fourth of the listed paths (`m1`: −0.22 ns, the worst).
+  The path still carries the timing repair's buffers: 33 `rebuffer` cells among 41 buffers
+  (3.53 ns together) of its 57 pins. `n2`: no path into the first stage's registers among
+  the eighty listed (`m2`: the worst, +0.04 ns).
+- **`n2`'s failure is the front's CORDIC** (`cordic.sv` under `cordic_arb`), seven
+  endpoints, all from `y[1]`:
+  - `y[1][1]` → `y[1][35]`, −0.30 ns, one endpoint: a carry of some thirty cells in the
+    body, one `rebuffer` cell, the last cell an `xnor2_1` of 1.26 ns whose slow edge also makes the
+    flip-flop's setup time 0.45 ns (0.12 to 0.13 ns elsewhere), and the capture's clock
+    0.26 ns before the launch's (2.18 against 2.44).
+  - `y[1][1]` → `x[1][25]`, −0.22 ns, six endpoints: six cells of logic and **73
+    `rebuffer` cells of drive 1 in series, 5.13 ns of the path's 6.22**.
+  - The same block's `y` → `y` was the second path of `m1` (+0.02 ns) and is the sixth of
+    `n1` (+0.35 ns). Its adds and negations are expressions in the body; ADR 0011's rule
+    has not been applied to it.
+- **Hold** is met in both, and the repair's second pass reached the margin in both (0.302
+  and 0.300 ns with 70 and 64 buffers, no `RSZ-0064`). With the inputs' clock that pass
+  has now stopped short in three runs of six (`k1`, `k2`, `m1`) and reached it in three
+  (`m2`, `n1`, `n2`); sixteen runs at 0.3 in all, +0.05 to +0.22 ns.
+- **Four flip-flops more** (39 882): `a_re1`, `a_im1`, `s_re1`, `s_im1` have 28 each in
+  `n1`'s netlist where `m1`'s has 27. The register's top bit repeats the sign (two
+  products of 26 bits summed in 28), and the synthesis merged the two while the sum was in
+  the body.
+
+**Read together.** One pair of seeds: the first stage's path went from −0.22 to +0.28 ns
+in seed 1 and from the worst listed to not listed in seed 2, and the whole's worst slack
+from −0.22 and +0.04 ns to +0.27 and −0.30 ns, the failure now in another block. As
+before, two seeds do not order the trees, and the placement is not the same placement:
+what the pair shows is where the first stage's path stands in each.
+
+**Not shown.** That the tree closes in every seed (one of two does). The slow corner;
+sign-off.
+
+**Next.** The front's CORDIC: its negations and its add/subtract pairs as modules
+(ADR 0011), without a change of latency; the block alone first.
+
+**Housekeeping.** `n1`, `n2`: the flow's working directories removed after the kept
+copies.
