@@ -48,7 +48,7 @@ than once to runs that were larger, slower or later-read than the question neede
 - The ports' clock: `rx_all.sh` takes `OUT_CLOCK_LATENCY` and `IN_CLOCK_LATENCY` (ns), the
   clock that whatever is beyond the outputs and the inputs has, and the whole's runs since
   2026-12-03 give 2.0 to both. Without them the tree's 2 ns is counted against the outputs,
-  and the hold repair delays every input by 3 ns and more.
+  and the hold repair delayed the inputs read by 3.1 to 3.8 ns.
 
 ## Commands (on the build server, `/data/radio-chip`)
 

@@ -5378,9 +5378,10 @@ which were not regenerated: `det G3: 11 segments, 18943 samples (5302 fires, 130
 | `m_re` takes `m_im_n` (the unused sum kept by a term masked to zero, lint-clean) | 19559 |
 | e_im from `in_re` | stops at lint (`in_im` unused) |
 | the two inputs exchanged (the lint-clean relative of the last) | 18721 |
+| `lib/sum_alone.sv`: the `b` operands added (ADR 0011, decision 3) | 33666 |
 
-Ten of eleven fail on the vectors; the eleventh does not compile under the gate's lint, and
-that is not evidence for the vectors.
+Eleven of twelve fail on the vectors; the twelfth does not compile under the gate's lint,
+and that is not evidence for the vectors.
 
 **The probe.**
 - The block alone (`front_blocks.sh`'s pattern, 160 MHz, typical corner): +1.44 ns before
