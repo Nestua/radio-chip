@@ -5399,7 +5399,7 @@ and that is not evidence for the vectors.
 
 **Why.** With `dc_block`'s sums in modules the receiver whole failed in `det_a`'s first
 stage in seed 1 and had it as the least path in seed 2 (`m1`: `dc_block`'s `out_im` →
-`a_re1`, −0.22 ns, six `rebuffer` cells behind the sum; `m2` +0.04 ns; `silicon_probe.md`,
+`a_re1`, −0.22 ns, six `rebuffer` cells in the sum; `m2` +0.04 ns; `silicon_probe.md`,
 2026-12-04). The stage is a product and then the sum of two products in one cycle; the
 products are modules already, the sums were expressions in the body. ADR
 0011, decision 1: an add behind a product goes into a module once the probe shows it
@@ -5408,8 +5408,10 @@ failing.
 **The change** (`hw/rtl/det_a.sv` only; this entry's commit). The four complex sums
 (`a_re1`, `a_im1`, `s_re1`, `s_im1`; 28 bits, two of them differences) and the four sums
 of squares (`ak1`, `an1`, `so1`, `sq1`; 27 bits) are `sum_alone` instances; the registers
-take their outputs. No register added or moved. All eight and not the one that failed:
-they are the same shape behind the same products.
+take their outputs. No register added or moved. All eight and not only the one that
+failed: they are the same shape behind products of the same shape. That is a judgement
+beyond the decision's letter, which obliges `a_re1` alone (`a_im1` was at +0.10 and
++0.16 ns).
 
 **G3.** `make -C hw det` on the committed vectors, not regenerated: `det G3: 11 segments,
 18943 samples (5302 fires, 1306 events), 18943 y and 18943 fire/event outputs, 0
@@ -5442,9 +5444,11 @@ Fourteen of fourteen fail. `sum_alone`'s own mutant is in the entry before (3366
   `src-s2`) and +0.30 ns after (`p1_det_a`, `src-s3`), hold +0.24 and +0.19 ns, the least
   path the third stage's (`p1`/`p2` → `pp3`) in both; cell area 0.787 and 0.793 mm²,
   flip-flops 2281 and 2285. Alone the change gains nothing.
-- In the receiver whole, seeds 1 and 2: the path into `a_re1` −0.22 → +0.28 ns and
-  +0.04 ns → not among the listed; the whole −0.22, +0.04 → +0.27, −0.30 ns, the failure
-  of seed 2 in the front's CORDIC (`silicon_probe.md`, the second entry of 2026-12-04).
+- In the receiver whole, seeds 1 and 2: the path into `a_re1` −0.22 → +0.28 ns (0.12 ns
+  of it the clocks; 29 `rebuffer` cells still on it, inside the product's module) and
+  +0.04 ns → none among the forty endpoints listed (+0.34 ns or better); the whole −0.22,
+  +0.04 → +0.27, −0.30 ns, the failure of seed 2 in the front's CORDIC (`silicon_probe.md`,
+  the second entry of 2026-12-04).
 
 **Cost.** Four flip-flops: the top bit of each complex sum's register repeats the sign and
 is no longer merged with it.

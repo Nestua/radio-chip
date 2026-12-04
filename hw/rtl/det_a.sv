@@ -119,8 +119,8 @@ module det_a
     logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(old)|², |x(old+16)|²
     logic                  add1, sub1, full1, v1;
     // The sum of each pair of products is a module too (lib/sum_alone.sv, ADR 0011): behind
-    // the product it is the cycle's second carry chain, and as an expression here the timing
-    // repair ended x(k)·conj(x(n))'s in six buffers in series in the receiver whole
+    // the product it is the cycle's second carry chain, and as an expression here
+    // x(k)·conj(x(n))'s failed in one seed of the receiver whole
     // (docs/gates/silicon_probe.md, 2026-12-04).
     logic [PR_W:0]   a_re1_n, a_im1_n, s_re1_n, s_im1_n;
     logic [PR_W-1:0] ak1_n, an1_n, so1_n, sq1_n;
