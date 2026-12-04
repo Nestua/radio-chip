@@ -86,7 +86,8 @@ const HIST: usize = MEM + 1;
 const MAC: usize = 3;
 /// The register between the CORDIC's arbiter and its input.
 const ARB: usize = 1;
-/// The CORDIC of `hw/rtl/cordic.sv`: the angle 18 cycles after the input's cycle.
+/// The CORDIC behind `hw/rtl/cordic_arb.sv` (a `cordic_iter` unit a requester, ADR 0012):
+/// the angle 18 cycles after the input's cycle.
 const CORDIC: usize = 18;
 /// The NCO of `hw/rtl/nco.sv`: the rotated sample 4 cycles after its input's cycle.
 const NCO: usize = 4;

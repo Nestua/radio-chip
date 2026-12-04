@@ -1,16 +1,17 @@
-// G3 gate for the CORDIC's arbiter (hw/rtl/cordic_arb.sv): two requesters on one CORDIC, the
-// provisional latch (a: a pulse, always taken) before the decision engine (b: held until
-// granted). Replays hw/vectors/cordic.txt (radio_phy::rx_front_fixed::cordic_angle): every
-// request, from either side and under contention, must get the model's angle of its own
-// input exactly kLatency clock edges after the edge that takes the request, on its own valid.
+// G3 gate for the CORDIC's arbiter (hw/rtl/cordic_arb.sv): two requesters, the provisional
+// latch (a: a pulse, always taken) before the decision engine (b: held until granted).
+// Replays hw/vectors/cordic.txt (radio_phy::rx_front_fixed::cordic_angle): every request,
+// from either side and under contention, must get the model's angle of its own input exactly
+// kLatency clock edges after the edge that takes the request, on its own valid.
 //
 // Rules required of the RTL (ADR 0006: the latch before the decision; rx_decision: "a latch
 // asking in the same cycle goes first and the decision asks again in the next"):
 //   b_grant = b_req and not a_req, in the same cycle; a is never refused.
-// Phases, in turn over the file: a alone back to back; b alone back to back; both at random
-// (a in about a third of the cycles); a in every cycle with b waiting (b must not be granted)
-// and then released; a reset with requests in the pipeline and at the inputs (nothing may
-// come out).
+// The contract of ADR 0012 (decision 2) is kept by this bench: the requests taken from one
+// requester are kGap = 18 clocks apart at least. Within it the bench is hard on the block:
+// each side at exactly 18 apart, the two sides at every offset to each other, b raised in
+// a's own cycle (refused, taken in the next), a reset with both units at work and requests
+// at the inputs (nothing may come out), and requests in the first cycle after it.
 // While b waits its inputs are held; a's inputs are garbage when a_req = 0, b's when
 // b_req = 0. Exit code 0 = passed.
 
@@ -119,11 +120,12 @@ struct Gate {
         for (int i = 0; i < n; ++i) step(false, nullptr, false, nullptr);
     }
 
-    // A one-clock reset; `asking` keeps a request of each side up during it (it must be
-    // dropped, not taken).
-    void reset(const Vec* asking = nullptr) {
+    // A one-clock reset; `asking` keeps a request up during it, of a (1), of b (2) or of
+    // both (3): it must be dropped, not taken. b alone is the case that tells: beside a's
+    // request b is refused anyway.
+    void reset(const Vec* asking = nullptr, int who = 3) {
         dut.rst_n = 0;
-        set(asking != nullptr, asking, asking != nullptr, asking);
+        set(asking != nullptr && (who & 1), asking, asking != nullptr && (who & 2), asking);
         dut.clk = 0;
         dut.eval();
         dut.clk = 1;
@@ -169,41 +171,82 @@ int main(int argc, char** argv) {
     const size_t n = v.size();
     auto next = [&]() -> const Vec* { return &v[i++ % n]; };
 
-    // 1. a alone, back to back.
-    for (int k = 0; k < 600; ++k) g.step(true, next(), false, nullptr);
-    g.idle(30);
-    // 2. b alone, back to back.
-    for (int k = 0; k < 600; ++k) g.step(false, nullptr, true, next());
-    g.idle(30);
-    // 3. both at random: b holds its request (and its input) until granted.
-    const Vec* bv = nullptr;
-    for (int k = 0; k < 20000; ++k) {
-        const bool a = g.rnd() % 3 == 0;
-        if (!bv && g.rnd() % 2 == 0) bv = next();
-        const bool granted = g.step(a, a ? next() : nullptr, bv != nullptr, bv);
-        if (granted) bv = nullptr;
+    constexpr long kGap = 18;   // ADR 0012, decision 2
+    long a_last = -kGap, b_last = -kGap;   // the cycle (before its edge) of the side's last taken request
+    // One clock; a and b are asked only if the contract allows the side a request now.
+    auto go = [&](bool a, bool b, const Vec* bv) -> bool {
+        const long now = g.cycle;
+        if (a && now - a_last < kGap) a = false;
+        if (b && now - b_last < kGap) b = false;
+        const bool granted = g.step(a, a ? next() : nullptr, b, b ? bv : nullptr);
+        if (a) a_last = now;
+        if (granted) b_last = now;
+        return granted;
+    };
+    auto settle = [&]() {
+        g.idle(40);
+        a_last = b_last = g.cycle - kGap;
+    };
+
+    // 1. a alone, exactly kGap apart, then at random gaps.
+    for (int k = 0; k < 400 * kGap; ++k) go(true, false, nullptr);
+    for (int k = 0; k < 6000; ++k) go(g.rnd() % 4 == 0, false, nullptr);
+    settle();
+    // 2. b alone, exactly kGap apart, then at random gaps.
+    for (int k = 0; k < 400 * kGap; ++k) go(false, true, next());
+    for (int k = 0; k < 6000; ++k) go(false, g.rnd() % 4 == 0, next());
+    settle();
+    // 3. Both: each offset of b's request to a's, 0 to kGap + 2 (offset 0 is the collision:
+    //    b refused in a's cycle and taken in the next).
+    for (long off = 0; off <= kGap + 2; ++off) {
+        for (int rep = 0; rep < 6; ++rep) {
+            const Vec* bv = next();
+            bool b_open = false, b_taken = false;
+            for (long k = 0; k < 3 * kGap; ++k) {
+                const bool a = k == 0;
+                if (k == off) b_open = true;
+                const bool want_b = b_open && !b_taken;
+                const bool granted = g.step(a, a ? next() : nullptr, want_b, want_b ? bv : nullptr);
+                if (want_b && a && granted) g.fail("b granted under a", 1, 0);
+                if (want_b && !a && !granted) g.fail("b not granted when a is silent", 0, 1);
+                if (granted) b_taken = true;
+            }
+            if (!b_taken) g.fail("b never granted", 0, 1);
+        }
     }
-    for (int k = 0; bv && k < 4; ++k) {
-        if (g.step(false, nullptr, true, bv)) bv = nullptr;
+    settle();
+    // 4. Both at random: b holds its request (and its input) until granted.
+    const Vec* bv = nullptr;
+    for (int k = 0; k < 40000; ++k) {
+        const bool a = g.rnd() % 3 == 0;
+        if (!bv && g.cycle - b_last >= kGap && g.rnd() % 2 == 0) bv = next();
+        if (go(a, bv != nullptr, bv)) bv = nullptr;
+    }
+    for (int k = 0; bv && k < 2 * kGap; ++k) {
+        if (go(false, true, bv)) bv = nullptr;
     }
     if (bv) g.fail("b never granted", 0, 1);
-    g.idle(30);
-    // 4. a in every cycle: b waits, then is taken in the first cycle a is silent.
-    bv = next();
-    for (int k = 0; k < 200; ++k) {
-        if (g.step(true, next(), true, bv)) g.fail("b granted under a", 1, 0);
+    settle();
+    // 5. A reset with both units at work and requests at the inputs: nothing may come out,
+    //    at each phase of the units' work.
+    for (int ph = 1; ph <= kGap + 1; ++ph) {
+        g.step(true, next(), false, nullptr);
+        g.step(false, nullptr, true, next());
+        g.idle(ph - 1);
+        g.reset(next(), 1 + ph % 3);
+        // Requests in the first cycle after the reset are taken: the units are idle.
+        g.step(true, next(), false, nullptr);
+        g.step(false, nullptr, true, next());
+        g.idle(40);
     }
-    if (!g.step(false, nullptr, true, bv)) g.fail("b not granted when a is silent", 0, 1);
-    g.idle(30);
-    // 5. a reset with requests in the pipeline: nothing may come out.
-    for (int k = 0; k < 6; ++k) g.step(k % 2 == 0, next(), k % 2 == 1, next());
-    g.reset(next());
+    g.reset(next(), 2);
     g.quiet = true;
     g.idle(40);
     g.quiet = false;
     if (g.after_reset != 0) g.fail("outputs after reset", g.after_reset, 0);
+    a_last = b_last = g.cycle - kGap;
     // And it works after the reset.
-    for (int k = 0; k < 200; ++k) g.step(k % 3 == 0, next(), k % 3 != 0, next());
+    for (int k = 0; k < 2000; ++k) go(k % 3 == 0, k % 3 != 0, next());
     g.idle(30);
     if (!g.q.empty()) g.fail("requests without an answer", static_cast<long>(g.q.size()), 0);
 

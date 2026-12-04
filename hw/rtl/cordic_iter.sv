@@ -1,4 +1,5 @@
-// CORDIC vectoring, iterative: the same arithmetic as hw/rtl/cordic.sv (the angle of re + j·im
+// CORDIC vectoring, iterative: the arithmetic of the pipelined block it replaced in the front
+// too (hw/rtl/cordic.sv until ADR 0012; the angle of re + j·im
 // in units of 2π/2^ANGLE_BITS, in [−2^(A−1), 2^(A−1)), 0 for a zero input), one micro-rotation
 // a clock on one set of registers. The data path's own CORDIC (ADR 0010, decision 1: three
 // angles a symbol, the tracker's two and the common phase). Golden model:

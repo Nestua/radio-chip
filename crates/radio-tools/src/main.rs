@@ -508,12 +508,12 @@ fn rom_function(
     )
 }
 
-/// Input width of `hw/rtl/cordic.sv`: the receiver's widest angle input, the provisional
+/// Input width of the front's CORDIC (`hw/rtl/cordic_iter.sv` behind `cordic_arb.sv`): the receiver's widest angle input, the provisional
 /// latch's lag-16 sum of 96 products of D-bit samples (|re|, |im| < 96 · 2 · 2^(2D−2) < 2^33
 /// at D = 13), as a signed register.
 const CORDIC_IN_BITS: u32 = 34;
 
-/// Vectors for `hw/rtl/cordic.sv` (gate G3: `make -C hw cordic`): `<re> <im> <angle>` per
+/// Vectors for `hw/rtl/cordic_iter.sv` (gates G3: `make -C hw cordic_iter`, `cordic_arb`): `<re> <im> <angle>` per
 /// line, angle = `cordic_angle(re, im)`. Edges (zero, the axes, the extremes of the input
 /// width, the negative real axis where the half-turn applies), then random vectors with re
 /// and im at independent magnitudes from 1 to 34 bits (the block normalisation shifts left or
