@@ -2237,36 +2237,44 @@ entry before: the same seeds and settings, the sources differing in `cordic.sv` 
 | `r2_rx_all` | 2 | **+0.00 ns** | +0.72 | 0 | +0.18 ns | +1.46 | 8.62 mm² | 39 882 | 1955 + 83 | 1.19 W |
 
 - **The CORDIC in the whole** (the timing analysis run again on the kept results, the
-  worst path into any of the 779 flip-flops of its `x`, `y` and `z`): `n1` +0.35 ns and
+  worst path into any of the 779 flip-flops of its `x`, `y`, `z` and `zero`): `n1` +0.35 ns and
   `n2` −0.30 ns, both from `y` of micro-rotation 1 through the test and the add or
   subtract; `r1` +0.45 ns and `r2` +0.49 ns, both from the block's input register to
   `x[0]` (the normalisation, which this change does not touch), no `rebuffer` cell on
   either. Every path of a micro-rotation is therefore at +0.45 ns or better in `r1` and
   +0.49 ns or better in `r2`; which is the worst of them was not read.
 - **The whole's worst path is `rx_decide`'s `res_energy` → `rhs` in both** (+0.15 ns,
-  49 pins; +0.0008 ns, 64 pins): seed 2 closes by less than a picosecond. Twelve groups of
-  paths are within 0.37 ns of zero in `r1` and within 0.34 ns in `r2`, in `rx_decide`,
-  `rx_handoff`'s and the data path's dividers, `rx_track`, `rx_symbol`, the Viterbi
-  decoder, `det_a`, `fft64`.
+  49 pins; +0.0008 ns, 64 pins): seed 2 closes by less than a picosecond. The forty worst
+  endpoints listed for `clk`, to +0.37 ns in `r1` and +0.35 ns in `r2`, are in 15 and 14
+  groups of paths, and the list ends there: `rx_decide`, `rx_handoff`'s estimator and
+  divider, the data path's divider, `rx_track`, `rx_symbol`, the Viterbi decoder,
+  `det_a` (from `dc_block` too), `fft64`, `ltf_corr`, the latch's memory read, `rx_data`'s
+  `sigma_q` → `exp_q`.
 - **Hold** is met in both and the repair's second pass reached its margin in both (0.300
   ns with 87 and 83 buffers, no `RSZ-0064`): with the inputs' clock that pass has stopped
   short in three runs of eight (`k1`, `k2`, `m1`); eighteen runs at 0.3 in all, +0.05 to
   +0.22 ns.
 - **The cost in the whole.** Cell area after routing 8.464 → 8.621 mm² (seed 1) and
-  8.467 → 8.616 mm² (seed 2), +0.15 mm² or 1.8 %; the synthesis's area 9.479 → 9.821 mm²,
-  and with the floorplan at 40 % of that the core is 3.6 % larger (23.57 → 24.43 mm² with
-  fill). The flow's power figure (no activity given, so every node at its default rate;
+  8.467 → 8.616 mm² (seed 2), +0.157 and +0.149 mm², 1.9 and 1.8 %; the synthesis's area
+  9.479 → 9.821 mm², and with the floorplan at 40 % of that the core is 3.6 % larger
+  (23.57 → 24.43 mm² with fill). **Most of it is not the adders.** The block alone
+  accounts for 0.084 of the 0.15 mm² routed and 0.074 of the 0.342 mm² synthesised
+  (0.110 → 0.183 mm²). In the whole's synthesis report the CORDIC's new modules are
+  +0.090 mm², the other kept modules −0.010 mm² (26 `smul_alone` differ), and the
+  flattened top's own area +0.27 mm² (6.31 → 6.58 mm²) with 10 297 cells fewer: the rest
+  of the netlist was mapped anew with larger cells, as ADR 0011's context says each
+  change of RTL does. Which cells and why was not looked at. The flow's power figure (no activity given, so every node at its default rate;
   the CORDIC in use works at detection events and decisions only) 1.08 → 1.18 W and
   1.07 → 1.19 W; in `n1` → `r1` 0.053 W of the 0.096 is the clock network's and 0.041 W
   combinational, the flip-flops' unchanged. Why the clock network's figure rose by a
-  fifth with the same flip-flops was not looked at (the larger core is the only
-  difference known).
+  fifth with the same flip-flops was not looked at (the larger core and the remapped
+  netlist are the differences known).
 
-**Read together.** The first tree of which both seeds of a pair close, the second by
-nothing. The pair does not show that the change made the whole close: `n1` closed
+**Read together.** The first tree of which both seeds of a pair close setup and hold,
+the second by nothing. The pair does not show that the change made the whole close: `n1` closed
 without it by more than `r1` does, and two seeds do not order two trees. What it shows is
-that the path that failed is gone from the CORDIC (its least path now the input's, 0.75 ns
-better in seed 2), and that no block's path took its place below zero in these two
+that the path that failed is gone from the CORDIC (its least path now the input's, 0.79 ns
+better in seed 2, 0.10 ns in seed 1), and that no block's path took its place below zero in these two
 placements.
 
 **Not shown.** That the tree closes in every seed. The slow corner; sign-off. A cheaper

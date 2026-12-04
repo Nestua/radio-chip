@@ -5500,11 +5500,11 @@ each; none in the repo; all compile under the gates' lint):
 | `x_add`'s shift logical | 0 | 0 |
 | `y_add`'s shift logical | 0 | 0 |
 | `y_sub`'s shift logical | 0 | 0 |
+| `sum_alone`: a subtracted operand added (the review's run) | 6192 | 16270 |
 
-Fifteen of eighteen fail. The three that pass change no selected value: `x_add` is taken
+Fifteen of the eighteen of `cordic.sv` fail, and the module's own. The three that pass change no selected value: `x_add` is taken
 only when y > 0, and `y_add` and `y_sub` shift x, which is not negative after the half
 turn (and grows from there), so a logical shift of either is the arithmetic one.
-`sum_alone`'s own mutant is in the day's first entry (33666).
 
 **The probe.**
 - The block alone (160 MHz, typical corner, seed 1; `q0_cordic` from `src-s3` before,
@@ -5518,9 +5518,13 @@ turn (and grows from there), so a logical shift of either is the arithmetic one.
 
 **Cost.** The adders of the micro-rotations twice over. The block alone 0.115 → 0.199 mm²
 of cells (24 830 → 45 118 instances) and 33 → 61 mW in the flow's estimate; in the whole
-+0.15 mm² of cells after routing (1.8 %), the core 3.6 % larger at the floorplan's 40 %,
-and the estimate 1.08 → 1.18 W. Against ADR 0008's working target for the front
-(≤ 2.5 mm²) the 0.084 mm² is 3 %.
++0.15 mm² of cells after routing (1.8 to 1.9 %), the core 3.6 % larger at the floorplan's
+40 %, and the estimate 1.08 → 1.18 W; of the whole's figures the block accounts for
+0.084 of the 0.15 mm² routed and 0.074 of the 0.342 mm² synthesised, the rest being the
+flattened netlist mapped anew with larger cells (`silicon_probe.md`). Against ADR 0008's
+working target for the front (≤ 2.5 mm²) the 0.084 mm² is 3.4 %. The two negations pass a
+constant zero through the module's port, an adder row each (1493 µm² in synthesis against
+1630 for a subtraction); they were not on the failing path.
 
 **Not shown.** More than two seeds of the whole; the slow corner. That the whole needs
 it: seed 1 closed without. A cheaper form (the test's result registered a stage ahead,
