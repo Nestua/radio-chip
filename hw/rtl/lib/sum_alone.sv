@@ -11,7 +11,7 @@
 // (lib/sumge_alone.sv), so the caller passes only the operands it has; with NB = 0 the port
 // b is one word that nothing reads.
 // Golden model: none of its own (the callers'). Gate: the callers' (make -C hw search,
-// make -C hw search_alone; make -C hw decide for NB = 0; make -C hw det, det_y;
+// make -C hw search_alone; make -C hw decide, also for NB = 0; make -C hw det, det_y;
 // make -C hw dc_estimate, also for NB = 0 and for five operands; make -C hw rx_symbol for
 // NA = 1, NB = 2).
 

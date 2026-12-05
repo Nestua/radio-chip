@@ -2419,3 +2419,66 @@ together with `rx_decide`'s product in a module (`fx1`, `fx2`, in flight).
 **Next.** `fx1`, `fx2`. The working directories of `fw1` and `fw2` are removed; the kept
 copies are `asic-fw1_rx_all-keep`, `asic-fw2_rx_all-keep`, and those of the blocks alone
 `asic-fa0_cordic_arb-keep`, `asic-fa1_cordic_arb-keep`.
+
+## 2026-12-05 · probe · the whole with both changes (the folded CORDIC and `rx_decide`'s product by the constant in a module): both seeds fail setup in a new place, `rx_decide`'s `na`, `nb` → `pr` (−0.13, −0.11 ns), hold met (+0.17, +0.18 ns)
+
+**Runs.** `fx1_rx_all`, `fx2_rx_all` from `src-s7` (main a645609's `hw/rtl` less the
+comments and `rx_decide`'s elaboration check that the review of #129 added), seeds 1 and
+2, hold margin 0.3, `OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows cut, 8 threads
+each, 2026-12-05 06:48 UTC to 16:03 and 14:45, typical corner, the flow's own final
+report in both. The runs to compare are `fw1`, `fw2` (the entry before: the same seeds
+and settings, the sources differing in `rx_decide`'s `rhs` and a comment of
+`mul_alone.sv` only) and `sa1`, `sa2`
+(differing in the CORDIC only).
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `fw1_rx_all` (before) | 1 | +0.08 ns | +0.48 | 0 | +0.10 ns | +1.56 | 8.50 mm² | 39 277 | 1998 + 69 | 1.12 W |
+| `fx1_rx_all` | 1 | **−0.13 ns** | +0.60 | 2 | +0.17 ns | +1.54 | 8.95 mm² | 39 279 | 2407 + 107 | 1.38 W |
+| `fw2_rx_all` (before) | 2 | +0.05 ns | +0.37 | 0 | +0.16 ns | +1.55 | 8.51 mm² | 39 277 | 1930 + 77 | 1.11 W |
+| `fx2_rx_all` | 2 | **−0.11 ns** | +0.81 | 1 | +0.18 ns | +1.52 | 8.53 mm² | 39 279 | 1740 + 104 | 1.12 W |
+
+- **The failing paths** are of one expression, `pr_re <= wn_rr + wn_ii` and
+  `pr_im <= wn_ir − wn_ri` in `rx_decide`: the four products of na · conj(nb) are modules
+  (`smul_alone`) and the add behind each pair was in the block's body. `fx1`: `nb_im` →
+  `pr_im` −0.13 ns (39 pins, 6.11 ns) and → `pr_re` −0.06 ns; `fx2`: `na_re` → `pr_im`
+  −0.11 ns (39 pins). The next paths are +0.10 and +0.11 ns, of the same expression, and
+  then the Viterbi decoder's `bm_pm` → `path` (+0.15, +0.20 ns).
+- **The same expression in the six runs before** (the timing analysis run again on the
+  kept results, the worst path into the 50 flip-flops of `pr_re`, `pr_im`): +0.52 and
+  +0.42 ns in `r1`, `r2`, +0.38 and +0.44 ns in `sa1`, `sa2`, +0.47 and +0.39 ns in
+  `fw1`, `fw2`. Its RTL is the same in all eight; `fx1` and `fx2` have it 0.5 ns worse
+  than any of them. ADR 0011, decision 1 leaves such an add in the body "once the
+  products are modules" until the probe shows it failing; it is the third to fail so
+  (`dc_estimate`'s `pe`, 2026-11-30, in that ADR's amendment; `det_a`'s first stage,
+  2026-12-04).
+- **What was changed and held**: the units of the folded CORDIC +0.46 and +0.55 ns (the
+  worst path into the 124 flip-flops of `u_a`, `u_b`; +0.49 and +0.55 ns in `fw1`,
+  `fw2`), `res_energy` → `rhs` +0.44 and +0.39 ns (+0.60, +0.65 in `sa1`, `sa2` with the
+  module; +0.49, +0.50 in `fw1`, `fw2` without it). The module has bought `rhs` nothing
+  that these four runs can show.
+- **Hold** is met and the repair's second pass reached its margin in both (0.301 ns with
+  107 and 104 buffers).
+- **`fx1`'s area and power**: 8.95 mm² and 1.38 W where the other three runs of the
+  folded tree have 8.50 to 8.53 mm² and 1.11 to 1.12 W. The area by stage: the placement
+  ends at 8.09 mm² as `fx2`'s (8.08) and the stage of the clock tree and its timing
+  repair ends at 8.93 mm² (8.50 in `fx2`, 8.47 in `fw1`): 0.4 mm² more of that stage's
+  cells. Which cells was not looked at.
+
+**Read together.** The first tree with both changes fails in both seeds, on an expression
+neither change touched and that six earlier runs had at +0.38 ns or better: the flattened
+netlist is mapped anew with each tree, and an add left in a block's body behind products
+is not safe by having closed before. The fix is the rule's: the two sums as modules
+(`docs/gates/rx_front.md`, this date).
+
+**The ports' clock.** `rx_all.sh` gives 2.0 ns to `OUT_CLOCK_LATENCY` and
+`IN_CLOCK_LATENCY` by default from this date (the founder; PR #130); an empty value is
+the port's ideal edge. These runs and the next were given both by hand.
+
+**Not shown.** The slow corner; sign-off. Why `fx1`'s repair took 0.4 mm².
+
+**Next.** `gx1`, `gx2` from `src-s8` (main 27ffc3d's `hw/rtl` with the two sums in
+modules), seeds 1 and 2, started 16:31 UTC. The working directories of `fx1` and `fx2`
+are removed (the founder's standing permission of this date for a run's working
+directory once its copy is kept); the kept copies are `asic-fx1_rx_all-keep`,
+`asic-fx2_rx_all-keep`.

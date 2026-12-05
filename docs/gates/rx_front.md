@@ -5782,3 +5782,27 @@ band of about one part in the constant; that is a search in `rvec`, not tried he
 w = 12 (462 cycles of 460) and a start delay of 19 samples being late for `rx_handoff`
 (155 needed, 153 given) are accepted as they are, with no change to the design: the fold
 is 4 (ADR 0008) and the start delay 20.
+
+## 2026-12-05 · G3 · `rx_decide`: the sum and the difference behind the four products of na · conj(nb) as modules; no change of function or latency
+
+For the silicon probe (`silicon_probe.md`, this date, `fx1`, `fx2`: `na`, `nb` → `pr`
+missed 160 MHz by 0.13 and 0.11 ns in the two seeds of the receiver whole). `pr_re` and
+`pr_im` are registered from two instances of `sum_alone` (W = `PR_W`; NA = 2, NB = 0 for
+the sum and NA = 1, NB = 1 for the difference), where the two adds were expressions
+behind the `smul_alone` products. The same shape as `det_a`'s first stage (2026-12-04).
+No change of model, schedule or vectors.
+
+**Gates** (working tree on 27ffc3d plus this change): `make -C hw lint` clean;
+`decide` (18 runs), `decide_t1` (4), `front` (18): 0 mismatches each.
+
+**Mutants** (each on a private copy of `hw/`, `make -C hw decide`; mismatches of the
+first failing run, R = 8, D = 4, W = 12). All six fail: the sum made a difference (585);
+the difference's operands exchanged (936); the difference made a sum (421); `wn_ii`
+extended as unsigned (456); `wn_ri` extended as unsigned (498); `pr_re` one more (160).
+Four first forms failed lint only (an unused signal) and are not counted; three were run
+again in a form that compiles, above, and the fourth (`pr_im` from the sum) was not.
+In `sum_alone` itself (ADR 0011, decision 3), the same gate: `b` added where it is
+subtracted (6311, the first of them an event of the detector, whose sums are the same
+module); one more where NA = 2 (634).
+
+**Not shown here:** the timing; `gx1`, `gx2` are in flight (`silicon_probe.md`).

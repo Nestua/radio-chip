@@ -232,6 +232,15 @@ module rx_decide
     smul_alone #(.AW(E), .BW(E)) u_n_ii (.a(na_im), .b(nb_im), .y(wn_ii));
     smul_alone #(.AW(E), .BW(E)) u_n_ir (.a(na_im), .b(nb_re), .y(wn_ir));
     smul_alone #(.AW(E), .BW(E)) u_n_ri (.a(na_re), .b(nb_im), .y(wn_ri));
+    // The sum and the difference of each pair are modules too (lib/sum_alone.sv, ADR 0011):
+    // behind the products they are the cycle's second carry chain, and as expressions here
+    // both seeds of the receiver whole failed in them (docs/gates/silicon_probe.md,
+    // 2026-12-05, fx1 and fx2).
+    logic [PR_W-1:0] pr_re_n, pr_im_n;
+    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_pr_re
+        (.a({PR_W'(wn_rr), PR_W'(wn_ii)}), .b('0), .y(pr_re_n));
+    sum_alone #(.W(PR_W), .NA(1), .NB(1)) u_pr_im
+        (.a(PR_W'(wn_ir)), .b(PR_W'(wn_ri)), .y(pr_im_n));
     logic signed [S_W-1:0] cc_re, cc_im, cf_re, cf_im;
     logic                  rq_fine, got_coarse, got_fine;
 
@@ -348,8 +357,8 @@ module rx_decide
             nb_im <= eb_im;
         end
         // v0·conj(v1)
-        pr_re <= PR_W'(wn_rr) + PR_W'(wn_ii);
-        pr_im <= PR_W'(wn_ir) - PR_W'(wn_ri);
+        pr_re <= $signed(pr_re_n);
+        pr_im <= $signed(pr_im_n);
         n_fine <= d_f1;
         p_fine <= n_fine;
         // -- the tail's registers
