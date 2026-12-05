@@ -5720,3 +5720,65 @@ table in a lint-clean form.
 
 **Not shown.** The contract at the latch gate's R = 5 and 6 by a check (20 and 24
 clocks an event there; the elaboration check is for the front's R ≥ 8). The slow corner.
+
+## 2026-12-05 · G3 · `decide`: resets aimed at the schedule's flags; the two reset lines the gate did not bite, it bites
+
+Closes the open point of 2026-12-01 (the review before PR #115): with either of
+`rx_decide`'s reset lines `{m_co, m_f0, m_f1, m_last, ro_mv} <= '0` and
+`{d_co, …, p_last, ro_dv} <= '0` deleted, `make -C hw decide` passed every build. No RTL,
+model or vector change; `hw/tb/tb_decide.cpp` only.
+
+**What the bench does now.** Before each of the first three segments with a full decision
+(`reset_at_flags`): the segment is run once without a check to take the cycles of the two
+grants of the CORDIC after the first strobe, then run again 22 times, each stopped and
+reset (one clock) at one of the eleven cycles from nine before a grant to one after it,
+for the coarse sum's grant and the fine sum's. With no wait at the CORDIC the last read's
+flags are set four (`m_*`), three (`d_*`), two (`n_*`) and one (`p_*`) cycles before the
+grant; the other cycles of `m_co` and the rest (the reads before the last) are not swept.
+After these resets and the older ones in flight (30 clocks) and after the reset that ends
+a segment (60), no output may show and now also no grant of the CORDIC and no start of
+the rotation (`cq_granted`, `rot_start` of `decide_chain`): a flag of the pipeline behind
+the last read of a sum, left set by the reset, asks the CORDIC four cycles later with no
+decision in flight. The one-clock reset before a compared run has no such check. The
+run's line counts them ("66 resets at the flags" a run) and a run with any other count
+is refused.
+
+**Gate** (working tree on a645609 plus this change): `make -C hw decide`, 18 runs
+(6 builds × R = 8, 11, 16), 0 mismatches each, 66 resets at the flags in each.
+
+**Mutants** (each on a private copy of `hw/`, `make -C hw decide`; the counts are of the
+first failing run, R = 8, D = 4, W = 12):
+
+| the reset left out of | result |
+|---|---|
+| the whole first line (`m_*`, `ro_mv`) | fails, 6 mismatches: a grant after the reset at 111 and 287 cycles after the strobe, in each of the three segments |
+| the whole second line (`d_*`, `n_*`, `p_*`, `ro_dv`) | fails, 19: resets at 112 to 114 and 288 to 290 in the three segments, 18; the last was not printed (the bench prints 16) |
+| `p_v`, `p_last` | fails, 7: resets at 114 and 290, 6, and one of the older resets in flight (`frame_hot_-3dBFS`, sample 724), which the grant now counted after a reset catches |
+| `m_last` alone | passes |
+| `d_last`, `n_last`, `p_last` | passes |
+| `m_co`, `m_f0`, `m_f1` | passes |
+| `ro_mv` alone | passes |
+| `ro_dv` alone | passes |
+
+The five that pass are read as without effect on the valids, the requests and a
+delivered result, by the RTL and the independent review's reading of it, not by a proof.
+The sums' ports do move after such a reset, with no valid beside them. A `last` flag acts
+only beside its valid, which the reset clears. A valid without its `last` adds one
+product to `cc` or `cf`. A stale rotation word advances the NCO's phase, shifts
+`ltf_corr1`'s window, adds a term to the energy and its count, and where the count stands
+at a correlated word it starts one correlation (`oc`, a word of `c1` or a term of the
+confirmation and the coherence). The next strobe clears all of these (its branch in
+`rx_decide`, and the phase), and the window is flushed by the samples before the first
+correlated one; no strobe can come within the few cycles a stale flag lives. The whole
+first line bites at one cycle of the eleven, the one in which the last read's `m_co` and
+`m_last` are both set. The RTL keeps every flag in its reset.
+
+**Not done.** The other hole of this date's first entry stays open: no vector of `decide`
+or `front` bites the last bit of `LTF_TAP_ENERGY`. A vector for it needs a decision whose
+2·confirmation (or coherence) is within one energy of the constant times the energy, a
+band of about one part in the constant; that is a search in `rvec`, not tried here.
+
+**The founder, 2026-12-05, on two notes of 2026-12-01:** a fold of 8 no longer fitting at
+w = 12 (462 cycles of 460) and a start delay of 19 samples being late for `rx_handoff`
+(155 needed, 153 given) are accepted as they are, with no change to the design: the fold
+is 4 (ADR 0008) and the start delay 20.
