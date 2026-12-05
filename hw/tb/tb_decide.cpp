@@ -23,7 +23,11 @@
 // 13th (idle inputs carry garbage); D flush samples follow a segment. Before each segment the
 // chain is reset four times in the middle of a decision or at its delivery (the segment up to
 // its first acceptance and up to 71 samples and 7 clocks more, a one-clock reset): nothing
-// may come out after it, and nothing of it may reach the run that follows. The RTL's own checks ($error) abort the run. Exit code 0 = passed.
+// may come out after it, and nothing of it may reach the run that follows. Before each of
+// the first three segments with a full decision the chain is also reset in each of the eleven
+// cycles around each grant of the CORDIC (reset_at_flags): nothing may come out and nothing
+// may be asked of the CORDIC after it. The RTL's own checks ($error) abort the run. Exit
+// code 0 = passed.
 
 #include <cstdint>
 #include <cstdio>
@@ -98,6 +102,12 @@ struct Gate {
     std::vector<char> decided;         // per sample: dec_valid seen for the acceptance there
     bool junk = false, quiet = false;
     long after_reset = 0;
+    // The resets aimed at the schedule's flags (reset_at_flags).
+    long strobe_at = -1;               // the first strobe of a junk run
+    std::vector<long> grants_at;       // its grants of the CORDIC, cycles after that strobe
+    long halt_off = -1;                // stop a junk run that many cycles after its strobe
+    bool halted = false;
+    long flag_resets = 0, flag_segments = 0;
 
     void fail(const char* what, size_t idx, long long r, long long g) {
         if (mismatches < 16)
@@ -121,7 +131,16 @@ struct Gate {
         dut.eval();
         ++cycle;
         if (quiet || junk) {
-            if (quiet) after_reset += dut.acc_valid + dut.res_valid + dut.dec_valid + dut.acquired;
+            // After a reset nothing comes out, and nothing is asked of the CORDIC either: a
+            // flag of the schedule left set by the reset asks four cycles later.
+            if (quiet)
+                after_reset += dut.acc_valid + dut.res_valid + dut.dec_valid + dut.acquired + dut.cq_granted +
+                               dut.rot_start;
+            if (junk) {
+                if (strobe_at < 0 && dut.acc_valid) strobe_at = cycle;
+                if (strobe_at >= 0 && dut.cq_granted) grants_at.push_back(cycle - strobe_at);
+                if (strobe_at >= 0 && halt_off >= 0 && cycle - strobe_at == halt_off) halted = true;
+            }
             return;
         }
         const size_t n = seg->s.size();
@@ -231,7 +250,61 @@ struct Gate {
         int idle = R - 1;
         if (k % 5 == 4) idle += 1;
         if (k % 13 == 12) idle += 2;
-        for (int i = 0; i < idle; ++i) tick();
+        for (int i = 0; i < idle && !halted; ++i) tick();
+    }
+
+    // The segment from a reset to its sample `upto`, nothing compared; with `halt` not
+    // negative, only to that many cycles after the first strobe. Returns whether it stopped
+    // there.
+    bool junk_run(const Segment& s, size_t upto, long halt) {
+        junk = true;
+        reset(1);
+        fed.clear();
+        strobe_at = -1;
+        grants_at.clear();
+        halt_off = halt;
+        halted = false;
+        for (size_t k = 0; k <= upto && !halted; ++k) feed(s.s[k].xr, s.s[k].xi, k);
+        junk = false;
+        halt_off = -1;
+        const bool stopped = halted;
+        halted = false;
+        return stopped;
+    }
+
+    // A reset in each of the ten cycles up to a grant of the CORDIC and the one after it, for
+    // the coarse sum's request and the fine sum's: the cycles in which the flags that follow
+    // the last read of a sum down the pipeline (what the memory shows, what its registers
+    // show, the product's and the sum's valid) are set one after another. A flag the reset
+    // leaves set asks the CORDIC with no decision in flight. The grants' cycles are taken
+    // from a run of the same samples without the reset.
+    void reset_at_flags(const Segment& s) {
+        size_t a = 0;
+        while (a < s.s.size() && s.s[a].acc < 0) ++a;
+        const size_t upto = a + D + 3 + 71;
+        if (upto >= s.s.size()) return;
+        junk_run(s, upto, -1);
+        const std::vector<long> grants = grants_at;
+        if (grants.size() < 2) return;
+        ++flag_segments;
+        for (int which = 0; which < 2; ++which) {
+            for (long off = grants[which] - 9; off <= grants[which] + 1; ++off) {
+                if (!junk_run(s, upto, off)) {
+                    fail("the run did not reach the reset's cycle", a, off, 0);
+                    continue;
+                }
+                ++flag_resets;
+                quiet = true;
+                reset(1);
+                for (int i = 0; i < 30; ++i) tick();
+                quiet = false;
+                if (after_reset != 0) {
+                    fail("outputs or a request of the CORDIC after a reset at the flags, cycles after the strobe", a,
+                         off, after_reset);
+                    after_reset = 0;
+                }
+            }
+        }
     }
 
     void reset(int clocks) {
@@ -264,7 +337,7 @@ struct Gate {
         for (int i = 0; i < 30; ++i) tick();
         quiet = false;
         if (after_reset != 0) {
-            fail("outputs after a reset in flight", upto, after_reset, 0);
+            fail("outputs or a request of the CORDIC after a reset in flight", upto, after_reset, 0);
             after_reset = 0;
         }
     }
@@ -272,6 +345,7 @@ struct Gate {
     void run(const Segment& s) {
         seg = &s;
         for (int k = 0; k < 4; ++k) reset_in_flight(s);
+        if (flag_segments < 3) reset_at_flags(s);
         junk = true;
         reset(1);
         junk = false;
@@ -390,12 +464,12 @@ int main(int argc, char** argv) {
     std::printf("decide G3 (R = %d, D = %d, W = %d): %ld segments, %ld samples, %ld acceptances, %ld results "
                 "(%ld with sums, %ld with the fine sum, %ld held to the schedule's cycle, %ld grants and rotation "
                 "starts held), %ld decisions "
-                "delivered, %ld acquisitions, %ld resets in flight, %ld mismatches\n",
+                "delivered, %ld acquisitions, %ld resets in flight, %ld resets at the flags, %ld mismatches\n",
                 g.R, g.D, g.W, run_segments, samples, g.accs, g.results, g.summed, g.fines, g.timed, g.stages, g.decs,
-                g.acqs, g.in_flight_resets, g.mismatches);
-    if (run_segments == 0 || g.summed == 0 || g.fines == 0 || g.acqs == 0 || g.in_flight_resets == 0 ||
+                g.acqs, g.in_flight_resets, g.flag_resets, g.mismatches);
+    if (run_segments == 0 || g.summed == 0 || g.fines == 0 || g.acqs == 0 || g.in_flight_resets == 0 || g.flag_resets != 3 * 22 ||
         (g.R == 8 && g.D == 4 && (g.timed == 0 || g.stages < 3 * g.timed))) {
-        std::cerr << "nothing compared — refusing to pass an empty gate\n";
+        std::cerr << "nothing compared, or not three segments reset at the flags — refusing to pass an empty gate\n";
         return 1;
     }
     return g.mismatches == 0 && g.accs == want_acc && g.acqs == want_acq && g.events == samples ? 0 : 1;
