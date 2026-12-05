@@ -251,7 +251,8 @@ rx_data: vectors/rx_data.txt
 		$(SRC_rx_data) tb/tb_rx_data.cpp -o sim_rx_data
 	./obj_dir/rx_data/sim_rx_data vectors/rx_data.txt +verilator+rand+reset+2
 
-# The data path's CORDIC, one micro-rotation a clock: the CORDIC's vectors, one at a time,
+# The iterative CORDIC (the data path's, and the front's two behind cordic_arb), one
+# micro-rotation a clock: the CORDIC's vectors, one at a time,
 # back to back and with gaps, drops and resets in flight.
 cordic_iter: vectors/cordic.txt
 	rm -rf obj_dir/cordic_iter && mkdir -p obj_dir/cordic_iter

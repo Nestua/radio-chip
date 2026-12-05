@@ -42,7 +42,8 @@
 // held, acq_t1 (T1 modulo HISTORY; the FFT window starts GI_LEN − W before it) and the three
 // phase words. CHECK_TIMING = 1 stops simulation when the result is not registered by then.
 //
-// The CORDIC is the front's one, behind cordic_arb (requester b): cq_req with cq_re/cq_im is
+// The CORDIC is the front's, behind cordic_arb (requester b; its requests 2·FINE_LEN − 1
+// clocks apart or more, where the arbiter's contract asks 18: checked below): cq_req with cq_re/cq_im is
 // held until cq_grant; the coarse angle comes back before the fine request is made.
 // A rejected candidate runs its whole schedule (the fine sum is made beside the rotation).
 // After a reset in the middle of a decision nothing of it is delivered (dec_valid hangs on
@@ -126,6 +127,11 @@ module rx_decide
     end
     if (LTF_TAP_ENERGY >= (1 << 20)) begin : g_bad_taps
         $error("rx_decide: the taps' energy does not fit the rule's 20 bits");
+    end
+    // The fine request follows the coarse grant by FREADS cycles, less the one a latch can
+    // hold the grant; cordic_arb's unit takes CORDIC_ITERS + 2 (ADR 0012, decision 2).
+    if (FREADS - 1 < CORDIC_ITERS + 2) begin : g_bad_gap
+        $error("rx_decide: the fine request would come before the CORDIC is back from the coarse");
     end
     if (T1_MIN + GI_LEN + L + 2 * LTF_SYMBOL_LEN + 4 * GI_LEN >= HISTORY) begin : g_bad_hist
         $error("rx_decide: the history does not reach the coarse window");

@@ -59,7 +59,7 @@
 //! cycle failed in the open flow or closed by 0.2 ns (`docs/gates/silicon_probe.md`,
 //! 2026-12-01). The energy ring, 81 words of flip-flops, keeps the one cycle.
 //!
-//! The stage counts of blocks that exist are theirs (`cordic`, `nco`, the memory; the
+//! The stage counts of blocks that exist are theirs (`cordic_arb`, `nco`, the memory; the
 //! correlator's are `ltf_corr`'s with F in place of 8). Those of blocks not yet written
 //! (the search's three, the multiplier's, the squares and comparisons) are this
 //! schedule's allowance for the RTL of steps 2 and 3, as ADR 0006's were: none has been

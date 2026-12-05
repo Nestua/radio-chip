@@ -18,7 +18,7 @@
 // changes an earlier sample's step: the order of the model is kept for any input timing that
 // meets the one contract below.
 //
-// The CORDIC is not here: the latch asks the front's one CORDIC through its arbiter
+// The CORDIC is not here: the latch asks the front's CORDIC through its arbiter
 // (cordic_arb, requester a: rq_valid with rq_re/rq_im, a pulse that is always taken) and gets
 // a_valid with a_angle, in the order of its requests.
 //

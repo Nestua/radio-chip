@@ -131,6 +131,7 @@ struct Gate {
         dut.clk = 1;
         dut.eval();
         ++cycle;
+        if (dut.a_valid || dut.b_valid) fail("a valid after the reset's edge", dut.a_valid + 2 * dut.b_valid, 0);
         dut.rst_n = 1;
         q.clear();
     }
@@ -227,8 +228,23 @@ int main(int argc, char** argv) {
     }
     if (bv) g.fail("b never granted", 0, 1);
     settle();
-    // 5. A reset with both units at work and requests at the inputs: nothing may come out,
-    //    at each phase of the units' work.
+    // 5. A reset in the cycle after one request, of a and of b in turn: the request is in
+    //    the arbiter's own register at the reset's edge and no unit has it yet. It must not
+    //    come out.
+    for (int k = 0; k < 12; ++k) {
+        if (k % 2 == 0) g.step(true, next(), false, nullptr);
+        else g.step(false, nullptr, true, next());
+        g.reset();
+        g.quiet = true;
+        g.idle(40);
+        g.quiet = false;
+        if (g.after_reset != 0) {
+            g.fail("a request before the reset came out", g.after_reset, 0);
+            g.after_reset = 0;
+        }
+    }
+    // 6. A reset with both units at work and a request of a, of b or of both at the inputs,
+    //    in turn: nothing may come out, at each phase of the units' work.
     for (int ph = 1; ph <= kGap + 1; ++ph) {
         g.step(true, next(), false, nullptr);
         g.step(false, nullptr, true, next());

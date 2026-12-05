@@ -1,8 +1,9 @@
-// CORDIC vectoring, iterative: the arithmetic of the pipelined block it replaced in the front
-// too (hw/rtl/cordic.sv until ADR 0012; the angle of re + j·im
-// in units of 2π/2^ANGLE_BITS, in [−2^(A−1), 2^(A−1)), 0 for a zero input), one micro-rotation
-// a clock on one set of registers. The data path's own CORDIC (ADR 0010, decision 1: three
-// angles a symbol, the tracker's two and the common phase). Golden model:
+// CORDIC vectoring, iterative: the angle of re + j·im in units of 2π/2^ANGLE_BITS, in
+// [−2^(A−1), 2^(A−1)), 0 for a zero input, one micro-rotation a clock on one set of
+// registers. The arithmetic is that of the pipelined block the front had until ADR 0012
+// (hw/rtl/cordic.sv, removed). The data path's own CORDIC (ADR 0010, decision 1: three
+// angles a symbol, the tracker's two and the common phase) and, two of them behind
+// cordic_arb, the front's (ADR 0012). Golden model:
 // radio_phy::rx_front_fixed::cordic_angle. Gate G3: make -C hw cordic_iter (the CORDIC's
 // vectors, hw/vectors/cordic.txt).
 //

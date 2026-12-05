@@ -1,6 +1,6 @@
 // The receiver front's top level, up to the acquisition (ADR 0006; ADR 0008, decisions 4 and
-// 6): dc_block → det_a → rx_latch → nco → ltf_corr → rx_search → rx_decide, the one CORDIC
-// shared through cordic_arb (the latch first). The decision's `acquired` clears det_a's run
+// 6): dc_block → det_a → rx_latch → nco → ltf_corr → rx_search → rx_decide, the CORDIC
+// behind cordic_arb (a unit each for the latch and the decision, the latch first; ADR 0012). The decision's `acquired` clears det_a's run
 // counter and closes the search. Golden model: radio_phy::rx_front_fixed::RxFrontFixed::push
 // (the FixedAcquisition it returns). Gate G3: make -C hw front at the pins; make -C hw decide
 // (hw/tb/decide_chain.sv, which wraps this module and looks inside) for everything between.
