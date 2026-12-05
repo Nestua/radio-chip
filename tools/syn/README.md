@@ -46,9 +46,13 @@ than once to runs that were larger, slower or later-read than the question neede
   `rx_all.sh` and `front_mem_blocks.sh` set it); 0.2 failed at a macro's pins in single
   seeds. The `.mk` files are the configs as run, with 0.2.
 - The ports' clock: `rx_all.sh` takes `OUT_CLOCK_LATENCY` and `IN_CLOCK_LATENCY` (ns), the
-  clock that whatever is beyond the outputs and the inputs has, and the whole's runs since
-  2026-12-03 give 2.0 to both. Without them the tree's 2 ns is counted against the outputs,
-  and the hold repair delayed the inputs read by 3.1 to 3.8 ns.
+  clock that whatever is beyond the outputs and the inputs has. Both are 2.0 unless given
+  (the founder, 2026-12-05; every run of the whole started since 2026-12-03 12:52 UTC was
+  given 2.0 to both), and an empty value asks for the port's ideal edge. To repeat an
+  earlier run give `IN_CLOCK_LATENCY=` (empty), and for `w1` to `w3` also
+  `OUT_CLOCK_LATENCY=`. With the ideal edge the tree's 2 ns is
+  counted against the outputs, and the hold repair delayed the inputs read by 3.1 to
+  3.8 ns. The 2.0 is an assumption about what is beyond the ports, not a measurement.
 
 ## Commands (on the build server, `/data/radio-chip`)
 

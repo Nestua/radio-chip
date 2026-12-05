@@ -24,7 +24,8 @@
 # d1 and d2 ended at the final report's check of the grid for ten ground rails so, which
 # 1 um of die decides (silicon_probe.md, 2026-12-02; pdn_check.sh beside this file).
 #
-# OUT_CLOCK_LATENCY=<ns> (optional): the outputs are required against a clock that arrives
+# OUT_CLOCK_LATENCY=<ns> (2.0 unless given; empty for the port's ideal edge): the outputs
+# are required against a clock that arrives
 # that much after the port's edge, in place of the edge itself. Whatever takes the outputs
 # is on the same tree, and with the ideal edge the launching flip-flop's clock network delay
 # (2.0 to 2.5 ns here) is counted against the output: rx_age failed by 0.03 to 0.49 ns in
@@ -32,7 +33,8 @@
 # 12-01). 2.0 is the tree's earliest leaf in w1. Before the clock tree is built the outputs
 # are that much easier than they will be.
 #
-# IN_CLOCK_LATENCY=<ns> (optional): the same for the inputs, which are then launched by a
+# IN_CLOCK_LATENCY=<ns> (2.0 unless given; empty for the ideal edge): the same for the
+# inputs, which are then launched by a
 # clock that arrives that much after the port's edge. With the ideal edge the inputs change
 # 2 ns before the clock reaches the flip-flops and the memory they go to, and the hold
 # repair delays them: seven to nine delay cells an input, 3.1 to 3.8 ns, and dc_block's
@@ -40,6 +42,11 @@
 # With 2.0 the input paths read have none to two, 0.8 ns (k1 to m2; 2026-12-04). Before the
 # clock tree is built the inputs are that much harder than they will be.
 set -euo pipefail
+# The founder, 2026-12-05: 2.0 is the default of both, as every run of the whole started
+# since 2026-12-03 12:52 UTC was given. An assumption about what is beyond the ports, not a
+# measurement. To repeat an earlier run: IN_CLOCK_LATENCY= (empty), and for w1 to w3 also
+# OUT_CLOCK_LATENCY=.
+OUT_CLOCK_LATENCY=${OUT_CLOCK_LATENCY-2.0}; IN_CLOCK_LATENCY=${IN_CLOCK_LATENCY-2.0}
 R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2"); SEED=${3:-1}
 D=$(cd "$(dirname "$0")" && pwd); M=$R/asic-${MACROS_FROM:-HL1}
 t=$R/asic-T${TAG}_rx_all
@@ -60,14 +67,14 @@ sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv
 echo 'cut_rows -halo_width_x 20.5' > "$t/rx_all/tapcell.tcl"
 echo 'export TAPCELL_TCL = /work/rx_all/tapcell.tcl' >> "$t/rx_all/config.mk"
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
-if [ -n "${OUT_CLOCK_LATENCY:-}" ]; then
+if [ -n "$OUT_CLOCK_LATENCY" ]; then
     cat >> "$t/rx_all/constraint.sdc" <<EOT
 create_clock -name clk_out -period \$clk_period
 set_clock_latency $OUT_CLOCK_LATENCY [get_clocks clk_out]
 set_output_delay [expr \$clk_period * 0.2] -clock clk_out [all_outputs]
 EOT
 fi
-if [ -n "${IN_CLOCK_LATENCY:-}" ]; then
+if [ -n "$IN_CLOCK_LATENCY" ]; then
     cat >> "$t/rx_all/constraint.sdc" <<EOT
 create_clock -name clk_in -period \$clk_period
 set_clock_latency $IN_CLOCK_LATENCY [get_clocks clk_in]
