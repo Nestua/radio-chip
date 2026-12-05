@@ -2305,3 +2305,55 @@ main b418ad8's (compared by checksum); the recipe of the blocks alone (seed 1, 1
 
 **Not shown.** Two units behind the front's arbiter, alone or in the whole (ADR 0012 was
 accepted after this run; nothing of it is in the repo yet). More than one seed; the slow corner.
+
+## 2026-12-05 · probe · the whole with `rx_decide`'s product by the constant in a module: both seeds close setup (+0.24, +0.20 ns) and hold (+0.13, +0.11 ns); the path into `rhs` +0.60 and +0.65 ns where it was +0.15 and +0.00 ns
+
+**Runs.** `sa1_rx_all`, `sa2_rx_all`: `src-s5`, which is `src-s4` (main b418ad8's `hw/`,
+a comment in `det_a.sv` apart) with this entry's commit's `rx_decide.sv`
+(`docs/gates/rx_front.md`, 2026-12-05); seeds 1 and 2, hold margin 0.3,
+`OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows cut, 2026-12-04 19:22 UTC to
+04:52 and 05:45 of the 5th, typical corner, the flow's own final report in both. The
+runs to compare are `r1`, `r2` of the third entry of 2026-12-04: the same seeds and
+settings, the sources differing in `rx_decide.sv` only. The block alone before and after
+(`t0_rx_decide`, `rh1_rx_decide`) is in `rx_front.md`.
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `r1_rx_all` (before) | 1 | +0.15 ns | +0.50 | 0 | +0.15 ns | +1.62 | 8.62 mm² | 39 882 | 2387 + 87 | 1.18 W |
+| `sa1_rx_all` | 1 | **+0.24 ns** | +0.78 | 0 | +0.13 ns | +1.44 | 8.64 mm² | 39 884 | 1984 + 75 | 1.19 W |
+| `r2_rx_all` (before) | 2 | +0.00 ns | +0.72 | 0 | +0.18 ns | +1.46 | 8.62 mm² | 39 882 | 1955 + 83 | 1.19 W |
+| `sa2_rx_all` | 2 | **+0.20 ns** | +0.54 | 0 | +0.11 ns | +1.46 | 8.52 mm² | 39 884 | 1791 + 50 | 1.12 W |
+
+- **The product in the whole** (the timing analysis run again on the kept results, the
+  worst path into any flip-flop of `rhs`): `r1` +0.15 ns and `r2` +0.00 ns, 8.02 and
+  8.46 ns of arrival; `sa1` +0.60 ns and `sa2` +0.65 ns, 7.62 and 7.60 ns, all four from
+  `res_energy`; less the launching clock's delay 5.88, 6.10 → 5.51, 5.53 ns of data
+  path, through 40 cells of logic (`r1`) and 18 with 39 `rebuffer` cells (`r2`) → 25
+  and 25. `rhs` is 51 flip-flops where it was 49: the constant's two zero bits are
+  not folded behind the kept module's port.
+- **The whole's worst paths** are now the Viterbi decoder's `bm_pm` → `path` in `sa1`
+  (+0.24 ns; `det_a`'s `p1` → `pp3` +0.28 ns beside it) and `rx_data`'s `idx_q` →
+  `rx_channel`'s `ovf` in `sa2` (+0.20 ns; `fft64`'s `nw_r` → `pim` +0.21 ns, `rx_symbol`'s
+  `cur_down` → `soft_v` +0.24 ns, `dc_block` → `det_a` +0.25 ns). One `rebuffer` cell on
+  the worst path of `sa2`, none on that of `sa1`.
+- **Hold** is met in both and the repair's second pass reached its margin in both (0.300
+  and 0.302 ns with 75 and 50 buffers, no `RSZ-0064`); the final figures, +0.13 and
+  +0.11 ns, are within the +0.05 to +0.22 ns of the runs at 0.3 before.
+- **Area.** The synthesis's area 9.821 → 9.457 mm², all of what the CORDIC's change
+  had added (9.479 → 9.821 mm²) and 0.022 mm² more gone with a change of one product: the flattened
+  netlist mapped anew, as ADR 0011's context says each change of RTL does, and this
+  time smaller. After routing 8.621 → 8.644 mm² (seed 1) and 8.616 → 8.524 mm² (seed 2);
+  the estimate of power 1.18 → 1.19 W and 1.19 → 1.12 W. Neither direction is the
+  product's own cost, which the block alone puts at 0.018 mm².
+
+**Read together.** The second tree of which both seeds close setup and hold, and the
+first with both above +0.2 ns. The path that was the worst of both runs is 0.45 and
+0.65 ns better and out of the worst listed. Two seeds do not order two trees; what the
+pair shows is that nothing took the product's place below +0.2 ns in these two
+placements.
+
+**Not shown.** That the tree closes in every seed. The slow corner; sign-off.
+
+**Next.** The front's CORDIC folded (ADR 0012), whose whole runs (`fw1`, `fw2`) are from
+the tree without this change. The working directories of `sa1` and `sa2` are removed;
+the kept copies are `asic-sa1_rx_all-keep`, `asic-sa2_rx_all-keep`.
