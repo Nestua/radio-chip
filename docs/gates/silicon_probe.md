@@ -2427,7 +2427,8 @@ comments and `rx_decide`'s elaboration check that the review of #129 added), see
 2, hold margin 0.3, `OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows cut, 8 threads
 each, 2026-12-05 06:48 UTC to 16:03 and 14:45, typical corner, the flow's own final
 report in both. The runs to compare are `fw1`, `fw2` (the entry before: the same seeds
-and settings, the sources differing in `rx_decide`'s `rhs` only) and `sa1`, `sa2`
+and settings, the sources differing in `rx_decide`'s `rhs` and a comment of
+`mul_alone.sv` only) and `sa1`, `sa2`
 (differing in the CORDIC only).
 
 | Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers | Power (estimate) |
@@ -2449,7 +2450,8 @@ and settings, the sources differing in `rx_decide`'s `rhs` only) and `sa1`, `sa2
   `fw1`, `fw2`. Its RTL is the same in all eight; `fx1` and `fx2` have it 0.5 ns worse
   than any of them. ADR 0011, decision 1 leaves such an add in the body "once the
   products are modules" until the probe shows it failing; it is the third to fail so
-  (`dc_estimate`'s `pe`, `det_a`'s first stage).
+  (`dc_estimate`'s `pe`, 2026-11-30, in that ADR's amendment; `det_a`'s first stage,
+  2026-12-04).
 - **What was changed and held**: the units of the folded CORDIC +0.46 and +0.55 ns (the
   worst path into the 124 flip-flops of `u_a`, `u_b`; +0.49 and +0.55 ns in `fw1`,
   `fw2`), `res_energy` → `rhs` +0.44 and +0.39 ns (+0.60, +0.65 in `sa1`, `sa2` with the

@@ -5801,5 +5801,8 @@ the difference's operands exchanged (936); the difference made a sum (421); `wn_
 extended as unsigned (456); `wn_ri` extended as unsigned (498); `pr_re` one more (160).
 Four first forms failed lint only (an unused signal) and are not counted; three were run
 again in a form that compiles, above, and the fourth (`pr_im` from the sum) was not.
+In `sum_alone` itself (ADR 0011, decision 3), the same gate: `b` added where it is
+subtracted (6311, the first of them an event of the detector, whose sums are the same
+module); one more where NA = 2 (634).
 
 **Not shown here:** the timing; `gx1`, `gx2` are in flight (`silicon_probe.md`).
