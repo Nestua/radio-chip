@@ -91,6 +91,32 @@ Decision 1's example of an add left in the body after products, `dc_estimate`'s 
 history: it failed in one seed of the receiver whole (2026-11-30) and went into a module
 as the decision says (`docs/gates/rx_front.md`, 2026-12-01).
 
+## Amendment, 2026-12-05: kept modules the decisions do not name
+
+Approved by the founder on this date. The rule is not changed; what came with `rx_symbol`
+(`docs/gates/rx_symbol.md`, 2026-12-01, "the demapper's folds, the issue's phase and the
+table") is of kinds decisions 1 to 3 do not describe:
+
+- **Shapes with more than a sum in them.** `lib/abssub_alone.sv` (y = |a| − b; four
+  chains of 17 bits an axis in one cycle, so decision 1 asks for modules) and
+  `lib/shclip_alone.sv` (a rounded shift, clipped and signed: a carry chain, a shifter, a
+  comparison and a negation in one cycle; `rx_symbol.md`, 2026-11-29) are two more shapes
+  of decision 3's library, whose list of names is of its date.
+- **Under the widths.** The issue's phase `c·θ` is 6 × 22 bits, under decision 1's width
+  for a product, and an instance of `smul_alone`. A kept module under the widths is
+  allowed where a measured path failed without it; the journal entry with the path and
+  its slack is the reason.
+- **A table.** `nco_table.sv` is not arithmetic and is not in `hw/rtl/lib/`. A table may
+  be kept as a module where the synthesis was seen to move the register behind it into
+  the next cycle's logic and a measured path through it failed. Seen in the netlist:
+  flip-flops named for the table's output where the low bits of the RTL's register were
+  gone, and with the kept module all of the register and none of those
+  (`docs/gates/silicon_probe.md`, 2026-12-01, `z1` and `sx1` against `sy1`).
+  `rx_handoff`'s rotator shows the same move, fails in no run and is not changed.
+
+None of these makes a new duty: decision 1 still says what must be a module, and the last
+two say what else may be one, on evidence.
+
 ## Consequences
 
 - More small instances in the RTL and a file list that names the library modules for
