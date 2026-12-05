@@ -2357,3 +2357,65 @@ placements.
 **Next.** The front's CORDIC folded (ADR 0012), whose whole runs (`fw1`, `fw2`) are from
 the tree without this change. The working directories of `sa1` and `sa2` are removed;
 the kept copies are `asic-sa1_rx_all-keep`, `asic-sa2_rx_all-keep`.
+
+## 2026-12-05 · probe · the whole with the front's CORDIC folded (ADR 0012): both seeds close setup (+0.08, +0.05 ns) and hold (+0.10, +0.16 ns); 605 flip-flops, 0.11 to 0.12 mm² of cells and 0.06 to 0.08 W of the estimate less; the arbiter alone 0.206 → 0.070 mm²
+
+**Runs.** The arbiter alone, seed 1: `fa0_cordic_arb` (`src-s4`, main b418ad8's `hw/`,
+the pipelined CORDIC) and `fa1_cordic_arb` (`src-s6`, that tree with the folded
+`cordic_arb.sv` of `docs/gates/rx_front.md`, the second entry of 2026-12-05). The whole:
+`fw1_rx_all`, `fw2_rx_all` from `src-s6`, seeds 1 and 2, hold margin 0.3,
+`OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows cut, 6 threads each, 2026-12-04
+19:57 UTC to 06:19 and 07:21 of the 5th, typical corner, the flow's own final report in
+both. The runs to compare are `r1`, `r2` (the third entry of 2026-12-04): the same seeds
+and settings, the sources differing in the CORDIC only. `src-s6` is without
+`rx_decide`'s product in a module (the entry before); the tree with both is in flight
+(`fx1`, `fx2`, `src-s7`).
+
+| Run | Cell area | Flip-flops | Between flip-flops | Hold | Power (estimate) |
+|---|---|---|---|---|---|
+| `fa0_cordic_arb` (pipelined) | 0.2056 mm² | 885 | +1.68 ns (`in_im` → `u_cordic.y`) | +0.18 ns | 63.6 mW |
+| `fa1_cordic_arb` (folded) | 0.0702 mm² | 262 | +1.40 ns (`ar` → `u_a.y`) | +0.33 ns | 11.4 mW |
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | `rx_age` | Cell area | Flip-flops | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `r1_rx_all` (before) | 1 | +0.15 ns | +0.50 | 0 | +0.15 ns | +1.62 | 8.62 mm² | 39 882 | 2387 + 87 | 1.18 W |
+| `fw1_rx_all` | 1 | **+0.08 ns** | +0.48 | 0 | +0.10 ns | +1.56 | 8.50 mm² | 39 277 | 1998 + 69 | 1.12 W |
+| `r2_rx_all` (before) | 2 | +0.00 ns | +0.72 | 0 | +0.18 ns | +1.46 | 8.62 mm² | 39 882 | 1955 + 83 | 1.19 W |
+| `fw2_rx_all` | 2 | **+0.05 ns** | +0.37 | 0 | +0.16 ns | +1.55 | 8.51 mm² | 39 277 | 1930 + 77 | 1.11 W |
+
+- **The folded units in the whole** (the timing analysis run again on the kept results,
+  the worst path into any of the 124 flip-flops of `u_a` and `u_b`): +0.49 ns in `fw1`
+  and +0.55 ns in `fw2`, both from the arbiter's register of b's operand into unit b's
+  `y` or `x`, the normalisation; the pipeline's least path was +0.45 and +0.49 ns in
+  `r1` and `r2`, the same step. The micro-rotation's own loop, +1.83 ns in the unit
+  alone (`ci0_cordic_iter`), is behind it; its slack in the whole was not read.
+- **The whole's worst paths**: the Viterbi decoder's `bm_pm` → `path` in `fw1` (+0.08 ns,
+  no `rebuffer` cell; the next is +0.28 ns) and `det_a`'s `p2` → `pp3` in `fw2`
+  (+0.05 ns, 7 `rebuffer` cells; `rx_symbol`'s `r5_m` → `r6_mag` +0.07 ns, the Viterbi
+  decoder +0.11 ns). Neither is of the front's CORDIC or touched by the change.
+- **`rx_decide`'s product**, the worst path of `r1` and `r2`, is at +0.49 and +0.50 ns
+  here with its RTL as it was: a third and a fourth synthesis and placement of the same
+  expression (the netlist is mapped anew with each tree),
+  0.34 and 0.50 ns better than the first two. What the module bought in `sa1` and `sa2`
+  (+0.60, +0.65 ns) is therefore less than those runs against `r1` and `r2` suggest.
+- **Hold** is met in both and the repair's second pass reached its margin in both (0.302
+  and 0.301 ns with 69 and 77 buffers, no `RSZ-0064`).
+- **What the fold saves in the whole.** 605 flip-flops (623 in the arbiter alone; where
+  the 18 are was not looked at). Cells after routing 8.621 → 8.498 mm² (seed 1) and
+  8.616 → 8.506 mm² (seed 2), −0.123 and −0.110 mm², where the arbiter alone gives
+  −0.135 mm²; the synthesis's area 9.821 → 9.375 mm², −0.446 mm², more than three times
+  the block's own, the flattened netlist mapped anew once more (the tree of the entry
+  before went 9.821 → 9.457 mm² with one product changed). The estimate of power
+  1.18 → 1.12 W and 1.19 → 1.11 W, with no activity given.
+
+**Read together.** The third tree of which both seeds close setup and hold; by less than
+the tree before (+0.24, +0.20 ns) and about as `r1`, `r2` did, on paths that are not the
+CORDIC's. The fold was not asked for timing and these runs do not show it gains any: they
+show that it costs none in two placements, and what it saves.
+
+**Not shown.** That the tree closes in every seed. The slow corner; sign-off. The fold
+together with `rx_decide`'s product in a module (`fx1`, `fx2`, in flight).
+
+**Next.** `fx1`, `fx2`. The working directories of `fw1` and `fw2` are removed; the kept
+copies are `asic-fw1_rx_all-keep`, `asic-fw2_rx_all-keep`, and those of the blocks alone
+`asic-fa0_cordic_arb-keep`, `asic-fa1_cordic_arb-keep`.

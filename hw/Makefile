@@ -16,8 +16,11 @@ VERILATOR ?= verilator
 VFLAGS    := --cc --exe --build -Wall --x-assign unique --x-initial unique lint.vlt
 RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
-VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr cordic nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data
-# `cordic_arb` and `cordic_iter` replay the CORDIC's vectors; `handoff_forced` holds the hand-off to itself.
+VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data
+# Vectors with no block of their own name: the CORDIC's, replayed by `cordic_iter` and
+# `cordic_arb` (the pipelined block they were made for went with ADR 0012).
+VEC_ONLY  := cordic
+# `handoff_forced` holds the hand-off to itself.
 BLOCKS    := ram sumge det_ge narrow cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
 # Generated SystemVerilog (rvec).
 GEN_RTL   := rtl/gen/rx_front_rom_pkg.sv
@@ -48,7 +51,6 @@ TOP_rx_octets := rx_octets
 TOP_rx_data   := rx_data
 TOP_round_sat := round_sat_bank
 TOP_ltf_corr  := ltf_corr
-TOP_cordic    := cordic
 TOP_cordic_arb := cordic_arb
 TOP_cordic_iter := cordic_iter
 TOP_nco       := nco
@@ -85,22 +87,21 @@ SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/rou
                  rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
 SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/ltf_corr.sv
-SRC_cordic    := $(GEN_RTL) rtl/lib/sum_alone.sv rtl/cordic.sv
-SRC_cordic_arb := $(GEN_RTL) rtl/lib/sum_alone.sv rtl/cordic.sv rtl/cordic_arb.sv
+SRC_cordic_arb := $(GEN_RTL) rtl/cordic_iter.sv rtl/cordic_arb.sv
 SRC_cordic_iter := $(GEN_RTL) rtl/cordic_iter.sv
 SRC_nco       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/nco.sv
 SRC_det       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/dc_block.sv rtl/det_a.sv tb/det_chain.sv
 SRC_latch     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/cordic.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv tb/latch_chain.sv
+                 rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv tb/latch_chain.sv
 SRC_search    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/cordic.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
+                 rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
                  tb/search_chain.sv
 SRC_search_alone := $(GEN_RTL) $(ALONE) rtl/lib/ram_1w1r.sv rtl/rx_search.sv
 SRC_decide   := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/cordic.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
+                 rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
                  rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
 SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
-SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic.sv rtl/cordic_arb.sv \
+SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic_iter.sv rtl/cordic_arb.sv \
                  rtl/nco.sv rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv tb/decide_alone.sv
 SRC_dc_estimate := $(GEN_RTL) $(ALONE) rtl/dc_estimate.sv
 SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/rx_handoff.sv \
@@ -115,7 +116,7 @@ lint:
 	$(foreach b,$(BLOCKS),$(VERILATOR) --lint-only -Wall lint.vlt --top-module $(TOP_$(b)) $(SRC_$(b)) &&) true
 
 vectors:
-	cd .. && for b in $(VEC_BLOCKS); do $(RVEC) $$b > hw/vectors/$$b.txt || exit 1; done
+	cd .. && for b in $(VEC_BLOCKS) $(VEC_ONLY); do $(RVEC) $$b > hw/vectors/$$b.txt || exit 1; done
 	cd .. && mkdir -p hw/rtl/gen && $(RVEC) rx-front-rom > hw/$(GEN_RTL)
 	cd .. && $(RVEC) fft64-rom > hw/$(GEN_FFT)
 	cd .. && $(RVEC) rx-channel-pkg > hw/$(GEN_CHAN)
@@ -213,12 +214,6 @@ ltf_corr: vectors/ltf_corr.txt
 		$(SRC_ltf_corr) tb/tb_ltf_corr.cpp -o sim_ltf_corr
 	./obj_dir/ltf_corr/sim_ltf_corr vectors/ltf_corr.txt +verilator+rand+reset+2
 
-cordic: vectors/cordic.txt
-	rm -rf obj_dir/cordic && mkdir -p obj_dir/cordic
-	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/cordic --top-module cordic \
-		$(SRC_cordic) tb/tb_cordic.cpp -o sim_cordic
-	./obj_dir/cordic/sim_cordic vectors/cordic.txt
-
 # The tracker with the shared CORDIC and divider: every θ and window move against
 # FixedTracking::{step, move_window}, their edges, the other requesters' answers, drops.
 rx_track: vectors/rx_track.txt
@@ -256,7 +251,8 @@ rx_data: vectors/rx_data.txt
 		$(SRC_rx_data) tb/tb_rx_data.cpp -o sim_rx_data
 	./obj_dir/rx_data/sim_rx_data vectors/rx_data.txt +verilator+rand+reset+2
 
-# The data path's CORDIC, one micro-rotation a clock: the CORDIC's vectors, one at a time,
+# The iterative CORDIC (the data path's, and the front's two behind cordic_arb), one
+# micro-rotation a clock: the CORDIC's vectors, one at a time,
 # back to back and with gaps, drops and resets in flight.
 cordic_iter: vectors/cordic.txt
 	rm -rf obj_dir/cordic_iter && mkdir -p obj_dir/cordic_iter

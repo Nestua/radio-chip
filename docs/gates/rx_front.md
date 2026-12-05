@@ -5634,3 +5634,89 @@ at it).
 table above); a decision at its threshold, from `rvec`, would. Whether the rotator's
 output can make a window of 256 components at −2048 was not worked out; if it cannot,
 the energy's top bit is dead and the mutant equivalent.
+
+## 2026-12-05 · G3 · `cordic_arb`: an iterative unit a requester (ADR 0012); the pipelined `cordic` and its gate removed; the arbiter's gate on the new contract
+
+**Why.** ADR 0012 (accepted 2026-12-04): the front's CORDIC, a pipeline of 16
+micro-rotations behind an arbiter, becomes two `cordic_iter` units, one a requester, with
+the arbiter's ports, its rule and every cycle of the schedule as they are.
+
+**The gate first.** `hw/tb/tb_cordic_arb.cpp` rewritten to the ADR's contract (a
+requester's taken requests 18 clocks apart or more; it asked back to back, which the
+pipeline took and a folded unit does not): a alone at exactly 18 and at random spacing,
+b alone, b at every offset 0 to 20 from a, both at random for 40 000 cycles, a reset in
+the cycle after one request (of a, of b, in turn), a reset at each phase with both units
+at work and a request of a, of b or of both at the inputs in turn, and the cycles after
+it; no valid may follow a reset's edge. Run on main's pipelined block (a private copy of
+main 0ac26b9's `hw/` with this bench, `make -C hw cordic_arb`; ADR 0012, decision 5):
+`cordic_arb G3: 2951 angles for the latch, 3038 for the decision, 124 cycles with both
+asking, 0 mismatches`.
+
+**The change** (this entry's commit). `hw/rtl/cordic_arb.sv`: a register of the request
+and its operands a requester, a `cordic_iter` behind each (`drop` tied low),
+`b_grant = b_req && !a_req` kept, `angle` from the unit whose valid is up; an
+elaboration check that the latch's spacing holds the contract
+(DET_RUN · 8 ≥ CORDIC_ITERS + 2), and one in `rx_decide.sv` for the decision's
+(2·FINE_LEN − 1 ≥ CORDIC_ITERS + 2: 175 clocks against 18). `hw/rtl/cordic.sv`, `hw/tb/tb_cordic.cpp` and the gate
+`cordic` are removed; the vectors `cordic.txt` stay, `cordic_iter`'s gate reading them
+(`VEC_ONLY` in the Makefile). The probe's scripts list `cordic_iter.sv` in its place.
+
+**G3.** On the committed vectors, none regenerated: `make -C hw cordic_arb`, the line
+above, the same counts as on the pipelined block; `make -C hw cordic_iter`:
+`cordic_iter G3: 6196 cases, 6073 outputs, 123 aborted, 2066 back to back, 0
+mismatches`; `make -C hw` whole, every line `0 mismatches` (`latch`, `search`, `decide`,
+`decide_t1`, `front`, `handoff` among them, the result lines main's own);
+`make -C hw lint` clean; `scripts/check.sh` green.
+
+**Mutants** (private copies of `hw/`, `rtl/cordic_arb.sv` edited, four gates each; none
+in the repo; a count is of the first run that fails; "stops" is a check in the RTL that
+ends the simulation, named below):
+
+| Mutant | `cordic_arb` | `latch` | `decide` | `front` |
+|---|---|---|---|---|
+| a's valid a cycle late | 13029 | stops (L) | 24 | stops (L) |
+| the grant rule dropped (grant and take) | 405 | 0 | 6 | 0 |
+| b taken under a, the grant as it was | stops (I) | 0 | stops (I) | stops (I) |
+| unit a not reset | stops (I) | 18711 | 0 | 0 |
+| unit b not reset | stops (I) | stops (I) | 0 | stops (I) |
+| the angles exchanged at the port | 5838 | 20570 | 504 | 75 |
+| the valids exchanged | 11827 | stops (L) | stops (L) | stops (L) |
+| `b_grant` without a | 139 | 0 | fails (the grant's cycle) | stops (D) |
+| `angle` always a's | 2956 | 0 | 361 | 237 |
+| a's real part from b | 2609 | 20475 | 469 | 58 |
+| b's imaginary part from a | 2701 | 0 | 394 | 125 |
+| a request in the reset cycle taken (a) | stops (I) | 0 | 0 | 0 |
+| a request in the reset cycle taken (b) | stops (I) | 0 | 0 | 0 |
+| `av` held through the reset (the review's) | 6 | not run | not run | not run |
+| `bv` held through the reset | fails (cycle 74) | not run | not run | not run |
+
+(I) `cordic_iter`'s "an input while busy"; (L) `rx_latch`'s "the latch … is not back
+before its emission"; (D) `rx_decide`'s "the result is not registered at its sample".
+All fifteen fail the arbiter's gate. Five of the first thirteen stop at the unit's own
+check of its contract, a simulation check and not the bench's; with that check taken
+out of `cordic_iter.sv` the same five fail by the bench's comparison (372, 44, 841, 23
+and 43 mismatches, in the table's order). `latch` stopping at (I) for "unit b not
+reset" is the unit's random state at power-up, b never asking in that gate. **The bench
+had two holes that mutants found**: "a request in the reset cycle taken (b)" passed its
+first form, every reset in it having both sides asking (resets with one side asking
+alone closed it), and the review before the PR found that "`av` held through the
+reset" passed the second, a's request never being in the arbiter's register at a
+reset's edge (the reset in the cycle after one request closed it; the table's last two
+rows are on the bench as committed). The mux's priority reversed is equivalent: the
+valids never coincide. Three of the first forms (`angle` always
+a's and the two operand exchanges) did not compile under the gate's lint and are in the
+table in a lint-clean form.
+
+**The probe.**
+- The arbiter alone (160 MHz, typical corner, seed 1): pipelined (`fa0_cordic_arb`,
+  `src-s4`) 0.2056 mm² of cells, 885 flip-flops, +1.68 ns between flip-flops, hold
+  +0.18 ns, 64 mW in the flow's estimate; folded (`fa1_cordic_arb`, `src-s6`)
+  0.0702 mm², 262 flip-flops, +1.40 ns (`ar` → `u_a.y`, the normalisation of the
+  operand, as before), hold +0.33 ns, 11 mW. 0.135 mm² and 623 flip-flops less, where
+  the ADR counted 0.136 mm² and 625. (`fa1` ran from the tree four minutes before its
+  two files were copied to `src-s6` again; the copy before differed from the committed
+  `cordic_iter.sv` in the header's comment only, by the review's comparison.)
+- In the receiver whole: `silicon_probe.md`, 2026-12-05.
+
+**Not shown.** The contract at the latch gate's R = 5 and 6 by a check (20 and 24
+clocks an event there; the elaboration check is for the front's R ≥ 8). The slow corner.

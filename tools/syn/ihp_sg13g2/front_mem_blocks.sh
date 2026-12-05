@@ -54,5 +54,5 @@ want() { case " ${ONLY:-rx_latch rx_search rx_decide rx_front} " in *" $1 "*) re
 want rx_latch  && mk rx_latch  rx_latch.sv
 want rx_search && mk rx_search rx_search.sv
 want rx_decide && mk rx_decide nco.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv
-want rx_front  && mk rx_front  dc_block.sv det_a.sv cordic.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv rx_front.sv
+want rx_front  && mk rx_front  dc_block.sv det_a.sv cordic_iter.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv rx_front.sv
 date +%H:%M

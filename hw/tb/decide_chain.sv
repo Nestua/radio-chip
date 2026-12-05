@@ -1,6 +1,6 @@
 // Test wrapper for gate G3 `decide` (make -C hw decide): the receiver front's top level
 // (hw/rtl/rx_front.sv: dc_block → det_a → rx_latch → nco → ltf_corr → rx_search → rx_decide,
-// the CORDIC shared through cordic_arb, the loop closed) with the gate's probes brought out
+// the CORDIC behind cordic_arb, the loop closed) with the gate's probes brought out
 // of it. Nothing comes from the vectors but the ADC samples. Not synthesised.
 
 `default_nettype none

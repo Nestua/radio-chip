@@ -59,7 +59,7 @@
 //! cycle failed in the open flow or closed by 0.2 ns (`docs/gates/silicon_probe.md`,
 //! 2026-12-01). The energy ring, 81 words of flip-flops, keeps the one cycle.
 //!
-//! The stage counts of blocks that exist are theirs (`cordic`, `nco`, the memory; the
+//! The stage counts of blocks that exist are theirs (`cordic_arb`, `nco`, the memory; the
 //! correlator's are `ltf_corr`'s with F in place of 8). Those of blocks not yet written
 //! (the search's three, the multiplier's, the squares and comparisons) are this
 //! schedule's allowance for the RTL of steps 2 and 3, as ADR 0006's were: none has been
@@ -86,7 +86,8 @@ const HIST: usize = MEM + 1;
 const MAC: usize = 3;
 /// The register between the CORDIC's arbiter and its input.
 const ARB: usize = 1;
-/// The CORDIC of `hw/rtl/cordic.sv`: the angle 18 cycles after the input's cycle.
+/// The CORDIC behind `hw/rtl/cordic_arb.sv` (a `cordic_iter` unit a requester, ADR 0012):
+/// the angle 18 cycles after the input's cycle.
 const CORDIC: usize = 18;
 /// The NCO of `hw/rtl/nco.sv`: the rotated sample 4 cycles after its input's cycle.
 const NCO: usize = 4;
