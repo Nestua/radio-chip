@@ -5561,3 +5561,76 @@ not take; under ADR 0012 the gate is rewritten first and run on the present bloc
 
 **Not shown.** Anything about the prototype beyond these vectors: no mutants, no flow, no
 gate of its own. It is evidence for the ADR, not a block.
+
+## 2026-12-05 · G3 · `rx_decide`: the energy's product by the constant as a module; no change of function or latency
+
+**Why.** `res_energy` → `rhs`, the product E_L·energy of the decision's threshold, was the
+worst path of the receiver whole in both runs of the tree before (`r1` +0.15 ns, `r2`
++0.0008 ns behind 39 buffers of the timing repair; `silicon_probe.md`, the third entry of
+2026-12-04). ADR 0011 exempts a product by a constant, so the rule did not ask for this;
+the probe's two runs do.
+
+**The change** (`hw/rtl/rx_decide.sv`, and a line of `lib/mul_alone.sv`'s header; this
+entry's commit). The product in
+`mul_alone #(.AW(N_W), .BW(20))`, the constant `LTF_TAP_ENERGY` (507 834) passed through
+the module's port as 20 bits; `rhs` takes the module's output. No register added or
+moved. Behind the kept module's port the constant is not folded: `rhs` has 51 flip-flops
+where it had 49 (the constant's bit 0 and bit 19 are zero, and two bits of the product
+were constant with them).
+
+**G3.** On the committed vectors, which were not regenerated (the three gates run on a
+private copy with the same `rx_decide.sv`, and again within `scripts/check.sh` on this
+tree): `make -C hw decide` (18
+runs over R, D and W, each `0 mismatches`; that of R = 11, D = 5, W = 12: `18 segments,
+26312 samples, 74 acceptances, 71 results`), `make -C hw decide_t1` (four widths, `240
+candidates, 240 results`, 0 mismatches each) and `make -C hw front` (`front G3 (R = 8,
+D = 5, W = 12): 3 segments, 78810 samples (the longest 69480), 82 acquisitions (1 with
+the window a lap before T1), 12 resets in flight, 0 mismatches`, and the same for R = 11
+and 16). `make -C hw lint` clean; `scripts/check.sh` green.
+
+**Mutants** (private copies of `hw/`, the three gates each; none in the repo; the count
+is of the first run that fails, the gate stopping there; `decide_t1` bites none of them:
+it holds `rx_decide` but does not compare `acquired`):
+
+| Mutant | `decide` | `front` |
+|---|---|---|
+| `rhs` from the energy a cycle early (`en_next`) | 1 | 0 |
+| the constant one more | **0** | **0** |
+| the constant one less | **0** | **0** |
+| the constant's top set bit dropped | 98 | 2 |
+| the energy's top bit dropped | **0** | **0** |
+| the product halved | 1529 | 12 |
+| the product doubled | 98 | 2 |
+| `lib/mul_alone.sv`: the sum in place of the product (ADR 0011, decision 3) | 6225 | 140 |
+
+Five of eight fail, the first by one mismatch in `decide` and not in `front`. **The three
+that pass are older than this change**: the module computes the product the expression did, so the same three edits
+of the expression are the same three functions (argued, not run). No
+committed decision's outcome changes when the threshold moves by one energy (about 2⁻¹⁹
+of it): a hole of the vectors. The energy's top bit is next to equivalent: the energy is
+at most 2³⁰ (the block's comment at the product), so bit 30 is set only when all 256
+components of the window are −2048, and the mutant then gives a threshold of zero,
+which can only turn a rejection into an acceptance.
+
+**The probe.**
+- The block alone (`front_mem_blocks.sh`, 160 MHz, typical corner, seed 1, hold margin
+  0.3): +0.34 ns before (`t0_rx_decide`, `src-s4`) and +0.42 ns after (`rh1_rx_decide`,
+  `src-s5`), the worst path `ts_re` → `qs_re` in both and the product not among the ten
+  worst of either; hold +0.18 and +0.016 ns (where the 0.016 is was not looked at; the
+whole's hold is below); to the block's outputs +1.19 → +0.71 ns; cells 1.797 → 1.815 mm², 5887 → 5889
+  flip-flops. Alone the block does not show the path: it is the whole's placement that
+  made it the worst.
+- In the receiver whole, seeds 1 and 2 (`sa1`, `sa2` against `r1`, `r2`): the worst path
+  into `rhs` +0.15, +0.00 → +0.60, +0.65 ns; the whole +0.15, +0.00 → +0.24, +0.20 ns,
+  hold +0.15, +0.18 → +0.13, +0.11 ns (`silicon_probe.md`, 2026-12-05).
+
+**Not shown.** More than two seeds of the whole; the slow corner. The constant as a
+parameter of the module (ADR 0011's amendment of 2026-12-01, as `sumge_alone`'s `KB`),
+which would keep it folded: behind the port it is a general 31 × 20 multiplier, and bit
+50 of `rhs`, zero in function, is a flip-flop (in `sa1` the worst path into `rhs` ends
+at it).
+
+**Open.** `decide`'s and `front`'s vectors do not bite the last bit of the constant (the
+table above); a decision at its threshold, from `rvec`, would. Whether the rotator's
+output can make a window of 256 components at −2048 was not worked out; if it cannot,
+the energy's top bit is dead and the mutant equivalent.
