@@ -2535,3 +2535,104 @@ seeds 1 and 2, and `rx_decide` alone
 (`pq1_rx_decide`), started 2026-12-06 01:12 UTC. The working directories of `gx1` and
 `gx2` are removed (the standing permission of 2026-12-05); the kept copies are
 `asic-gx1_rx_all-keep`, `asic-gx2_rx_all-keep`.
+
+## 2026-12-06 · probe · the whole with `rx_decide`'s products registered: both seeds fail in the products alone (−0.25, −0.33 ns) on wire, not logic; the four multipliers lie on both sides of the block's two history macros, whose pins are 460 µm apart
+
+**Runs.** `hx1_rx_all`, `hx2_rx_all` from `src-s9` (main 3cd6b6e's `hw/rtl` less a
+comment: the products of na · conj(nb) registered, #134), seeds 1 and 2, hold margin
+0.3, `OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows cut, 8 threads each,
+2026-12-06 01:12 UTC to 09:30 and 08:55, typical corner, the flow's own final report in
+both. And `rx_decide` alone from the same tree, `pq1_rx_decide` (the set-up of
+`rh1_rx_decide`, hold margin 0.2).
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | Cell area | Flip-flops | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|
+| `gx1_rx_all` (before) | 1 | −0.02 ns | +0.48 | 1 | +0.19 ns | 8.44 mm² | 39 279 | 1867 + 77 | 1.06 W |
+| `hx1_rx_all` | 1 | **−0.25 ns** | +0.28 | 5 | +0.18 ns | 8.71 mm² | 39 325 | 2557 + 1 | 1.32 W |
+| `gx2_rx_all` (before) | 2 | −0.89 ns | +0.68 | 15 | +0.15 ns | 8.73 mm² | 39 279 | 2401 + 81 | 1.26 W |
+| `hx2_rx_all` | 2 | **−0.33 ns** | +0.77 | 7 | +0.10 ns | 8.42 mm² | 39 325 | 2888 + 13 | 1.14 W |
+| `pq1_rx_decide` (alone) | as `rh1` | +0.33 ns | | 0 | +0.19 ns | 1.51 mm², 1.81 with its macros | 5935 | | |
+
+- **Alone the block closes** and the products are not among its eight worst paths (the
+  worst `ts_re` → `qs_re`, +0.33 ns; the eighth +0.61 ns).
+- **In the whole the failing endpoints are all of one product's register**: `hx1`
+  `na_re` → `pq_rr` −0.25 ns (five endpoints), `hx2` `nb_re` → `pq_ir` −0.33 ns (seven);
+  the next paths are +0.22 ns (the Viterbi decoder) and +0.07 ns (`nb_re` → `pq_rr`).
+  The 46 flip-flops more are the change's.
+- **The paths are short in cells and long in wire.** `hx2`'s has 18 pins and 6.17 ns,
+  `hx1`'s 25 pins and 6.33 ns (the timing analysis run again on the kept results, with
+  loads). In `hx2` three nets take 3.0 ns: the operand's flip-flop, a `dfrbpq_1` with
+  0.20 pF on it (0.72 ns); a `nand4_1` with one load and 0.16 pF (1.51 ns); the last
+  buffer, a `buf_1` with 0.24 pF to the product's register (0.78 ns with the wire). In
+  `hx1` the flip-flop has 0.21 pF (0.71 ns) and two cells of one load each 0.13 and
+  0.12 pF (0.83 and 0.80 ns). The two cells that took 1.72 ns of `gx2`'s path (the entry
+  before) look the same; that path was not read with its loads.
+- **Where the multipliers lie** (the kept final databases read: the ten runs of the
+  whole since the tree of `sa1`; `r1`, `r2` and earlier were not read). The block's
+  two history macros are on the right edge, back to back 20 µm apart, the lower with its
+  pins down and the upper with its pins up (`rx_all_macros.tcl`), so the two words read leave the macros 460 µm apart. A product
+  is two register stages behind them (`rq_a`, `rq_b`, then `na`, `nb`; `na` takes port
+  a's word or port b's by the pass, `nb` port b's), and the failing paths start at `na`,
+  `nb`, not at a macro. The cells of the four `smul_alone`
+  instances, by their place beside the pair:
+
+  | Run | Worst slack | below the pair | in the 20 µm between | above | beside or elsewhere |
+  |---|---|---|---|---|---|
+  | `sa1` | +0.24 ns | 0 | 0 | 5655 | 0 |
+  | `sa2` | +0.20 ns | 0 | 0 | 4298 | 1339 |
+  | `fw1` | +0.08 ns | 5627 | 0 | 0 | 0 |
+  | `fw2` | +0.05 ns | 5583 | 0 | 0 | 0 |
+  | `fx1` | −0.13 ns | 5887 | 0 | 0 | 0 |
+  | `fx2` | −0.11 ns | 5917 | 0 | 0 | 0 |
+  | `gx1` | −0.02 ns | 5609 | 58 | 0 | 63 |
+  | `gx2` | −0.89 ns | 3450 | 62 | 1337 | 1013 |
+  | `hx1` | −0.25 ns | 2377 | 78 | 3135 | 3 |
+  | `hx2` | −0.33 ns | 2746 | 20 | 2751 | 0 |
+
+  In the four runs that close, and in `fx1`, `fx2`, `gx1` that miss by 0.13 ns or less,
+  the multipliers are on one side (but for a quarter of them beside the pair in `sa2`,
+  and 58 cells in the gap in `gx1`). In `gx2`, `hx1` and `hx2` they are on both. In
+  `hx2`, by instance: `u_n_ii` wholly above, the other three each from below the pair to
+  above it (the y of `u_n_ir`'s cells 1969 to 2838 µm, the pair 2193 to 2652), and the
+  flip-flops of `na`, `nb` and `pq` on both sides as well (y 2150 to 2691, 2071 to 2774,
+  2048 to 2891); two cells of its worst path are in the gap and the next is 245 µm
+  below. In `fw2` `na` and `nb` are all below (y 1992 to 2120) with the four
+  multipliers.
+- **Hold** is met. `hx1`'s second pass of the repair stopped at 0.205 ns with one buffer
+  and the flow's warning that it could not reach the margin; `hx2`'s reached it (0.300 ns
+  with 13).
+
+**Read together.** One cause is shown and a second is a hypothesis. Shown: a product and
+a sum behind it in one cycle were 6.11 and 6.03 ns in `fx1` and `gx1`, with the
+multipliers on one side of the macros (`fx2`, on one side too, missed by as much as
+`fx1`); #134 takes the sum out of that cycle, and alone the block has the products at
++0.6 ns or better. The hypothesis: the larger failures (`gx2`, `hx1`, `hx2`) are the
+placement's. With the pair back to back the words that feed `na` and `nb` come from
+opposite sides of 460 µm of macro, and where the placer divides those registers and the
+multipliers between the two sides the repair leaves cells of the least size on wires of
+0.12 to 0.24 pF. What speaks for it is the table and the paths' shape. What it does not
+exclude: the split appears in none of six runs before #133, one of two with it and both
+with #134, which are two seeds over five trees and not ten placements; #134 may itself
+invite the split, since the sum that tied a pair of products to one register is gone,
+and seed 1 is worse with it (−0.25 ns) than before it (−0.02 ns). #133's sums as
+modules gained 0.11 ns in seed 1 and nothing that two seeds can show; they are gone with
+#134. That #134's registers help the whole is not shown by any run of the whole.
+
+**Not shown.** That another placement of the pair closes it; that the split is the
+placer's chance and not a consequence of #133 or #134. The lengths and routes of the
+long nets (a net from below the pair to above it goes round 685 µm of macro or over it,
+so 460 µm may not be the distance that matters). Where `rq_a`, `rq_b` lie in each run,
+and the split by instance in the runs other than `hx2`. Why the repair leaves those
+cells as they are (the library has one size of `nand4`; the flip-flop and the buffer have
+larger ones). The slow corner; sign-off.
+
+**Next.** The pair with its pins facing each other across a channel, the lower macro
+with its pins up (MX) and the upper with its pins down (R0): `ja1`, `ja2` with a channel
+of 160 µm and `jb1`, `jb2` with 240 µm, seeds 1 and 2, from `src-s9`, started 09:50 UTC
+(`rx_all.sh` with `DECIDE_CHANNEL=160` and `=240`, new with this entry; on the server
+the same two lines of the placement were changed by hand). It reverses the reason the
+pair was put back to back (neither macro in front of the other's pins); with rows cut
+20.5 µm beside a macro in x only, the channel's rows are its whole height. It is the
+probe's set-up that changes, not the RTL. The working directories of `hx1` and
+`hx2` are removed (the standing permission of 2026-12-05); the kept copies are
+`asic-hx1_rx_all-keep`, `asic-hx2_rx_all-keep`, `asic-pq1_rx_decide-keep`.

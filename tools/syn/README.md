@@ -53,6 +53,11 @@ than once to runs that were larger, slower or later-read than the question neede
   `OUT_CLOCK_LATENCY=`. With the ideal edge the tree's 2 ns is
   counted against the outputs, and the hold repair delayed the inputs read by 3.1 to
   3.8 ns. The 2.0 is an assumption about what is beyond the ports, not a measurement.
+- `rx_decide`'s two history macros: `rx_all.sh` takes `DECIDE_CHANNEL` (µm) and then
+  places the pair with its pins facing across a channel that wide, where
+  `rx_all_macros.tcl` has it back to back. An experiment of 2026-12-06
+  (`docs/gates/silicon_probe.md`), with no result yet; unset is the placement of every
+  run before.
 
 ## Commands (on the build server, `/data/radio-chip`)
 

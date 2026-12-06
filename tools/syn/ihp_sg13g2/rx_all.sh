@@ -41,6 +41,10 @@
 # accumulator behind them missed setup in two runs (h3, i2; silicon_probe.md, 2026-12-03).
 # With 2.0 the input paths read have none to two, 0.8 ns (k1 to m2; 2026-12-04). Before the
 # clock tree is built the inputs are that much harder than they will be.
+#
+# DECIDE_CHANNEL=<um> (optional, an experiment of 2026-12-06): rx_decide's two history
+# macros with their pins facing each other across a channel that wide (the lower MX, the
+# upper R0) in place of back to back 20 um apart (rx_all_macros.tcl).
 set -euo pipefail
 # The founder, 2026-12-05: 2.0 is the default of both, as every run of the whole started
 # since 2026-12-03 12:52 UTC was given. An assumption about what is beyond the ports, not a
@@ -54,6 +58,12 @@ rm -rf "$t"; mkdir -p "$t/rx_all"
 cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
 cp "$D/rx_all.sv" "$t/"; cp "$D/rx_all_macros.tcl" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
+if [ -n "${DECIDE_CHANNEL:-}" ]; then
+    hc=$(awk "BEGIN { printf \"%.1f\", $DECIDE_CHANNEL / 2 }")
+    sed -i -e "s|\[expr {\$ym - 10.0 - \$h512}\] R0|[expr {\$ym - $hc - \$h512}] MX|" \
+           -e "s|\[expr {\$ym + 10.0}\] MX|[expr {\$ym + $hc}] R0|" "$t/rx_all/macros.tcl"
+    grep -c "ym [-+] $hc" "$t/rx_all/macros.tcl" | grep -qx 2 || { echo "rx_all: DECIDE_CHANNEL not applied" >&2; exit 1; }
+fi
 front=""
 for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic_iter.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
