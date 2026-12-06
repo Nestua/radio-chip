@@ -5806,3 +5806,39 @@ subtracted (6311, the first of them an event of the detector, whose sums are the
 module); one more where NA = 2 (634).
 
 **Not shown here:** the timing; `gx1`, `gx2` are in flight (`silicon_probe.md`).
+
+## 2026-12-06 · G3 · `rx_decide`: the four products of na · conj(nb) registered as they are, their sum and difference terms of the running sums a cycle on; no change of function or latency
+
+For the silicon probe (`silicon_probe.md`, this date, `gx1`, `gx2`: with the sum and the
+difference as modules behind the products, `na`, `nb` → `pr` still missed 160 MHz, by
+0.02 and 0.89 ns). The entry before this one is superseded: `pr_re`, `pr_im` and the two
+instances of `sum_alone` behind the products are gone. The four products are registered
+in 2E = 24 bits each (`pq_rr`, `pq_ii`, `pq_ir`, `pq_ri`) in the cycle `pr` was, and the
+running sum they belong to (the fine or the coarse, by `p_fine`) takes them in the cycle
+it took `pr`: re + rr + ii in one instance of `sum_alone` (W = `S_W`, NA = 3, NB = 0) and
+im + ir − ri in another (NA = 2, NB = 1). Each product is sign-extended to `S_W` = 34 bits where it is summed, as the 25-bit `pr`
+was, so the sums are the same modulo 2^`S_W`. As `rx_search`'s energy
+(2026-11-30). No change of model, schedule or vectors; no cycle at a port moves.
+
+**Cost.** 46 flip-flops in the RTL: 4 × 24 for the products where `pr` had 2 × 25. Two
+adders of three operands and a select of the running sum before them, where there were
+four adders of two.
+
+**Gates** (working tree on d5dfe4c plus this change): `make -C hw lint` clean; `decide`
+(18 runs), `decide_t1` (4), `front` (18): 0 mismatches each.
+
+**Mutants** (each on a private copy of `hw/`, `make -C hw decide`; mismatches of the
+first failing run, R = 8, D = 4, W = 12). All thirteen fail: the real sum's select of fine
+and coarse exchanged (404); the imaginary one's (329); `pq_ii` negated in the sum (585);
+`pq_ir` and `pq_ri` exchanged (936); the difference made a sum (421); `pq_ir`'s last bit
+flipped (180); `pq_ii`'s top bit flipped (487); `cf_re` from the imaginary sum (57);
+`cc_im` from the real one (567); `pq_ii`, `pq_ri`, `pq_ir` each extended as unsigned
+(316, 501, 500; the review's, run again here); the real sum's select by `n_fine`, a
+cycle early (55; the review's). Four first forms failed lint only (an unused signal) and
+are not counted; three were run again in a form that compiles, above, and the fourth (the
+real sum from `cc_re` whatever `p_fine` says) was not: the first of the thirteen covers it. In `sum_alone` itself (ADR 0011, decision
+3), the same gate, on this tree: `b` added where it is subtracted (6311, the first of
+them an event of the detector); one more where NA = 3 (212).
+
+**Not shown here:** the timing; `hx1`, `hx2` and the block alone are in flight
+(`silicon_probe.md`).

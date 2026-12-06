@@ -2482,3 +2482,56 @@ modules), seeds 1 and 2, started 16:31 UTC. The working directories of `fx1` and
 are removed (the founder's standing permission of this date for a run's working
 directory once its copy is kept); the kept copies are `asic-fx1_rx_all-keep`,
 `asic-fx2_rx_all-keep`.
+
+## 2026-12-06 · probe · the whole with `rx_decide`'s sum and difference behind the products as modules: both seeds fail setup in the same place still (−0.02, −0.89 ns), hold met (+0.19, +0.15 ns)
+
+**Runs.** `gx1_rx_all`, `gx2_rx_all` from `src-s8` (the tree of `fx1`, `fx2` with `pr_re`,
+`pr_im` registered from two instances of `sum_alone`: main 27ffc3d's `hw/rtl` with the
+change of #133, which main has had since fdfd172; a comment of `sum_alone.sv` differs),
+seeds 1 and 2, hold margin 0.3, `OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows
+cut, 8 threads each, 2026-12-05 16:31 UTC to 2026-12-06 00:14 and 00:54, typical corner,
+the flow's own final report in both.
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | Cell area | Flip-flops | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|
+| `fx1_rx_all` (before) | 1 | −0.13 ns | +0.60 | 2 | +0.17 ns | 8.95 mm² | 39 279 | 2407 + 107 | 1.38 W |
+| `gx1_rx_all` | 1 | **−0.02 ns** | +0.48 | 1 | +0.19 ns | 8.44 mm² | 39 279 | 1867 + 77 | 1.06 W |
+| `fx2_rx_all` (before) | 2 | −0.11 ns | +0.81 | 1 | +0.18 ns | 8.53 mm² | 39 279 | 1740 + 104 | 1.12 W |
+| `gx2_rx_all` | 2 | **−0.89 ns** | +0.68 | 15 | +0.15 ns | 8.73 mm² | 39 279 | 2401 + 81 | 1.26 W |
+
+- **The failing endpoints are all `pr_re`, `pr_im`**, as before the change. `gx1`:
+  `nb_im` → `pr_re` −0.02 ns (29 pins, 6.03 ns), the next path of the run +0.19 ns
+  (`na_re` → `pr_im`). `gx2`: `nb_im` → `pr_im` −0.89 ns (39 pins, 6.86 ns; ten endpoints
+  of `pr_im`, their slacks −4.65 ns together) and `na_im` → `pr_re` −0.17 ns (five
+  endpoints); the next path of the run +0.14 ns, in the data path.
+- **`gx2`'s worst path, cell by cell** (the timing analysis run again on the kept
+  result): 5.10 ns from the clock pin of the operand's flip-flop to the last cell of the
+  product `u_n_ri` (0.44 ns of them the flip-flop and a buffer before the module) and
+  1.76 ns in the sum `u_pr_im` behind it, 6.86 ns. In the product two cells take 1.72 ns
+  between them (an `xnor2_1` 0.75 ns and an `a221oi_1` 0.97 ns, each before a buffer of
+  the placement's). The cycle holds a 12 × 12 signed product and a 25-bit sum one behind
+  the other: 6.03, 6.11 and 6.86 ns on the worst path of `gx1`, `fx1` and `gx2`, where
+  the clock's period is 6.25 ns.
+- **Hold** is met and the repair's second pass reached its margin in both (0.300 and
+  0.301 ns with 77 and 81 buffers).
+- **Area and power move with the seed, not with the change**: `gx1` 8.44 mm² and 1.06 W,
+  `gx2` 8.73 mm² and 1.26 W; `fx1` had the larger figures of its pair and `gx2` has them
+  of this one.
+
+**Read together.** The sum as a module (#133) did not close the path: one seed is at the
+edge and the other is worse than before by 0.78 ns. What #133's entry in `rx_front.md`
+called the same shape as `det_a`'s first stage is the same shape, and there it gained
+0.5 ns in one seed; here it gained nothing that two seeds can show. The module rule keeps
+a sum from being mapped badly; it does not make a product and a sum fit one cycle. The
+fix is `rx_search`'s of 2026-11-30: the products alone in their cycle, registered, and
+their sum a term of the running sum a cycle on (`docs/gates/rx_front.md`, this date). No
+cycle at a port moves.
+
+**Not shown.** The slow corner; sign-off. Which cells of `gx2`'s product are slow by
+their load and which by their size.
+
+**Next.** `hx1`, `hx2` from `src-s9` (this change, less a comment the review added),
+seeds 1 and 2, and `rx_decide` alone
+(`pq1_rx_decide`), started 2026-12-06 01:12 UTC. The working directories of `gx1` and
+`gx2` are removed (the standing permission of 2026-12-05); the kept copies are
+`asic-gx1_rx_all-keep`, `asic-gx2_rx_all-keep`.
