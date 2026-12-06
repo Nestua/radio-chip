@@ -2636,3 +2636,97 @@ pair was put back to back (neither macro in front of the other's pins); with row
 probe's set-up that changes, not the RTL. The working directories of `hx1` and
 `hx2` are removed (the standing permission of 2026-12-05); the kept copies are
 `asic-hx1_rx_all-keep`, `asic-hx2_rx_all-keep`, `asic-pq1_rx_decide-keep`.
+
+## 2026-12-06 · probe · `rx_decide`'s two history macros with their pins facing across a channel: with 240 µm nine tenths of the multipliers are in the channel in both seeds and the products close (−0.03, +0.07 ns in the whole); with 160 µm one seed closes (+0.25 ns) and one fails (−0.33 ns); the flow's last setup repair aims at zero of an estimate, and the final report differs from it by 0.3 ns down and 0.6 ns up
+
+**Runs.** `ja1_rx_all`, `ja2_rx_all` (channel 160 µm) and `jb1_rx_all`, `jb2_rx_all`
+(240 µm) from `src-s9` (the tree of `hx1`, `hx2`), seeds 1 and 2, hold margin 0.3,
+`OUT_CLOCK_LATENCY=2.0`, `IN_CLOCK_LATENCY=2.0`, rows cut, 8 threads each, 2026-12-06
+09:50 UTC to 19:42, 20:23, 20:11 and 20:51, typical corner, the flow's own final report
+in all four. The placement of the pair is the only change from `hx1`, `hx2`: on the
+server the two lines of `rx_all_macros.tcl` changed by hand, as `rx_all.sh` with
+`DECIDE_CHANNEL` writes them (the kept `macros.tcl` of each run has them).
+
+| Run | Channel | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | Cell area | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|
+| `hx1_rx_all` (before) | back to back | 1 | −0.25 ns | +0.28 | 5 | +0.18 ns | 8.71 mm² | 2557 + 1 | 1.32 W |
+| `ja1_rx_all` | 160 µm | 1 | **+0.25 ns** | +0.43 | 0 | +0.17 ns | 8.53 mm² | 2603 + 94 | 1.21 W |
+| `jb1_rx_all` | 240 µm | 1 | **−0.03 ns** | +0.75 | 1 | +0.22 ns | 8.53 mm² | 2248 + 89 | 1.22 W |
+| `hx2_rx_all` (before) | back to back | 2 | −0.33 ns | +0.77 | 7 | +0.10 ns | 8.42 mm² | 2888 + 13 | 1.14 W |
+| `ja2_rx_all` | 160 µm | 2 | **−0.33 ns** | +0.42 | 7 | +0.09 ns | 8.72 mm² | 2170 + 1 | 1.31 W |
+| `jb2_rx_all` | 240 µm | 2 | **+0.07 ns** | +0.71 | 0 | +0.17 ns | 8.56 mm² | 2759 + 3 | 1.18 W |
+
+39 325 flip-flops and 12 macros in all four. Hold is met in all; the second pass of the
+repair stopped short of the margin in `ja2` (0.103 ns) and `jb2` (0.191 ns) with the
+flow's warning.
+
+- **Where the multipliers lie** (the cells of the four `smul_alone` instances, the kept
+  final databases read as in the entry before):
+
+  | Run | Worst slack | below the pair | in the channel | above | beside or elsewhere |
+  |---|---|---|---|---|---|
+  | `ja1` | +0.25 ns | 0 | 3633 | 1388 | 539 |
+  | `ja2` | −0.33 ns | 1494 | 3235 | 0 | 816 |
+  | `jb1` | −0.03 ns | 0 | 4940 | 0 | 602 |
+  | `jb2` | +0.07 ns | 0 | 4847 | 0 | 675 |
+
+  With 240 µm 88 and 89 % of the multipliers' cells are in the channel in the two
+  seeds and none is above or below the pair. With 160 µm 65 and 58 % are in the channel
+  and about a quarter is above the pair in one seed and below it in the other. The channel holds 11 500 to 11 800 cells at 160 µm
+  and 17 600 to 17 800 at 240 µm.
+- **The products.** No path into `pq_*` fails with 240 µm, and none is among the twelve
+  worst paths of `jb1`, `jb2` or `ja1`. In `ja2` two endpoints of `pq_ir` fail, by
+  0.13 and 0.03 ns (`na_im` → `pq_ir`, 21 pins, 6.02 ns; the operand's flip-flop, a `dfrbpq_1`,
+  with 0.14 pF, an `o21ai_1` with 0.16 pF taking 1.12 ns, a `buf_1` with 0.19 pF).
+- **What fails instead.** `ja2`: five endpoints of `rx_handoff`, the worst `tkn` →
+  `hold` −0.33 ns (34 pins, 6.31 ns, one `o21ai_1` with 0.12 pF taking 0.97 ns, the
+  capturing clock 0.15 ns before the launching one), `acq_fft_q` → `end_stamp` −0.20 ns.
+  `jb1`: `p_fine` → `res_fine_re` −0.03 ns, through the running sum's `sum_alone` (18
+  pins, 6.06 ns; the flag's flip-flop with 0.21 pF, a `buf_1` with 0.19 pF, a `nand3_1`
+  with 0.13 pF and a `nor2b_1` with 0.15 pF, 0.7 to 1.0 ns each); `p_fine` →
+  `res_coarse_re` beside it is +0.01 ns. In `jb2` those two are +0.23 and +0.25 ns, and
+  its worst path is `det_a`'s `p1` → `pp3`, +0.07 ns.
+- **The repair's last look.** The flow repairs setup for the last time after global
+  routing, against that step's estimate of the wires, with a margin of zero
+  (`repair_timing -setup_margin 0`; the logs). It ended with the estimate's worst slack
+  at 0.00 ns in `hx1`, −0.03 in `ja2`, −0.11 in `hx2`, −0.14 in `jb2`, −0.18 in `jb1`
+  and −0.35 in `ja1`. The endpoint it could not bring up was one of `det_a`'s (`pp3`,
+  `s_im1`) in four of the five that ended below zero and `rx_handoff`'s `p3_re` in
+  `ja2`, and none of those fails in the final report (`ja1`'s `s_im1`: −0.35 ns in the
+  estimate, +0.25 ns final). `ja2`'s `hold` was the estimate's worst endpoint before
+  the repair (−1.35 ns) and `jb1`'s `res_fine_re` was worked on as well (−0.28 ns
+  midway): the repair left them no worse than its last worst slack, −0.03 and −0.18 ns
+  of the estimate, and they are −0.33 and −0.03 ns after detailed routing.
+
+**Read together.** The hypothesis of the entry before is not contradicted, and four
+runs do not show it: with the pins facing across 240 µm the multipliers are together in
+both seeds and the products close; with 160 µm a quarter of them is outside the pair in
+both seeds, and the products close in one (`ja1`, the best run of the four, so a split
+is not by itself a failure) and fail in the other as they did in `hx2`, with a path of
+the same shape. The whole does not close with either width: −0.03 and +0.07 ns with
+240 µm, and a margin under 0.2 ns has not held from seed to seed (here +0.25 and
+−0.33 ns at one width). Beside `ja2`'s products, what fails is `rx_handoff` in `ja2`
+and `rx_decide`'s running sum in `jb1`, each with
+one to four cells of the least size on wires of 0.12 to 0.21 pF. The repair's last look
+is at an estimate: `ja2`'s `hold` was no worse than −0.03 ns in it and is −0.33 ns in
+the final report, and `ja1`'s `s_im1` was −0.35 ns in it and is +0.25 ns. A repair that
+aims at zero of that estimate leaves the result to the difference; that this is why
+these endpoints fail is a hypothesis, for the slack of each failing endpoint in the
+estimate after the repair was not read (`end_stamp` and `patient` are not named in the
+repair's log at all).
+
+**Not shown.** That 240 µm is better than 160 µm beyond these two seeds (`ja1` is the
+best of the four). That the split of the multipliers is what fails the products. That #134's
+registers help: no run of the whole has the channel without them. That a setup margin in the repair closes the whole, or what it costs in
+area, hold buffers and time. The default of `rx_all_macros.tcl` is unchanged until the
+runs below are read. The slow corner; sign-off.
+
+**Next.** `kb1_rx_all`, `kb2_rx_all`: as `jb1`, `jb2` (240 µm, `src-s9`, seeds 1 and 2)
+with `SETUP_SLACK_MARGIN = 0.3` in the config, which the flow gives to the repair after
+the clock tree and after global routing; 16 threads each, started 21:22 UTC. The
+placement before the clock tree should be that of `jb1`, `jb2`, so the pair of runs
+differs by the margin alone. Two runs and not four for the disk: the four working
+directories of `ja`, `jb` (13 GB each) took the server's volume to 4.4 GB free. They
+are emptied of the flow's working tree (the standing permission of 2026-12-05); the kept copies are
+`asic-{ja1,ja2,jb1,jb2}_rx_all-keep`, each with the database after the clock tree as
+well as the final one.

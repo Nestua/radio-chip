@@ -55,9 +55,12 @@ than once to runs that were larger, slower or later-read than the question neede
   3.8 ns. The 2.0 is an assumption about what is beyond the ports, not a measurement.
 - `rx_decide`'s two history macros: `rx_all.sh` takes `DECIDE_CHANNEL` (µm) and then
   places the pair with its pins facing across a channel that wide, where
-  `rx_all_macros.tcl` has it back to back. An experiment of 2026-12-06
-  (`docs/gates/silicon_probe.md`), with no result yet; unset is the placement of every
-  run before.
+  `rx_all_macros.tcl` has it back to back. In the runs of 2026-12-06
+  (`docs/gates/silicon_probe.md`) with 240 the block's multipliers stayed together and its
+  products closed in both seeds; with 160 a quarter of the multipliers lay outside the
+  pair in both and the products closed in one. The whole was −0.03 and +0.07 ns with
+  240. Unset is the placement of every run before; the default waits
+  for more runs.
 
 ## Commands (on the build server, `/data/radio-chip`)
 
