@@ -111,7 +111,6 @@ module rx_decide
 );
     localparam int E      = EST_BITS;
     localparam int A      = ANGLE_BITS;
-    localparam int PR_W   = 2 * E + 1;                       // a product's component
     localparam int T1_MIN = LTF_SYMBOL_LEN + COARSE_LEN;     // 160: the coarse window's reach
     localparam int ROT    = 2 * LTF_SYMBOL_LEN + W - 1;      // rotated samples: 127 + w
     localparam int FREADS = 2 * FINE_LEN;
@@ -224,24 +223,30 @@ module rx_decide
     logic                  p_v, p_fine, p_last;
     logic signed [E-1:0]   na_re, na_im, nb_re, nb_im;
     logic signed [E-1:0]   ea_re, ea_im, eb_re, eb_im;
-    logic signed [PR_W-1:0] pr_re, pr_im;
-    // The four products of na · conj(nb), each mapped by itself (ADR 0011); exact in 2E
-    // bits, sign-extended to PR_W where they are summed.
+    // The four products of na · conj(nb), each mapped by itself (ADR 0011) and exact in 2E
+    // bits, are registered as they are. Their sum and difference are not made in the
+    // products' cycle: they are terms of the running sums a cycle on, one tree with the
+    // sum so far (lib/sum_alone.sv). A product and a sum of two in one cycle failed in the
+    // receiver whole as expressions here and as modules alike (docs/gates/silicon_probe.md,
+    // 2026-12-05 and 2026-12-06: fx1, fx2, gx1, gx2).
     logic signed [2*E-1:0]  wn_rr, wn_ii, wn_ir, wn_ri;
+    logic signed [2*E-1:0]  pq_rr, pq_ii, pq_ir, pq_ri;
     smul_alone #(.AW(E), .BW(E)) u_n_rr (.a(na_re), .b(nb_re), .y(wn_rr));
     smul_alone #(.AW(E), .BW(E)) u_n_ii (.a(na_im), .b(nb_im), .y(wn_ii));
     smul_alone #(.AW(E), .BW(E)) u_n_ir (.a(na_im), .b(nb_re), .y(wn_ir));
     smul_alone #(.AW(E), .BW(E)) u_n_ri (.a(na_re), .b(nb_im), .y(wn_ri));
-    // The sum and the difference of each pair are modules too (lib/sum_alone.sv, ADR 0011):
-    // behind the products they are the cycle's second carry chain, and as expressions here
-    // both seeds of the receiver whole failed in them (docs/gates/silicon_probe.md,
-    // 2026-12-05, fx1 and fx2).
-    logic [PR_W-1:0] pr_re_n, pr_im_n;
-    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_pr_re
-        (.a({PR_W'(wn_rr), PR_W'(wn_ii)}), .b('0), .y(pr_re_n));
-    sum_alone #(.W(PR_W), .NA(1), .NB(1)) u_pr_im
-        (.a(PR_W'(wn_ir)), .b(PR_W'(wn_ri)), .y(pr_im_n));
     logic signed [S_W-1:0] cc_re, cc_im, cf_re, cf_im;
+    // The running sum the product belongs to (the fine one or the coarse) and its next
+    // value, modulo 2^S_W as the model's: re += rr + ii, im += ir − ri, each product
+    // sign-extended from its 2E bits to S_W.
+    logic signed [S_W-1:0] cs_re, cs_im;
+    logic [S_W-1:0]        cs_re_n, cs_im_n;
+    assign cs_re = p_fine ? cf_re : cc_re;
+    assign cs_im = p_fine ? cf_im : cc_im;
+    sum_alone #(.W(S_W), .NA(3), .NB(0)) u_cs_re
+        (.a({S_W'(cs_re), S_W'(pq_rr), S_W'(pq_ii)}), .b('0), .y(cs_re_n));
+    sum_alone #(.W(S_W), .NA(2), .NB(1)) u_cs_im
+        (.a({S_W'(cs_im), S_W'(pq_ir)}), .b(S_W'(pq_ri)), .y(cs_im_n));
     logic                  rq_fine, got_coarse, got_fine;
 
     narrow_rd #(.IN_W(Y_BITS), .OUT_W(E), .G(HG)) u_ea_re (
@@ -357,8 +362,10 @@ module rx_decide
             nb_im <= eb_im;
         end
         // v0·conj(v1)
-        pr_re <= $signed(pr_re_n);
-        pr_im <= $signed(pr_im_n);
+        pq_rr <= wn_rr;
+        pq_ii <= wn_ii;
+        pq_ir <= wn_ir;
+        pq_ri <= wn_ri;
         n_fine <= d_f1;
         p_fine <= n_fine;
         // -- the tail's registers
@@ -478,11 +485,11 @@ module rx_decide
             p_last <= n_last;
             if (p_v && !acc_valid) begin
                 if (p_fine) begin
-                    cf_re <= cf_re + S_W'(pr_re);
-                    cf_im <= cf_im + S_W'(pr_im);
+                    cf_re <= $signed(cs_re_n);
+                    cf_im <= $signed(cs_im_n);
                 end else begin
-                    cc_re <= cc_re + S_W'(pr_re);
-                    cc_im <= cc_im + S_W'(pr_im);
+                    cc_re <= $signed(cs_re_n);
+                    cc_im <= $signed(cs_im_n);
                 end
             end
 
