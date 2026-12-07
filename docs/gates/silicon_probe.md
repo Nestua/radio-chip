@@ -2797,3 +2797,41 @@ whole (the threads are not: `PROBE_CORES` is 8 unless given).
 `rx_all_macros.tcl` is unchanged. The working trees of `kb1`, `kb2` are removed from
 the server (the standing permission of 2026-12-05); the kept copies are
 `asic-kb1_rx_all-keep`, `asic-kb2_rx_all-keep`.
+
+## 2026-12-07 · probe · `det_a` alone with P1·P2 as two products: +0.42 and +0.52 ns in two seeds where it was +0.30 and +0.35 ns, the product's paths +0.45 and +0.55 ns; as four products the sum of stage 4 is the worst path (+0.23, +0.43 ns)
+
+**Why.** `p1`, `p2` → `pp3` was `kb2`'s worst path (+0.10 ns, the entry before) and
+`jb2`'s (+0.07 ns): P1·P2, 31 by 31 bits in one cycle, the widest product of a cycle in
+the front. `kb2`'s path has 54 pins and 6.05 ns, 17 of them `rebuffer` cells of drive 1
+in series (1.2 ns), the pattern of the entries of 2026-11-30 and 12-01 inside a kept
+module.
+
+**Runs.** `det_a` alone, the set-up of `p1_det_a` (`front_blocks.sh`: no margins, the
+flow's defaults), seeds 1 and 2, 2 threads each, 2026-12-07, started between 20:30 and 20:55 UTC and under an hour each,
+typical corner, beside three runs of the whole. `q0`, `q0b`: `src-s10` (main f97e4a9's
+`hw/rtl`). `q1`, `q1b`: `src-v1`, P1·P2 as P1 by each half of P2 (the change of
+`rx_front.md`, this date, before its comments were finished). `q2`, `q2b`: `src-v2`, a
+variant not committed, P1·P2 as four products of the halves (hi·hi and lo·lo one word,
+two cross terms), 22 operands in stage 4.
+
+| Run | Variant | Seed | Worst slack | its path | P1·P2's paths | Stage 4's sum | Flip-flops | Cells (the flow's `stdcell` area) | Hold |
+|---|---|---|---|---|---|---|---|---|---|
+| `q0_det_a` | whole product | 1 | +0.30 ns | `p2` → `pp3` | +0.30 | +0.45 | 2285 | 0.793 mm² | +0.19 ns |
+| `q0b_det_a` | whole product | 2 | +0.35 ns | `p1` → `pp3` | +0.35 | +0.47 | 2285 | 0.795 mm² | +0.20 ns |
+| `q1_det_a` | two products | 1 | **+0.42 ns** | `sqd_im3` → `count` | +0.45 | +0.42 | 2316 | 0.824 mm² | +0.21 ns |
+| `q1b_det_a` | two products | 2 | **+0.52 ns** | `h_re` → `so1` | +0.55 | +0.54 | 2316 | 0.821 mm² | +0.24 ns |
+| `q2_det_a` | four products | 1 | +0.23 ns | `sqd_im3` → `count` | +0.69 or better | +0.23 | 2347 | 0.858 mm² | +0.19 ns |
+| `q2b_det_a` | four products | 2 | +0.43 ns | `sqd_im3` → `event_o` | +0.74 | +0.43 | 2347 | 0.858 mm² | +0.19 ns |
+
+- With two products the product's paths gain 0.15 and 0.20 ns and stage 4's sum, with
+  sixteen operands for ten, is where it was (+0.42, +0.54 against +0.45, +0.47). The
+  block's worst path is no longer the product in either seed.
+- With four products the products are at the end of the nine worst paths or out of them (+0.69 ns or better)
+  and the sum of 22 operands is the worst, 0.22 and 0.04 ns under the sum beside the whole
+  product (the block 0.07 ns worse in seed 1 and 0.08 ns better in seed 2). Not taken.
+- The cost of two products: 31 flip-flops and 0.03 mm² by the flow's count.
+
+**Not shown.** The whole with the change (to be run when `mb1`, `mb3`, `mb4` end): alone
+the margin is under the 0.5 ns that `tools/syn/README.md` asks of a block alone in one
+seed of two, and the same path has been 0.2 to 1.2 ns slower in the whole. Whether the
+`rebuffer` chain appears in the two narrower products. More seeds.

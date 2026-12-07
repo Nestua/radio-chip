@@ -8,7 +8,9 @@
 // 160 MHz by 1.40 ns in the first of the two; with the products alone in that cycle and this
 // module in the next (eight operands of 80 bits) det_a closes by 0.36 to 0.55 ns over
 // three placement seeds; with the squares' parts summed here too (ten operands and the
-// constant KB), by 0.49 to 0.54 ns.
+// constant KB), by 0.49 to 0.54 ns. With P1·P2 in two parts (sixteen operands) this
+// module's paths were +0.42 and +0.54 ns in two seeds of det_a alone, with it in four
+// (twenty-two) +0.23 and +0.43 ns (2026-12-07).
 // No function of its own: unsigned operands of W bits, the sums exact (G more bits than W,
 // for the larger count of operands, and a sign). A constant operand is not free: the tool
 // does not carry a caller's constants through a kept module's ports (with nine zero
