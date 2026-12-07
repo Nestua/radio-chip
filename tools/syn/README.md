@@ -53,14 +53,19 @@ than once to runs that were larger, slower or later-read than the question neede
   `OUT_CLOCK_LATENCY=`. With the ideal edge the tree's 2 ns is
   counted against the outputs, and the hold repair delayed the inputs read by 3.1 to
   3.8 ns. The 2.0 is an assumption about what is beyond the ports, not a measurement.
-- `rx_decide`'s two history macros: `rx_all.sh` takes `DECIDE_CHANNEL` (µm) and then
-  places the pair with its pins facing across a channel that wide, where
-  `rx_all_macros.tcl` has it back to back. In the runs of 2026-12-06
-  (`docs/gates/silicon_probe.md`) with 240 the block's multipliers stayed together and its
-  products closed in both seeds; with 160 a quarter of the multipliers lay outside the
-  pair in both and the products closed in one. The whole was −0.03 and +0.07 ns with
-  240. Unset is the placement of every run before; the default waits
-  for more runs.
+- `rx_decide`'s two history macros: `rx_all.sh` places the pair with its pins facing
+  across a channel of `DECIDE_CHANNEL` µm, 240 unless given; empty is back to back, as
+  `rx_all_macros.tcl` has it and every run before 2026-12-06 had. Back to back the
+  block's multipliers lay on both sides of the pair in three runs and its products
+  failed; across 240 they stayed together and the products closed in both seeds
+  run (`docs/gates/silicon_probe.md`, 2026-12-06 and 12-07).
+- The repair's setup margin: `rx_all.sh` takes `SETUP_SLACK_MARGIN` (ns), 0.3 unless
+  given, empty for the flow's zero. The flow's last setup repair works against the
+  estimate after global routing, and the final report has differed from it by 0.3 ns
+  down and 0.6 ns up at single endpoints. With 0.3 two seeds went from −0.03 and
+  +0.07 ns to +0.25 and +0.10 ns on the same placements, for 0.02 mm² and 13 to
+  26 min (2026-12-07). A path the repair cannot bring up in the estimate is not helped (seed 2's
+  `det_a` `p1` → `pp3`).
 
 ## Commands (on the build server, `/data/radio-chip`)
 

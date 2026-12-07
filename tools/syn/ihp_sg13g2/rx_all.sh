@@ -42,10 +42,26 @@
 # With 2.0 the input paths read have none to two, 0.8 ns (k1 to m2; 2026-12-04). Before the
 # clock tree is built the inputs are that much harder than they will be.
 #
-# DECIDE_CHANNEL=<um> (optional, an experiment of 2026-12-06): rx_decide's two history
+# DECIDE_CHANNEL=<um> (240 unless given; empty for back to back): rx_decide's two history
 # macros with their pins facing each other across a channel that wide (the lower MX, the
-# upper R0) in place of back to back 20 um apart (rx_all_macros.tcl).
+# upper R0) in place of back to back 20 um apart (rx_all_macros.tcl, the placement of
+# every run before 2026-12-06). Back to back the block's four multipliers lay on both
+# sides of the pair in three runs and its products failed by 0.25 to 0.89 ns; across
+# 240 um they were in the channel in both seeds run and the products closed
+# (silicon_probe.md, 2026-12-06 and 12-07).
+#
+# SETUP_SLACK_MARGIN=<ns> (0.3 unless given; empty for the flow's zero): the setup margin
+# the flow's repair is asked for at the floorplan (where it changed nothing), after the
+# clock tree and after global routing. Those
+# repairs work against estimates of the wires, and the final report differed from the
+# last one by 0.3 ns down and 0.6 ns up at single endpoints: with zero jb1 and jb2 ended
+# at -0.03 and +0.07 ns, with 0.3 on the same placements (and 16 threads for 8) kb1 and kb2 at +0.25 and
+# +0.10 ns, for 0.02 mm2 of cells and 13 to 26 min more of repair (silicon_probe.md,
+# 2026-12-07).
 set -euo pipefail
+# Both defaults are those of kb1, kb2. To repeat a run before them: DECIDE_CHANNEL=
+# and SETUP_SLACK_MARGIN= (both empty), or DECIDE_CHANNEL=160, =240 for ja, jb.
+DECIDE_CHANNEL=${DECIDE_CHANNEL-240}; SETUP_SLACK_MARGIN=${SETUP_SLACK_MARGIN-0.3}
 # The founder, 2026-12-05: 2.0 is the default of both, as every run of the whole started
 # since 2026-12-03 12:52 UTC was given. An assumption about what is beyond the ports, not a
 # measurement. To repeat an earlier run: IN_CLOCK_LATENCY= (empty), and for w1 to w3 also
@@ -58,7 +74,7 @@ rm -rf "$t"; mkdir -p "$t/rx_all"
 cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
 cp "$D/rx_all.sv" "$t/"; cp "$D/rx_all_macros.tcl" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
-if [ -n "${DECIDE_CHANNEL:-}" ]; then
+if [ -n "$DECIDE_CHANNEL" ]; then
     hc=$(awk "BEGIN { printf \"%.1f\", $DECIDE_CHANNEL / 2 }")
     sed -i -e "s|\[expr {\$ym - 10.0 - \$h512}\] R0|[expr {\$ym - $hc - \$h512}] MX|" \
            -e "s|\[expr {\$ym + 10.0}\] MX|[expr {\$ym + $hc}] R0|" "$t/rx_all/macros.tcl"
@@ -76,6 +92,10 @@ sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv
     "$M/rx_handoff_data/config.mk" > "$t/rx_all/config.mk"
 echo 'cut_rows -halo_width_x 20.5' > "$t/rx_all/tapcell.tcl"
 echo 'export TAPCELL_TCL = /work/rx_all/tapcell.tcl' >> "$t/rx_all/config.mk"
+if [ -n "$SETUP_SLACK_MARGIN" ]; then
+    sed -i '/^export SETUP_SLACK_MARGIN/d' "$t/rx_all/config.mk"
+    echo "export SETUP_SLACK_MARGIN = $SETUP_SLACK_MARGIN" >> "$t/rx_all/config.mk"
+fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "$OUT_CLOCK_LATENCY" ]; then
     cat >> "$t/rx_all/constraint.sdc" <<EOT

@@ -2730,3 +2730,70 @@ directories of `ja`, `jb` (13 GB each) took the server's volume to 4.4 GB free. 
 are emptied of the flow's working tree (the standing permission of 2026-12-05); the kept copies are
 `asic-{ja1,ja2,jb1,jb2}_rx_all-keep`, each with the database after the clock tree as
 well as the final one.
+
+## 2026-12-07 · probe · the whole with a setup margin of 0.3 ns asked of the flow's repair, the history macros across 240 µm: both seeds close setup (+0.25, +0.10 ns) and hold (+0.18, +0.20 ns), from the placements that ended at −0.03 and +0.07 ns without the margin
+
+**Runs.** `kb1_rx_all`, `kb2_rx_all`: the set-up of `jb1`, `jb2` (the entry before:
+`src-s9`, seeds 1 and 2, the channel of 240 µm, hold margin 0.3, both clock latencies
+2.0, rows cut) with `export SETUP_SLACK_MARGIN = 0.3` added to the config and 16
+threads each where `jb1`, `jb2` had 8, 2026-12-06 21:22 UTC to 2026-12-07 04:21 and 04:02, typical corner, the flow's
+own final report in both. The flow gives the margin to three repairs: one at the floorplan, before any
+placement, one after the clock tree and one after global routing (`repair_timing
+-setup_margin 0.3` in the three logs). The first did the same in all four runs (two
+cells resized, one pin swap), and the placement before the clock tree is that of
+`jb1`, `jb2`: the same count and area of instances and the same worst slack after
+detailed placement in each pair (540 354 and 541 558 instances). In the final
+databases the count of multiplier cells in the channel is the same too (4940 and
+4847).
+
+| Run | Setup margin | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | Cell area | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|
+| `jb1_rx_all` (before) | 0 | 1 | −0.03 ns | +0.75 | 1 | +0.22 ns | 8.53 mm² | 2248 + 89 | 1.22 W |
+| `kb1_rx_all` | 0.3 ns | 1 | **+0.25 ns** | +0.89 | 0 | +0.18 ns | 8.56 mm² | 2248 + 89 | 1.24 W |
+| `jb2_rx_all` (before) | 0 | 2 | +0.07 ns | +0.71 | 0 | +0.17 ns | 8.56 mm² | 2759 + 3 | 1.18 W |
+| `kb2_rx_all` | 0.3 ns | 2 | **+0.10 ns** | +0.73 | 0 | +0.20 ns | 8.58 mm² | 2743 + 3 | 1.19 W |
+
+39 325 flip-flops and 12 macros in both. `kb2`'s second pass of the hold repair stopped
+at 0.191 ns with the flow's warning, as `jb2`'s did.
+
+- **The repair after global routing** found 2286 and 1508 endpoints under the margin
+  where it had found 718 and 520 under zero, and made 2586 and 2983 buffers and 1421
+  and 1824 larger cells where it had made 1003 and 1462 and 386 and 743. It ended with
+  the estimate's worst slack at −0.02 ns and 381 endpoints under the margin in `kb1`,
+  −0.16 ns and 590 in `kb2` (`jb1` −0.18, `jb2` −0.14 ns): the flow's note that it could
+  not repair all is in all four logs. The two repairs together took 26 min more in
+  `kb1` and 13 min more in `kb2` (48 and 54 min in all), with twice the threads, so the
+  margin's cost in time is at least that; the cells are 0.02 mm² more.
+- **`kb1`**: the worst path is `rx_handoff`'s `acq_fft_q` → `end_stamp`, +0.25 ns
+  (+0.08 in `jb1`); `p_fine` → `res_fine_re`, which failed in `jb1` by 0.03 ns, is
+  +0.34 ns.
+- **`kb2`**: the worst paths are `det_a`'s `p1` → `pp3` +0.10 ns and `p2` → `pp3`
+  +0.12 ns, the endpoint the repair could not bring up in the estimate in `jb2` and
+  `kb2` both (+0.07 ns in `jb2`); the next is `p_fine` → `res_fine_re` +0.20 ns. The
+  margin moved the paths the repair can move and left this one.
+
+**Read together.** With the placement held, asking the repair for 0.3 ns in its
+estimate took seed 1 from −0.03 to +0.25 ns and seed 2 from +0.07 to +0.10 ns. Both
+seeds of one set-up close with the folded CORDIC (ADR 0012), `rx_decide`'s product by
+the constant in a module (#128) and its products registered (#134), which no pair of
+seeds did before (`ja1` and `jb2` did singly). It supports the reading of the entry before, that the repair aimed at zero of
+an estimate left the result to the estimate's error; it does not show it for the
+endpoints that failed in `ja2`, which was not run again. `kb2`'s +0.10 ns is under the
+0.2 ns that has not held from seed to seed, and its limit is a path the repair did not
+move in that seed (in seed 1 the estimate's last worst endpoint was `pp3` without the
+margin and another with it): `det_a`'s third stage (`p1`, `p2` → `pp3`) is the next thing to look at in RTL,
+alone first.
+
+**Not shown.** More than two seeds. Any other margin than 0.3 (a larger one costs
+repair time and area, and `kb2` gained 0.03 ns from this one). The margin with the
+pair back to back or across 160 µm. That `rx_all.sh` as committed reproduces `kb1`,
+`kb2`: the runs were started from the kept set-up of `jb1`, `jb2` with the line added,
+not by the script. The slow corner; sign-off.
+
+**The script.** `rx_all.sh` now takes `SETUP_SLACK_MARGIN` (0.3 unless given, empty for
+the flow's zero) and `DECIDE_CHANNEL` is 240 unless given (empty for back to back):
+the channel and the margin of `kb1`, `kb2` are the default of the next runs of the
+whole (the threads are not: `PROBE_CORES` is 8 unless given).
+`rx_all_macros.tcl` is unchanged. The working trees of `kb1`, `kb2` are removed from
+the server (the standing permission of 2026-12-05); the kept copies are
+`asic-kb1_rx_all-keep`, `asic-kb2_rx_all-keep`.
