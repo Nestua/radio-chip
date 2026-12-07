@@ -21,7 +21,8 @@
 // sum of operands in stage 4 (lib/sumge_alone.sv): THETA_NUM·P1·P2 is P1·P2 shifted to each
 // set bit of THETA_NUM, and each square of C is three half-width products of stage 3
 // (c = hi·2^H + lo: hi², lo² and hi·lo), summed there too, since a full-width square a
-// cycle was the front's least margin (silicon_probe.md, 2026-11-30).
+// cycle was the front's least margin (silicon_probe.md, 2026-11-30). P1·P2 is likewise two
+// products of stage 3, P1 by each half of P2 (2026-12-07).
 // `clear` resets the counter after the counting of the sample in stage 4, and only on a cycle
 // that stage holds a valid sample (v3): the top level asserts it on the cycle sample n is in
 // stage 4 to express the model's count reset at apply_pending of sample n (step 1 first).
@@ -192,8 +193,9 @@ module det_a
 
     // ---- stage 3: the squares and P1·P2
     logic             ok3, v3;
-    // Natural widths: squares 2·C_W (never negative), P1·P2 2·P_W unsigned; extended to
-    // CMP_W only for the shifts and the compare of stage 4.
+    // Natural widths: squares 2·C_W (never negative), P1·P2 2·P_W unsigned (PP_W, the bound
+    // of its two parts together); extended to CMP_W only for the shifts and the compare of
+    // stage 4.
     // A square is not made whole here: with c = hi·2^H + lo (hi the upper half, signed; lo
     // the lower, unsigned), c² = hi²·2^(2H) + lo² + hi·lo·2^(H+1). hi² and lo² do not overlap
     // and are one word, {hi², lo²}; hi·lo is signed, below 2^(C_W−1) in magnitude, and is
@@ -211,7 +213,14 @@ module det_a
     logic signed [2*H-1:0]  hh_re, hh_im;          // hi², never negative
     logic [2*H-1:0]         ll_re, ll_im;          // lo²
     logic signed [C_W:0]    hl_re, hl_im;          // hi·lo
-    logic [PP_W-1:0]        pp;
+    // P1·P2 is not made whole either: with P2 = hi·2^PL + lo it is P1·lo + P1·hi·2^PL,
+    // two products of P_W bits by half of them, each an operand of stage 4's sum a set bit
+    // of THETA_NUM. Whole (31 by 31 bits) it was the block's worst path alone and the
+    // whole receiver's in one seed (silicon_probe.md, 2026-12-07).
+    localparam int PL = (P_W + 1) / 2;
+    localparam int PH = P_W - PL;
+    logic [P_W+PL-1:0]      ppl;                   // P1 · P2's lower half
+    logic [P_W+PH-1:0]      pph;                   // P1 · P2's upper half
     assign ch_re = c_re[C_W-1:H];
     assign ch_im = c_im[C_W-1:H];
     assign cl_re = c_re[H-1:0];
@@ -222,10 +231,12 @@ module det_a
     mul_alone  #(.AW(H), .BW(H))     u_ll_im (.a(cl_im), .b(cl_im), .y(ll_im));
     smul_alone #(.AW(H), .BW(H + 1)) u_hl_re (.a(ch_re), .b(signed'({1'b0, cl_re})), .y(hl_re));
     smul_alone #(.AW(H), .BW(H + 1)) u_hl_im (.a(ch_im), .b(signed'({1'b0, cl_im})), .y(hl_im));
-    mul_alone  #(.AW(P_W), .BW(P_W)) u_pp    (.a(p1), .b(p2), .y(pp));
+    mul_alone  #(.AW(P_W), .BW(PL))  u_ppl   (.a(p1), .b(p2[PL-1:0]),    .y(ppl));
+    mul_alone  #(.AW(P_W), .BW(PH))  u_pph   (.a(p1), .b(p2[P_W-1:PL]), .y(pph));
     logic [SQ_W-1:0]        sqd_re3, sqd_im3;      // {hi², lo²}
     logic [C_W-1:0]         sqx_re3, sqx_im3;      // hi·lo + 2^(C_W−1)
-    logic [PP_W-1:0]        pp3;
+    logic [P_W+PL-1:0]      ppl3;
+    logic [P_W+PH-1:0]      pph3;
     logic                   unused_hl;             // hi·lo's upper sign bit, a copy
     assign unused_hl = &{1'b0, hl_re[C_W], hl_im[C_W]};
     always_ff @(posedge clk) begin
@@ -233,7 +244,8 @@ module det_a
         sqd_im3 <= {unsigned'(hh_im), ll_im};
         sqx_re3 <= {!hl_re[C_W-1], hl_re[C_W-2:0]};
         sqx_im3 <= {!hl_im[C_W-1], hl_im[C_W-2:0]};
-        pp3     <= pp;
+        ppl3    <= ppl;
+        pph3    <= pph;
         ok3  <= full2 && p1 != '0 && p2 != '0;
         if (!rst_n) v3 <= 1'b0;
         else        v3 <= v2;
@@ -242,9 +254,9 @@ module det_a
     // ---- stage 4: compare and run counter
     logic          f4;
     logic [RW-1:0] count;
-    // 2^THETA_SHIFT·(sq_re + sq_im) ≥ THETA_NUM·P1·P2, the right side as one operand a set
-    // bit of THETA_NUM: only those are operands (a zero operand is not free behind a kept
-    // module's ports; silicon_probe.md, 2026-11-30). The left side is the squares' parts of
+    // 2^THETA_SHIFT·(sq_re + sq_im) ≥ THETA_NUM·P1·P2, the right side as two operands (the
+    // parts of P1·P2) a set bit of THETA_NUM: only those are operands (a zero operand is
+    // not free behind a kept module's ports; silicon_probe.md, 2026-11-30). The left side is the squares' parts of
     // stage 3, their offsets (2^(C_W−1) each, at the cross term's shift) the constant SQ_K
     // on the right.
     localparam int TN_W = $clog2(THETA_NUM + 1);
@@ -275,16 +287,17 @@ module det_a
         $error("det_a: the threshold's shifts do not add up to THETA_NUM");
     end
     logic [3:0][CMP_W-1:0]      th_a;
-    logic [TN_N-1:0][CMP_W-1:0] th_b;
+    logic [2*TN_N-1:0][CMP_W-1:0] th_b;
     logic                       ge4;
     assign th_a[0] = CMP_W'(sqd_re3) << THETA_SHIFT;
     assign th_a[1] = CMP_W'(sqd_im3) << THETA_SHIFT;
     assign th_a[2] = CMP_W'(sqx_re3) << XS;
     assign th_a[3] = CMP_W'(sqx_im3) << XS;
     for (genvar gk = 0; gk < TN_N; gk++) begin : g_th
-        assign th_b[gk] = CMP_W'(pp3) << th_bit(gk);
+        assign th_b[2*gk]   = CMP_W'(ppl3) << th_bit(gk);
+        assign th_b[2*gk+1] = CMP_W'(pph3) << (th_bit(gk) + PL);
     end
-    sumge_alone #(.W(CMP_W), .NA(4), .NB(TN_N), .KB(SQ_K)) u_ge (.a(th_a), .b(th_b), .y(ge4));
+    sumge_alone #(.W(CMP_W), .NA(4), .NB(2 * TN_N), .KB(SQ_K)) u_ge (.a(th_a), .b(th_b), .y(ge4));
     assign f4 = ok3 && ge4;
     always_ff @(posedge clk) begin
         if (!rst_n) begin

@@ -5842,3 +5842,45 @@ them an event of the detector); one more where NA = 3 (212).
 
 **Not shown here:** the timing; `hx1`, `hx2` and the block alone are in flight
 (`silicon_probe.md`).
+
+## 2026-12-07 · G3 · `det_a`: P1·P2 as two products, P1 by each half of P2, both terms of stage 4's sum; no change of function or latency
+
+For the silicon probe (`silicon_probe.md`, this date: P1·P2, 31 by 31 bits in one cycle,
+was the worst path of `det_a` alone and of the whole in seed 2, `p1`, `p2` → `pp3`
++0.10 ns in `kb2`, an endpoint the flow's repair did not bring up). With
+P2 = hi·2^16 + lo (PL = 16, PH = 15 bits) stage 3 registers P1·lo (`ppl3`, 47 bits) and
+P1·hi (`pph3`, 46 bits), each a `mul_alone`, where it registered P1·P2 (`pp3`, 62 bits).
+Stage 4's `sumge_alone` takes both, shifted to each set bit of THETA_NUM, the second
+16 bits further: twelve operands on the right where there were six, sixteen in all with
+the squares' four. THETA_NUM·(P1·lo + P1·hi·2^16) is THETA_NUM·P1·P2 exactly; every
+operand is within `CMP_W` as before (the same bound, 2·P_W + TN_W). As the squares of C
+in halves (2026-11-30). No change of model, schedule or vectors; no cycle at a port
+moves.
+
+**Cost.** 31 flip-flops (47 + 46 for 62). Two products of 31 by 16 and 31 by 15 bits for
+one of 31 by 31; six operands more in the sum.
+
+**Gates** (working tree on f97e4a9 plus this change): `make -C hw lint` clean; `det`
+(18 943 samples), `det_y` (14 000), `det_ge` (2 763 725 cases, 294 699 exact equalities):
+0 mismatches each; `sumge` 0 mismatches (its own gate has NB = 6; NB = 12 is `det_ge`'s).
+
+**Mutants** (each on a private copy of `hw/`; `det`, `det_y`, `det_ge` and `front` run
+on each; mismatches of `det_ge`). Nine fail `det_ge`: the lower half of P2 without its
+top bit (154 561; `det` 285, `det_y` 0); the upper part's shift by the half one bit short
+(444 204); the upper part not shifted by the half (539 271); the upper half of P2
+without its top bit (52 508; `det` 0, `front` passes, `det_y` 3279); P1·lo registered
+without its top bit (42 778) and P1·hi so (35 838), both of which fail lint as well (an
+unused bit) and so do not build for `det`, `det_y`, `front` (`det_ge` builds with
+every signal public); P1·lo at the first set
+bit's shift for every bit (697 880); P1 without its top bit into the upper product
+(128 940; `det` 0, `det_y` 3279) and into the lower (233 004; `det`, `det_y`, `front`
+all pass). A tenth, the halves cut one bit lower (PL = 15), passes every gate, as it
+must: any cut gives the same product. Of the seven that build, `det`'s vectors alone miss three and
+`det_y`'s three; `det_ge`, which writes P1 and P2 of 31 bits, catches all. `det_ge` reads the
+comparison alone, two clocks on with no sample: a part registered a cycle late passes it
+and fails `det` (the review's, 153 and 863 mismatches), and `ok3`'s test of P2 for zero,
+not changed here, is `latch`'s and `front`'s to catch (the review's mutant of it over
+the upper half alone: 2361 and 1 mismatches there, none in `det`, `det_y`, `det_ge`).
+
+**Not shown here:** the timing in the whole; the block alone is in `silicon_probe.md`,
+this date.
