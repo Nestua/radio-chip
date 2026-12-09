@@ -1,7 +1,7 @@
 #!/bin/bash
 # The receiver whole (rx_all.sv beside this file: rx_front, rx_handoff and rx_data) through
 # the open flow at 160 MHz (docs/gates/silicon_probe.md, 2026-11-30). As run, on the build
-# server, with rx_all.sv, rx_all_macros.tcl and rx_handoff_data_io.tcl beside this file.
+# server, with rx_all.sv, rx_all_macros*.tcl and rx_handoff_data_io.tcl beside this file.
 #
 #   rx_all.sh <tag> <src> [seed]   runs asic-<tag>_rx_all from the tree <src> (hw/rtl under it)
 #
@@ -10,7 +10,7 @@
 # files since): its macros' views, memory wrapper, constraint and settings, with the front's
 # sources and the files that config lacks added (a file it names is not added again), the
 # top replaced
-# and twelve macros placed by hand. rx_latch's line and rx_search's ring stay flip-flops, as
+# and twelve macros placed by hand (MACROS_TCL below). rx_latch's line and rx_search's ring stay flip-flops, as
 # in front_mem_blocks.sh.
 #
 # The hold margin asked of the repair is 0.3 ns (the founder, 2026-12-02), whatever the
@@ -42,7 +42,8 @@
 # With 2.0 the input paths read have none to two, 0.8 ns (k1 to m2; 2026-12-04). Before the
 # clock tree is built the inputs are that much harder than they will be.
 #
-# DECIDE_CHANNEL=<um> (240 unless given; empty for back to back): rx_decide's two history
+# DECIDE_CHANNEL=<um> (with MACROS_TCL=rx_all_macros.tcl only; 240 unless given; empty for
+# back to back): rx_decide's two history
 # macros with their pins facing each other across a channel that wide (the lower MX, the
 # upper R0) in place of back to back 20 um apart (rx_all_macros.tcl, the placement of
 # every run before 2026-12-06). Back to back the block's four multipliers lay on both
@@ -59,20 +60,37 @@
 # +0.10 ns, for 0.02 mm2 of cells and 13 to 26 min more of repair (silicon_probe.md,
 # 2026-12-07).
 set -euo pipefail
-# Both defaults are those of kb1, kb2. To repeat a run before them: DECIDE_CHANNEL=
-# and SETUP_SLACK_MARGIN= (both empty), or DECIDE_CHANNEL=160, =240 for ja, jb.
-DECIDE_CHANNEL=${DECIDE_CHANNEL-240}; SETUP_SLACK_MARGIN=${SETUP_SLACK_MARGIN-0.3}
+# Both defaults are those of kb1, kb2. To repeat a run before them (with
+# MACROS_TCL=rx_all_macros.tcl): DECIDE_CHANNEL= and SETUP_SLACK_MARGIN= (both empty), or
+# DECIDE_CHANNEL=160, =240 for ja, jb.
+SETUP_SLACK_MARGIN=${SETUP_SLACK_MARGIN-0.3}
 # The founder, 2026-12-05: 2.0 is the default of both, as every run of the whole started
 # since 2026-12-03 12:52 UTC was given. An assumption about what is beyond the ports, not a
 # measurement. To repeat an earlier run: IN_CLOCK_LATENCY= (empty), and for w1 to w3 also
 # OUT_CLOCK_LATENCY=.
 OUT_CLOCK_LATENCY=${OUT_CLOCK_LATENCY-2.0}; IN_CLOCK_LATENCY=${IN_CLOCK_LATENCY-2.0}
+# MACROS_TCL=<file beside this one> (rx_all_macros_edge2.tcl unless given): the placement
+# of the twelve macros. The default has every macro on the top or the bottom edge of the
+# core and the three history macros side by side: ec1 to ec4 closed with it in four seeds,
+# +0.27 to +0.34 ns, where the placement before (rx_all_macros.tcl with the channel) failed
+# in four of four, in the two read on nets with pins on both sides of a history macro
+# (silicon_probe.md, 2026-12-08). DECIDE_CHANNEL is applied to rx_all_macros.tcl alone (it
+# edits its lines) and is refused with another file: MACROS_TCL=rx_all_macros.tcl repeats
+# nb1 to nb4 and, with the settings above, the runs before them.
+MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
+if [ "$MACROS_TCL" = rx_all_macros.tcl ]; then
+    DECIDE_CHANNEL=${DECIDE_CHANNEL-240}
+elif [ -n "${DECIDE_CHANNEL:-}" ]; then
+    echo "rx_all: DECIDE_CHANNEL is for MACROS_TCL=rx_all_macros.tcl" >&2; exit 1
+else
+    DECIDE_CHANNEL=
+fi
 R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2"); SEED=${3:-1}
 D=$(cd "$(dirname "$0")" && pwd); M=$R/asic-${MACROS_FROM:-HL1}
 t=$R/asic-T${TAG}_rx_all
 rm -rf "$t"; mkdir -p "$t/rx_all"
 cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
-cp "$D/rx_all.sv" "$t/"; cp "$D/rx_all_macros.tcl" "$t/rx_all/macros.tcl"
+cp "$D/rx_all.sv" "$t/"; cp "$D/$MACROS_TCL" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
 if [ -n "$DECIDE_CHANNEL" ]; then
     hc=$(awk "BEGIN { printf \"%.1f\", $DECIDE_CHANNEL / 2 }")
