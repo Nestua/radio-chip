@@ -2835,3 +2835,153 @@ two cross terms), 22 operands in stage 4.
 the margin is under the 0.5 ns that `tools/syn/README.md` asks of a block alone in one
 seed of two, and the same path has been 0.2 to 1.2 ns slower in the whole. Whether the
 `rebuffer` chain appears in the two narrower products. More seeds.
+
+## 2026-12-08 · probe · the whole from main with `det_a`'s two products, four seeds: all four fail with the history macros across the channel (−0.54, −0.35, −0.03, −0.14 ns), in the two read on nets with pins on both sides of a history macro, routed round it; with every macro on an edge of the core two seeds close and two fail on `dc_block` → `det_a`, 5 mm apart (+0.10, −0.19, +0.11, −0.14 ns); with the three history macros together on one edge all four close (+0.27, +0.34, +0.29, +0.31 ns; hold +0.20 to +0.23 ns); `rx_all.sh`: that placement is the default
+
+**Runs.** `nb1_rx_all` to `nb4_rx_all`: `src-s11` (`hw/rtl` of main cd11e7a, #138), seeds
+1 to 4, started by `rx_all.sh` as committed in #137 with nothing given but
+`PROBE_CORES=8` (the channel of 240 µm, setup margin 0.3, hold margin 0.3, both clock
+latencies 2.0, rows cut), 2026-12-07 23:08 UTC to 2026-12-08 08:40, 09:36, 08:55 and
+09:03. They are the first runs of the whole with #138 and the first started by the
+script with its defaults: `config.mk`, `macros.tcl` and `constraint.sdc` of `nb1` are
+those of `kb1` byte for byte. `eb1_rx_all` to `eb4_rx_all`: the same tree, seeds and
+settings with `MACROS_TCL=rx_all_macros_edge.tcl` (below), 2026-12-08 10:13 UTC to
+19:43, 20:19, 19:33 and 20:54. `ec1_rx_all` to `ec4_rx_all`: the same again with
+`MACROS_TCL=rx_all_macros_edge2.tcl`, 2026-12-08 21:41 UTC to 2026-12-09 07:59, 08:24,
+07:21 and 07:53. `ed1_rx_all`: seed 1 with `MACROS_TCL=rx_all_macros_edge3.tcl`,
+2026-12-08 22:57 UTC to 2026-12-09 09:38, beside the four `ec`. Typical corner, the
+flow's own final report in all thirteen; 39 356 flip-flops and 12 macros.
+
+| Run | Macros | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | Cell area | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|---|
+| `nb1_rx_all` | channel 240 µm | 1 | −0.54 ns | +0.22 | 5 | +0.26 ns | 8.45 mm² | 1697 + 63 | 1.03 W |
+| `nb2_rx_all` | channel 240 µm | 2 | −0.35 ns | +0.61 | 6 | +0.14 ns | 8.56 mm² | 1896 + 52 | 1.08 W |
+| `nb3_rx_all` | channel 240 µm | 3 | −0.03 ns | +0.59 | 1 | +0.09 ns | 8.47 mm² | 1628 + 48 | 1.03 W |
+| `nb4_rx_all` | channel 240 µm | 4 | +0.26 ns | **−0.14** | 1 | +0.24 ns | 8.76 mm² | 2613 + 69 | 1.21 W |
+| `eb1_rx_all` | on the edges | 1 | **+0.10 ns** | +0.60 | 0 | +0.22 ns | 8.75 mm² | 2352 + 25 | 1.22 W |
+| `eb2_rx_all` | on the edges | 2 | −0.19 ns | +0.41 | 11 | +0.23 ns | 8.76 mm² | 2430 + 41 | 1.23 W |
+| `eb3_rx_all` | on the edges | 3 | **+0.11 ns** | +0.47 | 0 | +0.18 ns | 8.46 mm² | 1752 + 24 | 1.05 W |
+| `eb4_rx_all` | on the edges | 4 | −0.14 ns | +0.76 | 7 | +0.22 ns | 8.98 mm² | 2273 + 39 | 1.36 W |
+| `ec1_rx_all` | on the edges, histories together | 1 | **+0.27 ns** | +0.76 | 0 | +0.22 ns | 8.53 mm² | 2149 + 49 | 1.04 W |
+| `ec2_rx_all` | on the edges, histories together | 2 | **+0.34 ns** | +0.75 | 0 | +0.21 ns | 8.44 mm² | 1769 + 22 | 1.00 W |
+| `ec3_rx_all` | on the edges, histories together | 3 | **+0.29 ns** | +0.74 | 0 | +0.23 ns | 8.42 mm² | 1564 + 70 | 0.98 W |
+| `ec4_rx_all` | on the edges, histories together | 4 | **+0.31 ns** | +0.53 | 0 | +0.20 ns | 8.42 mm² | 1679 + 2 | 0.97 W |
+| `ed1_rx_all` | the same, no cells behind a macro | 1 | **+0.34 ns** | +0.90 | 0 | +0.19 ns | 8.54 mm² | 1834 + 91 | 1.05 W |
+
+The repair after global routing (`5_1_grt.log` of each keep copy): the setup pass ended
+with the flow's warning that it could not repair every violation in all thirteen, at a
+worst slack in its table of −0.07, −0.12, −0.02 and −0.10 ns in `nb1` to `nb4`, +0.01,
+−0.15, −0.27 and −0.19 ns in `eb1` to `eb4`, +0.01, −0.07, −0.03 and +0.02 ns in `ec1`
+to `ec4` and −0.08 ns in `ed1`. The final report is below that estimate in the four `nb` (by
+0.47, 0.23, 0.01 and 0.04 ns) and in `eb2` (0.04 ns), and above it in the eight
+others (by 0.05 to 0.42 ns). The hold pass reached its margin in twelve (0.300 to 0.302 ns, no
+warning) and ended at 0.240 ns with the flow's warning in `ec4`.
+
+- **`nb1`, `nb2`, `nb3`** fail in `rx_decide`'s product: `nb_re` → `pq_ir`, four,
+  five and one endpoints (`nb1` also `dc_block`'s `out_re` → `det_a`'s `a_im1` by
+  0.01 ns, `nb2` `dc_block`'s `n` → `m_im` by 0.05 ns). The worst path of `nb1` has 21
+  pins and 6.52 ns; three cells of drive 1 or 2 on it carry 0.15, 0.18 and 0.20 pF and take 1.10,
+  0.56 and 0.82 ns. Each of those nets has its driver on one side of the lower history
+  macro and its loads on the other (y 2328 and 2086 to 2090, the macro at 2100 to 2319,
+  x 4311 to 4407 with the macro from 4139): 242, 271 and 259 µm between the pins after
+  placement and after the clock tree, 242, 263 and 286 µm after global routing. In the
+  final DEF they are 628, 817 and 823 µm of wire. `nb2`'s worst path has four nets of
+  0.15 pF and two of 0.17 pF; where their pins lie was not read, and no path of `nb3`
+  was read.
+- **`nb4`** fails from an input: `in_im` → `dc_block`'s `m_im`, 0.14 ns, one endpoint.
+  One cell of drive 1 on it (`u_m_im`'s `_269_`) takes 0.93 ns; its net has its pins
+  below and above `rx_handoff`'s history macro on the left edge, 247 µm apart, and is
+  525 µm of wire in the final DEF. The worst path between flip-flops, `dc_block`'s
+  `n` → `m_im` at +0.26 ns, passes the same cell (0.13 pF, 0.99 ns there) and one more
+  of drive 1 across the same macro (0.15 pF, 1.07 ns; 331 µm between the pins, 680 µm
+  of wire).
+- **Where the multipliers lie** in `nb1` to `nb4` (as in the entry of 2026-12-06): 3679
+  to 3936 cells in the channel (66 to 71 %), 598 to 1069 below the pair, none above,
+  801 to 1046 beside. In `jb1`, `jb2` (and `kb1`, `kb2`) none was below and 88 and 89 %
+  were in the channel, which then held 17 600 to 17 800 cells; here it holds 17 275 to
+  17 441.
+- **Nets with pins on both sides of a macro** (a signal net of 2 to 20 pins, none of
+  them a macro's, whose pins lie below and above a macro within its width less 30 µm
+  a side, or left and right of it within its height; final databases): 277, 265, 281
+  and 307 in `nb1` to `nb4`, 267 in `jb1`, 269 and 251 in `kb1`, `kb2`. All but one of
+  them are at the three history macros (220 µm high); the nine lower macros of
+  `rx_data` have one in one run. `kb1` and `kb2`, which closed, have as many as the
+  runs that fail, 73 and 112 of them driven from `rx_decide`.
+- **`rx_all_macros_edge.tcl`**: every macro on the top or the bottom edge of the core,
+  40 µm from it, pins towards the core: `rx_handoff`'s history at the left of
+  `rx_data`'s bottom row, `rx_decide`'s two at the right of its top row. After
+  placement 18 to 21 nets have pins on both sides of a macro and 23 to 28 in the final
+  databases, all at `rx_handoff`'s history and all driven by buffers of the top level
+  (`buf_8`, `buf_16` in the rows left behind the macro, the twelve read). The grid's
+  warnings at the floorplan are the 36 of `nb1`.
+- **`eb1` to `eb4`**: no path into `pq_*` is among the twelve worst of any. The
+  worst path of `eb1`, `eb2` and `eb4` and the second of `eb3` is `dc_block`'s `out_re`
+  → `det_a`'s `a_re1` or `a_im1`: +0.10, −0.19, +0.13 and −0.14 ns (11 and 7 endpoints
+  fail). `eb2`'s has 52 pins and 6.32 ns: seven `buf_16` and two `buf_8` from the
+  flip-flop to the product (1.42 ns; the flip-flop's first buffer is at x 1335, y 774
+  and the product at 3350, 3900, the buffers 259 to 1163 µm apart), then the product
+  `k_im · x_re` with **20 `rebuffer` cells in series** (1.46 ns), then the sum. The
+  positions and that chain were read in `eb2` alone. `eb3`'s worst is the tracker's `back` → `y0`, +0.11 ns.
+- **`rx_all_macros_edge2.tcl`**: as the file before, with the three history macros
+  together: `rx_decide`'s two, `rx_handoff`'s and `rx_symbol`'s two slots on the top
+  edge, `rx_chan`'s three and the deinterleaver's four on the bottom. The grid's
+  warnings are the same 36.
+- **`ec1` to `ec4`**: no endpoint fails. The worst path is the Viterbi decoder's in
+  all four (`bm_pp` or `bm_pm` → `path` or `metric`, +0.27 to +0.34 ns), and every
+  path listed is at +0.27 ns or more. `dc_block`'s `out_re` → `det_a`'s `a_re1` is
+  +0.37 ns in `ec1` (38 pins, 5.68 ns: three `buf_16`, one `buf_8` and three smaller
+  buffers to the product, 1.14 ns, and no `rebuffer` cell) and +0.41 ns in `ec2`; it is
+  not among the paths listed of `ec3`, `ec4`. No path into `pq_*` is listed in any.
+  Nets with pins on both sides of a macro, final databases: 68, 68, 72 and 69, of them
+  20 to 24 at `rx_handoff`'s history (all but one from buffers of the top level) and 39 to 45 at the
+  two macros of the deinterleaver's first bank on the bottom edge (75 µm high), 15 to 29 of those driven from `rx_data`'s
+  logic (`u_oct`, `u_sig`).
+- **`rx_all_macros_edge3.tcl`, `ed1`**: the placement of `edge2` with a placement
+  blockage from the back of every macro to the core's edge, 20.5 µm wider than the
+  macro on either side, so that the rows left behind a macro take no cell. One seed.
+  Nets with pins on both sides of a macro: 12 after placement and 12 in the final
+  database, where `ec1` has 68. The twelve are nets of two pins from buffers of the
+  top level, all in the row at y 136.08 µm, the first in front of the deinterleaver's
+  macros (their pin side is at 133.77 µm), running left to right past the second
+  macro: the count's 5 µm of tolerance takes them, and no net has a pin behind a
+  macro. No endpoint fails: +0.34 ns (the Viterbi decoder's `metric` → `ma`),
+  `rx_handoff`'s `y2_re` → `p3_re` +0.45 ns, `dc_block`'s `out_re` → `det_a`'s `a_im1`
+  +0.55 ns. Hold +0.19 ns, where the four `ec` have +0.20 to +0.23 ns.
+
+**Read together.** The channel did not hold what it held in `jb` and `kb`: with a
+netlist that differs in `det_a` alone, 11 to 19 % of the multipliers' cells lay below the
+lower macro in all four seeds and the products failed in three. In the two runs whose
+failing paths were placed (`nb1`, `nb4`) the slow cells drive single nets across a
+history macro, and the detailed router made the five read two to three times as long
+as the distance between their pins; `nb1` and `nb2` ended 0.47 and 0.23 ns below
+the repair's last estimate, where no other run here is more than 0.04 ns below it.
+Such nets were there in the runs that
+closed too (`kb1`, `kb2`), so their count decides nothing. With the macros on the
+edges 23 to 28 and 68 to 72 are left, none of them on a path listed, and no path at a
+history macro fails in those eight runs; what was left in `eb` is one path of logic
+and distance, which in `eb2` runs from `dc_block` near the bottom left to `det_a` near
+the top right, with `rx_handoff`'s history and `rx_decide`'s at opposite corners.
+With the three histories side by side that path is at +0.37 and +0.41 ns in the two
+runs where it is listed, and four seeds of one set-up close, each above the 0.2 ns
+that has not held from seed to seed: no set-up of the whole closed in more than two
+seeds before. With the blockage no net has a pin behind a macro, and its one seed
+closed 0.07 ns above `ec1`: one seed does not rank it against `edge2`, whose four
+are the evidence, and `edge2` stays the default.
+
+**The script.** `rx_all.sh` takes `MACROS_TCL`, the placement file beside it, and its
+default is now `rx_all_macros_edge2.tcl`; `DECIDE_CHANNEL` is applied with
+`MACROS_TCL=rx_all_macros.tcl` alone, which repeats `nb1` to `nb4`, and a
+`DECIDE_CHANNEL` given with another placement stops the script. The `eb`, `ec` and
+`ed` runs were started by the script before that change of default, with `MACROS_TCL`
+given: the `macros.tcl` in each of the nine keep copies is byte for byte the placement
+file of this commit that the run was given, and the script with its new default has
+started no run yet. Kept on the server: `asic-<run>_rx_all-keep` of all thirteen (reports, logs, final
+database, SPEF, netlist, set-up); their working directories are removed.
+
+**Not shown.** Why the router goes round (the layers the macros block were not read). That every net across a macro is routed
+so: five were read. The repair's estimate of those five nets. The edge
+placement with a tree other than this one, or with more than four seeds. Where the
+slow nets of `nb2` and `nb3` lie; the `dc_block` → `det_a` path's placement in `eb1`,
+`eb3`, `eb4`. What the
+nets behind the deinterleaver's macro cost; `edge3` in more than one seed. A run
+started by the script with its new default. The slow corner; sign-off.

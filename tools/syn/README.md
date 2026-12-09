@@ -53,12 +53,25 @@ than once to runs that were larger, slower or later-read than the question neede
   `OUT_CLOCK_LATENCY=`. With the ideal edge the tree's 2 ns is
   counted against the outputs, and the hold repair delayed the inputs read by 3.1 to
   3.8 ns. The 2.0 is an assumption about what is beyond the ports, not a measurement.
-- `rx_decide`'s two history macros: `rx_all.sh` places the pair with its pins facing
+- The macros of the whole: `rx_all.sh` takes `MACROS_TCL`, `rx_all_macros_edge2.tcl`
+  unless given: every macro on the top or the bottom edge of the core, pins towards
+  the core, the three history macros side by side. A macro with rows on both sides
+  gets nets across it (250 to 310 a run at the three history macros when they stood at
+  mid height); the detailed router took the five read round the macro, two to three
+  times the distance between their pins. With the default four seeds closed at +0.27 to +0.34 ns
+  (`docs/gates/silicon_probe.md`, 2026-12-08). Macros that one block's register feeds
+  go on one edge together: with `rx_handoff`'s history and `rx_decide`'s at opposite
+  corners two seeds of four failed from `dc_block` to `det_a` (5 mm apart in the one
+  read).
+- `rx_decide`'s two history macros in the placement before
+  (`MACROS_TCL=rx_all_macros.tcl`): `rx_all.sh` places the pair with its pins facing
   across a channel of `DECIDE_CHANNEL` µm, 240 unless given; empty is back to back, as
   `rx_all_macros.tcl` has it and every run before 2026-12-06 had. Back to back the
   block's multipliers lay on both sides of the pair in three runs and its products
   failed; across 240 they stayed together and the products closed in both seeds
-  run (`docs/gates/silicon_probe.md`, 2026-12-06 and 12-07).
+  run (`docs/gates/silicon_probe.md`, 2026-12-06 and 12-07), and with the next tree a
+  tenth to a fifth of them lay below the pair in four seeds and three failed
+  (2026-12-08).
 - The repair's setup margin: `rx_all.sh` takes `SETUP_SLACK_MARGIN` (ns), 0.3 unless
   given, empty for the flow's zero. The flow's last setup repair works against the
   estimate after global routing, and the final report has differed from it by 0.3 ns
