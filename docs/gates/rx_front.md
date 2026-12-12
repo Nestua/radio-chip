@@ -5884,3 +5884,51 @@ the upper half alone: 2361 and 1 mismatches there, none in `det`, `det_y`, `det_
 
 **Not shown here:** the timing in the whole; the block alone is in `silicon_probe.md`,
 this date.
+
+## 2026-12-12 · G3 · `decide`: a vector that the last bit of `LTF_TAP_ENERGY` decides
+
+Open since 2026-12-05 ("Not done", the second entry of that date): no vector of `decide`
+or `front` bit the last bit of the constant in `rx_decide`'s rules (2·confirmation and
+2·coherence against `LTF_TAP_ENERGY` · energy; the constant is 507 834). No change of the
+RTL or of the model.
+
+**The search** (`rvec decide`, at w = 12): the scene is the one of `residual_high` and
+`coherence_alone`, a frame whose frequency steps between the short and the long training
+field. For seed after seed (0xDEC1_5000 + k) the step at which the candidate is no longer
+acquired is bisected between 60 and 138 kHz, 24 halvings (the ADC's stream repeats past some 21), and every stream on the way is
+tried; the first with a decision that holds with E_L and fails with E_L + 1 is kept
+(`DecideCover::tap_lsb`, counted where the result falls inside the segment and required
+at w = 12; 1000 seeds at most, the generator fails without a hit). One trial is a
+millisecond of the model; the hit is seed k = 33 at its eleventh halving, and the search
+adds 1.4 to 2 s to `rvec decide` (the review's measurement).
+
+**The segment** `tap_energy_lsb_33` (993 lines): one decision, T1 358, confirmation
+3544785659499, coherence 3133253529409, energy 12339656. 2·coherence − 507 834 · energy = 10 193 714, less than
+the energy; with 507 835 it is −2 145 942. The confirmation rule holds by
+823 074 453 894. The candidate is acquired (`Q 358 21006 -688 21006`).
+
+`make -C hw vectors`, `make -C hw decide` (18 runs, six builds by three clock patterns, 0 mismatches in each; the last):
+
+```
+decide G3 (R = 16, D = 5, W = 12): 19 segments, 27302 samples, 75 acceptances, 72 results (70 with sums, 20 with the fine sum, 0 held to the schedule's cycle, 0 grants and rotation starts held), 71 decisions delivered, 20 acquisitions, 76 resets in flight, 66 resets at the flags, 0 mismatches
+```
+
+The other segments of `hw/vectors/decide.txt` are as they were (the four lines that
+changed besides are the covers' comment lines, with the new count).
+
+**Mutant** (a private copy of `hw/`): `LTF_TAP_ENERGY = 507835` in
+`rtl/gen/rx_front_rom_pkg.sv`. On the vectors of main (18 segments at w = 12) the gate
+passes, 0 mismatches in all 18 runs. On the new vectors it fails in the first run
+(R = 8, D = 4, W = 12, where the gate stops): 7 mismatches, all in `tap_energy_lsb_33`,
+the first `acquired 627: rtl=0 golden=1` (the RTL rejects the candidate the model
+acquires).
+
+**Review.** The independent pre-PR review rebuilt both trees and found two statements of
+this entry's draft wrong (the segment's length, the first mismatch), corrected above; from
+it also the count only of decisions the testbench sees, and the shorter bisection.
+
+**Not shown.** The bit from the other side (a decision that fails with 507 834 and would
+hold with 507 833: the same comparison, one energy lower); the confirmation rule within
+one energy of the constant (here the coherence rule binds); `front`'s vectors, which do
+not bite the bit; w other than 12.
+

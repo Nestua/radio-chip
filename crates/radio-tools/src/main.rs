@@ -1655,7 +1655,14 @@ struct DecideCover {
     /// Decisions with a grid energy between 7/8 of the maximum rounded down and the
     /// model's emax − (emax >> 3): the rounding decides T1.
     keep_rounding: usize,
+    /// Decisions that the last bit of the taps' energy decides: the rules hold with E_L and
+    /// fail with E_L + 1, or fail with E_L and hold with E_L − 1 (whichever the bit's flip
+    /// gives), their result inside the segment.
+    tap_lsb: usize,
 }
+
+/// Seeds tried for a decision on the last bit of the taps' energy (see [`decide_vectors`]).
+const TAP_LSB_SEEDS: u64 = 1000;
 
 /// One decision segment (see [`decide_vectors`]).
 fn decide_segment(
@@ -1710,6 +1717,14 @@ fn decide_segment(
                 let rhs = tap_energy * m.energy;
                 c.coherence_alone +=
                     usize::from(2 * m.confirmation >= rhs && 2 * m.coherence < rhs);
+                let holds =
+                    |e: i128| 2 * m.confirmation >= e * m.energy && 2 * m.coherence >= e * m.energy;
+                // (Only where the result falls inside the segment: the testbench sees no other.)
+                c.tap_lsb += usize::from(
+                    run.is_some_and(|r| r.sums.is_some())
+                        && m.energy > 0
+                        && holds(tap_energy) != holds(tap_energy ^ 1),
+                );
                 c.confirmation_bits = c
                     .confirmation_bits
                     .max(128 - m.confirmation.leading_zeros());
@@ -2422,6 +2437,40 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
             decide_segment(out, "clear_inside_a_run", &x, w, &mut c)?;
         }
         decide_segment(out, "frames_under_own_power_tone", &under_tone, w, &mut c)?;
+        // A decision that the last bit of the taps' energy decides (2·confirmation or
+        // 2·coherence within one energy above E_L · energy, one part in E_L): the frequency
+        // step at which the candidate is no longer acquired is bisected for seed after seed,
+        // every stream on the way is tried, and the first that has such a decision is kept.
+        // Past some 21 halvings the ADC's stream repeats. At w = 12 alone.
+        if w == 12 {
+            let probe = |f: f64, seed: u64| {
+                let x = stepped(f, seed);
+                let mut pc = DecideCover::default();
+                decide_segment(&mut io::sink(), "probe", &x, w, &mut pc)
+                    .ok()
+                    .map(|()| (x, pc))
+            };
+            let scene = (0..TAP_LSB_SEEDS).find_map(|k| {
+                let seed = 0xDEC1_5000 + k;
+                let (mut lo, mut hi) = (60e3, 138e3);
+                (0..24).find_map(|_| {
+                    let mid = 0.5 * (lo + hi);
+                    let (x, pc) = probe(mid, seed)?;
+                    if pc.acquisitions > 0 {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                    (pc.tap_lsb > 0).then_some((x, k))
+                })
+            });
+            let (x, k) = scene.ok_or_else(|| {
+                io::Error::other(format!(
+                    "w = {w}: no decision on the last bit of the taps' energy"
+                ))
+            })?;
+            decide_segment(out, &format!("tap_energy_lsb_{k}"), &x, w, &mut c)?;
+        }
         writeln!(out, "# w = {w}: {c:?}")?;
         let missing: Vec<&str> = [
             (c.timed, "a timed decision"),
@@ -2461,6 +2510,10 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
                 "a coarse wait at w = 12",
             ),
             (usize::from(w != 4) + c.fine_waits, "a fine wait at w = 4"),
+            (
+                usize::from(w != 12) + c.tap_lsb,
+                "a decision on the last bit of the taps' energy",
+            ),
         ]
         .iter()
         .filter_map(|&(n, what)| (n == 0).then_some(what))
