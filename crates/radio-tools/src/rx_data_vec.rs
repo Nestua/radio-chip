@@ -210,6 +210,15 @@ pub struct Cover {
     /// timing; in a run of two packets also the first's against the second's: the search
     /// that needs it counts its own hits).
     theta_before_verdict: usize,
+    /// Marks taken after their packet's good verdict with data window 1 not complete: the
+    /// end by the mark with no steps expected.
+    mark_no_steps: usize,
+    /// Marks taken in the cycle of their packet's good verdict with data window 1 complete
+    /// before it: the steps expected are set in the mark's own cycle.
+    mark_at_verdict: usize,
+    /// Marks taken in the cycle of their packet's good verdict with data window 1 not
+    /// complete: no steps expected, the verdict in the mark's own cycle.
+    mark_at_verdict_early: usize,
     /// Ends with an age, and those whose subtraction wraps.
     ages: usize,
     age_wraps: usize,
@@ -350,6 +359,27 @@ fn run_split(
         .iter()
         .filter(|w| w.window == radio_phy::rx_data::Window::Symbol(1) && verdicts.contains(&w.last))
         .count();
+    // Each mark against its own packet's verdict and data window 1.
+    let mut first_at = 0usize;
+    for (i, b) in beats.iter().enumerate() {
+        match b {
+            HandoffBeat::Sample { first: Some(_), .. } => first_at = taken_at[i],
+            HandoffBeat::End(_) => {
+                let m = taken_at[i];
+                let window1 = s.windows().iter().any(|w| {
+                    w.window == radio_phy::rx_data::Window::Symbol(1)
+                        && w.first >= first_at
+                        && w.last < m
+                });
+                let before = verdicts.iter().any(|&v| v >= first_at && v < m);
+                let at = verdicts.contains(&m);
+                cover.mark_no_steps += usize::from(before && !window1);
+                cover.mark_at_verdict += usize::from(at && window1);
+                cover.mark_at_verdict_early += usize::from(at && !window1);
+            }
+            HandoffBeat::Sample { .. } => {}
+        }
+    }
     if !s.violations().is_empty() {
         return Err(io::Error::other(format!(
             "{label}: violations {:?}",
@@ -650,6 +680,86 @@ pub fn vectors(out: &mut impl Write) -> io::Result<Cover> {
     let mut beats = stream(Rate::R36, 60, 30.0, 0.0)?;
     beats.extend(stream(Rate::R9, 40, 30.0, 0.0)?);
     run(out, &mut c, "two-frames", ratio, &beats, 0, 0)?;
+    // The three searches below come last: a run's count starts from the number of runs
+    // before it, and runs added here leave the others' lines as they were.
+    // A mark after a good verdict and before data window 1 is complete: the end by the mark
+    // with no steps expected (at the antenna's pace the verdict comes while that window
+    // fills; a search over the cut, the generator requires a hit).
+    let mut hit = false;
+    for cut in 231..144 + 80 + 64 {
+        let mut beats: Vec<HandoffBeat> = a[..cut].to_vec();
+        beats.push(HandoffBeat::End(HandoffEnd::Overrun));
+        beats.extend_from_slice(&next);
+        let mut trial = Cover::default();
+        run(&mut Vec::new(), &mut trial, "probe", ratio, &beats, 8, 0)?;
+        if trial.mark_no_steps > 0 {
+            run(
+                out,
+                &mut c,
+                &format!("mark-no-steps-{cut}"),
+                ratio,
+                &beats,
+                8,
+                0,
+            )?;
+            hit = true;
+            break;
+        }
+    }
+    if !hit {
+        return Err(io::Error::other(
+            "no cut puts a mark between the verdict and data window 1's end",
+        ));
+    }
+    // A mark taken in the verdict's own cycle (a beat a cycle to the cut, then the mark
+    // offered in a cycle searched; the generator requires a hit of each): with data window 1
+    // complete before it, where the verdict sets the steps expected in the cycle the mark
+    // reads them, and with that window not complete, where none are expected.
+    for early in [false, true] {
+        let mut hit = false;
+        let cuts = if early {
+            [250usize, 260, 270]
+        } else {
+            [290usize, 295, 300]
+        };
+        'at: for cut in cuts {
+            let mut beats: Vec<HandoffBeat> = a[..cut].to_vec();
+            beats.push(HandoffBeat::End(HandoffEnd::Acquisition));
+            beats.extend_from_slice(&next);
+            // The mark is offered in cycle `gap`: past the samples' own waits, through the
+            // verdict's cycle.
+            for gap in 400..700 {
+                let later = Some((cut, 1, gap));
+                let mut trial = Cover::default();
+                run_split(
+                    &mut Vec::new(),
+                    &mut trial,
+                    "probe",
+                    ratio,
+                    &beats,
+                    0,
+                    0,
+                    later,
+                )?;
+                let got = if early {
+                    trial.mark_at_verdict_early
+                } else {
+                    trial.mark_at_verdict
+                };
+                if got > 0 {
+                    let label = format!("mark-at-verdict-{cut}-{gap}");
+                    run_split(out, &mut c, &label, ratio, &beats, 0, 0, later)?;
+                    hit = true;
+                    break 'at;
+                }
+            }
+        }
+        if !hit {
+            return Err(io::Error::other(
+                "no gap puts a mark in the verdict's cycle",
+            ));
+        }
+    }
     Ok(c)
 }
 
@@ -662,6 +772,9 @@ pub fn write(out: &mut impl Write) -> io::Result<()> {
         || c.late == 0
         || c.window_at_verdict == 0
         || c.theta_before_verdict == 0
+        || c.mark_no_steps == 0
+        || c.mark_at_verdict == 0
+        || c.mark_at_verdict_early == 0
         || c.ages == 0
         || c.age_wraps == 0
     {
