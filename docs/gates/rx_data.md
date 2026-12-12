@@ -736,3 +736,59 @@ that lints; the table has its second result.
 `sigma_q` among the forty listed in any of four seeds; two seeds close setup.
 
 **Review.** The independent pre-PR review's findings are in the PR.
+
+## 2026-12-12 · the runs missing from the vectors: a mark with no steps expected, a mark in the verdict's cycle
+
+Open since the entry of 2026-12-03: three mutants of the end by a mark passed through
+holes of the vectors. No change of the RTL or of the model; `rvec rx_data` gives three
+more runs and requires them.
+
+**Test first.** `rx_data_vec.rs` counts, for every mark of a run, its own packet's good
+verdict and data window 1: `mark_no_steps` (the mark taken after the verdict's cycle with
+that window not complete), `mark_at_verdict` (the mark taken in the verdict's cycle with
+that window complete before it) and `mark_at_verdict_early` (in the verdict's cycle, that
+window not complete), and `rvec rx_data` fails when one is 0. With the 58 runs as they
+were and the first two counted: `a case not covered: … mark_no_steps: 0,
+mark_at_verdict: 0`.
+
+**The runs** (each from the 300-octet frame at 6 Mb/s that the cuts use, followed by the
+frame that decodes; each found by a search that fails the generator when it finds none):
+
+- `mark-no-steps-242`: a beat every 8 clocks, the mark after 242 beats (`Overrun`). At
+  that pace the verdict comes while data window 1 fills (cycle 1932); the cuts from 231
+  to 241 put the mark before it, 242 is the first after (taken in cycle 1936).
+- `mark-at-verdict-290-483`: a beat a clock to beat 290 (data window 1's last beat is
+  287, taken in cycle 335), then the mark (`Acquisition`) offered and taken in cycle 483,
+  the verdict's own. The next frame's beats follow a clock apart.
+- `mark-at-verdict-250-483`: the same with the cut at beat 250, data window 1 not
+  complete: no steps expected and the verdict in the mark's own cycle (the independent
+  review's case; the first draft of this entry had it under "not shown").
+
+The three are the last runs of the file: a run's `adc_count` starts from the number of
+runs before it, and the 58 runs before are as they were, line for line (`git diff` of
+`hw/vectors/rx_data.txt` removes no line). `make -C hw vectors`, then `make -C hw rx_data`:
+
+```
+rvec rx_data: Cover { runs: 61, beats: 193977, ends: [60, 2, 5, 3, 12], octets: 10092, waits: 1725, early: 450, late: 450, drop_takes: 1, window_at_verdict: 1, theta_before_verdict: 14, mark_no_steps: 1, mark_at_verdict: 1, mark_at_verdict_early: 1, ages: 62, age_wraps: 20 }
+rx_data G3: 61 runs, 605818 cycles, 193977 beats, 10329 events, 62 ages, 0 mismatches
+```
+
+**Mutants** (each on a private copy of `hw/`):
+
+| Mutant of `rx_data.sv` | Before | Now |
+|---|---|---|
+| no steps expected: never the end (`mend_of` returns 0 for `exp == 0`) | passes (2026-12-03) | 626 mismatches, the first in `mark-no-steps-242`, cycle 1937: `rx_end` 0 for 1 |
+| `mend_d` from the registered `exp_q` (`mend_of(exp_q)`) | passes (2026-12-03) | 14 mismatches, the first in `mark-at-verdict-290-483`, cycle 484: `rx_end` 1 for 0 |
+| `exp_v` from `exp_q` | passes (2026-12-03) | 14 mismatches, the same run and cycle |
+| no steps expected: `!s_valid` for `!(s_valid && mark_q)` | passes (58 runs, 0 mismatches, run today on the vectors of main) | 14 mismatches, the first in `mark-at-verdict-250-483`, cycle 484: `rx_end` 0 for 1 |
+
+The second and third are one difference at the one place where `exp_v` is read with a
+mark, so the same run bites both the same way.
+
+**Not shown.** A frame of one data symbol with a mark in the verdict's cycle
+(`wd_q < symbols_d` false: `mend_of` is not read); the counters would count such a run,
+the searches here use a frame of 101 symbols. The four mutants argued equivalent on
+2026-12-03 stay argued.
+
+**Review.** The independent pre-PR review found no error; from it: the runs put last, the
+third run and its mutant.
