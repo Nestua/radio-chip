@@ -940,7 +940,7 @@ pub struct Tap {
     pub delay_s: f64,
     /// Mean power (linear; a profile's taps usually sum to 1).
     pub power: f64,
-    /// Rician K-factor, linear (0 = Rayleigh).
+    /// Rician K-factor, linear (0 = Rayleigh, infinite = the line of sight alone).
     pub k_factor: f64,
     /// Doppler shift of the line-of-sight component in Hz (ignored when K = 0).
     pub los_doppler_hz: f64,
@@ -1151,7 +1151,8 @@ pub struct Multipath {
 
 impl Multipath {
     /// Draws the gains of every tap: g = √P·(√(K/(K+1))·e^(j(2π·f_LOS·t + θ)) + √(1/(K+1))·s(t)),
-    /// θ uniform, s a unit-power process with the `doppler` spectrum. `len` ≥ 1 samples of gain
+    /// θ uniform, s a unit-power process with the `doppler` spectrum; K infinite gives the line
+    /// of sight alone, g = √P·e^(j(2π·f_LOS·t + θ)). `len` ≥ 1 samples of gain
     /// are kept; past the end the last gain holds.
     pub fn new(
         taps: Vec<Tap>,
@@ -1165,8 +1166,12 @@ impl Multipath {
             .iter()
             .map(|t| {
                 let k = t.k_factor.max(0.0);
-                let los_amp = (k / (k + 1.0)).sqrt();
-                let nlos_amp = (1.0 / (k + 1.0)).sqrt();
+                // K infinite is the line of sight alone (R0-07d's first tap); K/(K+1) would be NaN.
+                let (los_amp, nlos_amp) = if k.is_infinite() {
+                    (1.0, 0.0)
+                } else {
+                    ((k / (k + 1.0)).sqrt(), (1.0 / (k + 1.0)).sqrt())
+                };
                 let theta = 2.0 * PI * rng.uniform();
                 let scatter = scatter_process(doppler, len, sample_rate_hz, rng);
                 let amp = t.power.sqrt();
