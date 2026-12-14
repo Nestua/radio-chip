@@ -2985,3 +2985,92 @@ slow nets of `nb2` and `nb3` lie; the `dc_block` → `det_a` path's placement in
 `eb3`, `eb4`. What the
 nets behind the deinterleaver's macro cost; `edge3` in more than one seed. A run
 started by the script with its new default. The slow corner; sign-off.
+
+## 2026-12-14 · probe · the whole from the script's default, four more seeds: all close (+0.39, +0.27, +0.25, +0.40 ns; hold +0.17 to +0.27 ns), eight seeds of eight with that placement; re-timed at the slow corner (1.08 V, 125 °C) the nine runs with the three history macros together (eight of `edge2`, `ed1` of `edge3`) fail setup by 3.12 to 3.58 ns, hold met
+
+**Runs.** `fd5_rx_all` to `fd8_rx_all`: `src-s11` (`hw/rtl` of main cd11e7a; main has
+changed no RTL since, to 52833c4), seeds 5 to 8, started by `rx_all.sh` as merged in #139
+with nothing given but `PROBE_CORES=8`, 2026-12-12 16:07 UTC to 2026-12-13 02:59, 01:16,
+01:57 and 02:51. They are the first runs started by the script with
+`rx_all_macros_edge2.tcl` as its default: their `config.mk` and `constraint.sdc` are
+`ec1`'s but for `GPL_RANDOM_SEED`, and their `macros.tcl` is the placement file of main
+byte for byte (it differs from `ec1`'s in two comment lines, which #139's review
+rewrote). Typical corner, the flow's own final report; 39 356 flip-flops and 12 macros.
+
+| Run | Seed | Worst slack between flip-flops | From an input | Failing endpoints | Hold | Cell area | Hold buffers | Power (estimate) |
+|---|---|---|---|---|---|---|---|---|
+| `fd5_rx_all` | 5 | **+0.39 ns** | +0.74 | 0 | +0.22 ns | 8.45 mm² | 1688 + 43 | 0.99 W |
+| `fd6_rx_all` | 6 | **+0.27 ns** | +0.69 | 0 | +0.27 ns | 8.43 mm² | 1621 + 8 | 0.99 W |
+| `fd7_rx_all` | 7 | **+0.25 ns** | +0.61 | 0 | +0.17 ns | 8.42 mm² | 1804 + 0 | 0.99 W |
+| `fd8_rx_all` | 8 | **+0.40 ns** | +0.84 | 0 | +0.18 ns | 8.44 mm² | 1624 + 73 | 1.00 W |
+
+- The repair after global routing (`5_1_grt.log`): the setup pass ended with the flow's
+  warning (RSZ-0062) in all four, at +0.03, +0.02, −0.05 and +0.00 ns in its table; the
+  final report is 0.36, 0.25, 0.30 and 0.40 ns above that. The hold pass reached its
+  margin (0.300 ns) in `fd5`, `fd6`, `fd8` and ended at 0.207 ns with the flow's warning
+  (RSZ-0064) and no buffer added in `fd7`, whose final hold is the lowest of the
+  thirteen runs of the edges (+0.17 ns).
+- The worst path: the Viterbi decoder's in `fd5` and `fd8` (`bm_pm`, `bm_pp` →
+  `metric`), as in `ec1` to `ec4`; in `fd6` `rx_decide`'s NCO (`u_nco.s2` → `p3_re`,
+  59 pins), with `dc_block`'s `out_re` → `det_a`'s `a_re1` third at +0.30 ns; in `fd7`
+  `rx_symbol`'s `r5_m` → `r6_mag` (through `absmul_alone`). Every path listed in the four
+  is at +0.25 ns or more; to an output +0.80 ns or more.
+
+**The slow corner.** `tools/syn/ihp_sg13g2/corner.sh <run> slow` (this commit) reads a
+keep copy's final database and SPEF with the standard cells' and the macros' slow Liberty
+(`slow_1p08V_125C`) and times it again. The wires are the run's own extraction: the
+platform has one RC set, so this changes the cells' corner and not the wires', and it
+times a layout that the flow repaired at the typical corner, not one repaired at the
+slow. `corner.sh ec1 typ` gives +0.27 ns setup and +0.22 ns hold, the flow's final report
+of `ec1`. The nine runs with the three history macros together, eight of `rx_all_macros_edge2.tcl` and `ed1` of `edge3`:
+
+| Run | Typical (flow) | Slow: worst between flip-flops | TNS | From an input | To an output | Hold | The worst path |
+|---|---|---|---|---|---|---|---|
+| `ec1_rx_all` | +0.27 ns | **−3.58 ns** | −22 632 ns | −0.95 | −1.10 | +0.24 ns | `rx_symbol` slot 0's macro → `r2_aim` |
+| `ec2_rx_all` | +0.34 ns | **−3.18 ns** | −22 246 ns | −0.93 | −1.87 | +0.32 ns | the same |
+| `ec3_rx_all` | +0.29 ns | **−3.24 ns** | −22 402 ns | −0.96 | −1.05 | +0.31 ns | `rx_symbol`'s `r5_m` → `r6_mag` |
+| `ec4_rx_all` | +0.31 ns | **−3.22 ns** | −22 499 ns | −1.29 | −1.42 | +0.20 ns | slot 1's macro → `r2_are` |
+| `ed1_rx_all` | +0.34 ns | **−3.12 ns** | −20 249 ns | −0.76 | −1.66 | +0.21 ns | slot 1's macro → `r2_are` |
+| `fd5_rx_all` | +0.39 ns | **−3.27 ns** | −20 579 ns | −0.96 | −1.97 | +0.20 ns | slot 1's macro → `r2_are` |
+| `fd6_rx_all` | +0.27 ns | **−3.32 ns** | −21 923 ns | −1.04 | −1.37 | +0.29 ns | slot 1's macro → `r2_are` |
+| `fd7_rx_all` | +0.25 ns | **−3.35 ns** | −22 646 ns | −1.19 | −2.51 | +0.25 ns | slot 0's macro → `r2_aim` |
+| `fd8_rx_all` | +0.40 ns | **−3.23 ns** | −22 616 ns | −0.80 | −1.14 | +0.28 ns | slot 0's macro → `r2_aim` |
+
+- The macro's read: `rx_symbol`'s 64 × 32 slot macro takes 3.13 ns from its clock to
+  `B_DOUT` at the typical corner (`ec1`) and 5.17 to 5.27 ns at the slow (all nine). On
+  `ec1`'s path from slot 0's macro to `r2_aim[16]` the logic behind the read takes
+  2.55 ns at the typical corner and 4.08 ns at the slow, and the clock's skew and the
+  flip-flop's setup together 0.26 ns at the typical corner and 0.49 ns at the slow: the read alone leaves 0.5 ns of the 6.25 at
+  the slow corner. Not only macros fail: among
+  the twelve worst paths listed are the Viterbi decoder's (`bm_pp` → `path`, −3.09 ns in
+  `ec2`; `bm_pm` → `metric`, −3.22 ns in `ec3`; `metric` → `ma`, −3.10 ns in `ed1`),
+  `rx_symbol`'s `absmul_alone`, the tracker's `err` → `y0` (−3.12 ns in `ec4`),
+  `rx_decide`'s NCO and the FFT's stage 4 (`fd6`, −3.28 and −3.24 ns), `rx_chan`'s
+  macro (−3.34 ns in `ec1`). A TNS of 20 to 23 µs says thousands of endpoints fail, not a
+  few; the count was not read.
+- From an input and to an output the margins rest on the 2.0 ns of latency the
+  constraint gives the outside of the block, which is an assumption at any corner. At the slow
+  corner the chip's own clock tree grows to 2.7 to 2.95 ns while those 2.0 ns stay, so
+  these two columns also carry that mismatch.
+- Hold is met at the slow corner in all nine (+0.20 to +0.32 ns), as expected of it.
+- What the slow corner asks, read off the worst path: a cycle of about 9.4 to 9.8 ns
+  (102 to 107 MHz) with this layout, where the design was built for 6.25 ns.
+
+**Read together.** Eight seeds of eight close with `rx_all_macros_edge2.tcl` at the
+typical corner, four of them started by the script with nothing given, from +0.25 to
++0.40 ns; none ends below the 0.2 ns that once did not hold from seed to seed. That is
+the evidence the default needed. At the slow corner every one of the nine fails by about half a cycle or more, in macro reads and in logic alike: closing 160 MHz there would be a
+different design (more pipeline stages in most blocks, other macros or none), not a
+repair of a few paths. Which corner 160 MHz must close at is a decision for the founder;
+until it is made, the probe's question stays the typical corner's.
+
+**Kept** on the server: `asic-fd5_rx_all-keep` to `asic-fd8_rx_all-keep` (reports, logs,
+final database, SPEF, netlist, set-up), each with the final database of its run, checked
+with `cmp`; their working directories are removed. The slow-corner outputs were not kept on
+the server; `corner.sh` makes them again in minutes.
+
+**Not shown.** The fast corner, and hold there (`corner.sh` takes `fast`; not run). An RC
+corner for the wires. On-chip variation, derating, voltage drop: no sign-off. A layout
+repaired at the slow corner, and what clock it would reach. How many endpoints fail at the
+slow corner. The `asic-fd1_rx_all` to `asic-fd4_rx_all` directories (21 MB each) are starts
+of seeds 1 to 4 stopped after a minute, since they would have repeated `ec1` to `ec4`.

@@ -89,6 +89,7 @@ tools/probe_run.sh paths <run> [place|cts|grt|final]
 tools/probe_run.sh stop <run>
 tools/probe_run.sh keep <run>                # reports, logs, final database
 tools/blk_paths.sh <run> <top>               # slack by kind of path, the worst paths
+ihp_sg13g2/corner.sh <run> <typ|slow|fast>  # a kept rx_all run re-timed at one corner (cells only)
 ```
 
 The header of `probe_run.sh` has the details; the set-up of each family of runs is in
