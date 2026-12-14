@@ -40,6 +40,10 @@ than once to runs that were larger, slower or later-read than the question neede
 
 - "Closes" is written of the runs that were made: their seeds, the typical corner, no
   sign-off. A margin under 0.2 ns in the whole has not held from one seed to the next.
+- The corner: the probe on IHP 130 nm closes at the typical corner (1.2 V, 25 °C) and
+  no other; the slow and fast corners are read, with `ihp_sg13g2/corner.sh`, not closed.
+  Sign-off at real corners belongs to the product's node (the founder, 2026-12-14). At
+  the slow corner the whole of 2026-12 fails by 3.1 to 3.6 ns, about 102 to 107 MHz.
 - A run from a tree that is not the commit's is named as such in the journal.
 - Setup and hold both: a larger `HOLD_SLACK_MARGIN` buys hold at the macros' pins with
   setup margin elsewhere. Runs with memory macros ask 0.3 ns (the founder, 2026-12-02;
