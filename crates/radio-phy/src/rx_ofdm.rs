@@ -329,14 +329,48 @@ pub fn demap(point: Sample, modulation: Modulation) -> Vec<f64> {
     out
 }
 
+/// The weights (outer pair −21/21, inner pair −7/7) of the timing measurement, from the
+/// channel gains |H|² of the four pilots, one set a transceiver. A pilot's phase noise goes as
+/// 1/|H|², a pair's product's as the sum of its two: for one transceiver the pair's weight is
+/// the harmonic combination ab/(a + b) (from the estimate, the same for every symbol; the
+/// pilots' own magnitudes are noisy), and one weak pilot makes its pair worthless. Summed over
+/// transceivers, products of amplitude A_t = a_t·b_t whose noise goes as A_t·(a_t + b_t), the
+/// weight is (Σ_t A_t)² / Σ_t A_t·(a_t + b_t), which is ab/(a + b) for one; a pair no
+/// transceiver hears at both ends has none (`docs/gates/rx_ofdm.md`, R0-17).
+pub fn timing_weights(gain: &[[f64; 4]]) -> (f64, f64) {
+    let pair = |a: usize, b: usize| match gain {
+        // One transceiver: the form the single-chain receiver has always had, to the bit.
+        [g] => {
+            let (x, y) = (g[a], g[b]);
+            if x + y > 0.0 {
+                x * y / (x + y)
+            } else {
+                0.0
+            }
+        }
+        _ => {
+            let s: f64 = gain.iter().map(|g| g[a] * g[b]).sum();
+            let d: f64 = gain.iter().map(|g| g[a] * g[b] * (g[a] + g[b])).sum();
+            if d > 0.0 {
+                s * s / d
+            } else {
+                0.0
+            }
+        }
+    };
+    (pair(3, 0), pair(2, 1))
+}
+
 /// The timing tracker's step for one symbol (step 1 of [`equalise`]): `p` are the four pilots
-/// P(k) at −21, −7, 7, 21, `gain` the channel gains |H|² there, `mean_gain` that of the 52
-/// used subcarriers (any common scale), `polarity_index` the symbol's place in time. Leaves
+/// P(k) at −21, −7, 7, 21, one set a transceiver (each with its own common phase, which the
+/// pairs' products cancel before they are summed over the transceivers), `gain` each
+/// transceiver's channel gains |H|² there ([`timing_weights`]), `mean_gain` that of all
+/// chains over the 52 used subcarriers (any common scale), `polarity_index` the symbol's place in time. Leaves
 /// the slope to remove in `tracking.slope`. The integer receiver's tracker is this fit in
 /// its batch form (`rx_ofdm_fixed::FixedTracking`).
 pub(crate) fn track_timing(
-    p: &[Sample; 4],
-    gain: [f64; 4],
+    p: &[[Sample; 4]],
+    gain: &[[f64; 4]],
     mean_gain: f64,
     polarity_index: usize,
     tracking: &mut Tracking,
@@ -347,20 +381,24 @@ pub(crate) fn track_timing(
     let t = (FFT_SIZE + CP_LEN + FFT_SIZE / 2) as f64 / SYMBOL_LEN as f64 + polarity_index as f64;
     let moved = tracking.shift as f64 * ONE_SAMPLE;
     let predicted = tracking.rate * t;
-    let q: Vec<Sample> = p
+    // Pilots at −21, −7, 7, 21: the outer pair spans 42 subcarriers, the inner 14. Each
+    // transceiver's pairs, then their sum (from the first transceiver's term).
+    let pairs = |p: &[Sample; 4]| {
+        let q: Vec<Sample> = p
+            .iter()
+            .zip(&PILOT_SUBCARRIERS)
+            .map(|(v, &c)| turn(*v, -f64::from(c) * (predicted + moved)))
+            .collect();
+        (cmul(q[3], conj(q[0])), cmul(q[2], conj(q[1])))
+    };
+    let add = |a: Sample, b: Sample| (a.0 + b.0, a.1 + b.1);
+    let (outer, inner) = p
         .iter()
-        .zip(&PILOT_SUBCARRIERS)
-        .map(|(v, &c)| turn(*v, -f64::from(c) * (predicted + moved)))
-        .collect();
-    // Pilots at −21, −7, 7, 21: the outer pair spans 42 subcarriers, the inner 14.
-    let outer = cmul(q[3], conj(q[0]));
-    let inner = cmul(q[2], conj(q[1]));
-    // A pilot's phase noise goes as 1/|H|², a pair's as the sum of its two: the pair's
-    // weight is the harmonic combination of the channel gains (from the estimate, which
-    // is the same for every symbol; the pilots' own magnitudes are noisy). One weak
-    // pilot makes its pair worthless, as it should.
-    let pair = |a: f64, b: f64| if a + b > 0.0 { a * b / (a + b) } else { 0.0 };
-    let (wo, wi) = (pair(gain[3], gain[0]), pair(gain[2], gain[1]));
+        .map(pairs)
+        .reduce(|a, v| (add(a.0, v.0), add(a.1, v.1)))
+        .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
+    // The pairs' weights from the channel gains ([`timing_weights`]).
+    let (wo, wi) = timing_weights(gain);
     let den = 42.0 * 42.0 * wo + 14.0 * 14.0 * wi;
     let error = if den > 0.0 {
         (42.0 * wo * outer.1.atan2(outer.0) + 14.0 * wi * inner.1.atan2(inner.0)) / den
@@ -416,7 +454,45 @@ pub fn equalise_chains(
     cfg: &RxOfdmConfig,
     tracking: &mut Tracking,
 ) -> Option<Equalised> {
-    if windows.is_empty() || windows.len() != channels.len() {
+    let one = vec![0; windows.len()];
+    equalise_transceivers(
+        windows,
+        channels,
+        &one,
+        polarity_index,
+        modulation,
+        cfg,
+        tracking,
+    )
+    .map(|(e, _)| e)
+}
+
+/// [`equalise_chains`] with a common phase per transceiver (R0-17, the founder's decision of
+/// 2026-12-14, `docs/gates/rx_ofdm.md`): the chains share one reference clock (one window,
+/// one tracker), but each transceiver's synthesiser turns its chains by a phase of its own.
+/// `transceiver[i]` names chain i's transceiver, 0 to T − 1, each with at least one chain.
+///
+/// Per transceiver t: the pilots P_t(k) = Σ_{i∈t} Zᵢ(k)·Hᵢ*(k)·s(k) and the phase
+/// φ_t = ∠Σ_k P_t(k)·e^(−j·k·slope). The timing sums each transceiver's pilot-pair products
+/// (in which φ_t cancels). Each data point is Σ_t u_t(k)·e^(−j(φ_t + k·slope)) / (g(k)·K_MOD),
+/// u_t = Σ_{i∈t} Zᵢ·Hᵢ*, g = Σᵢ |Hᵢ|² over all chains. Returns the symbol (its
+/// `common_phase` transceiver 0's) and φ_t of each transceiver. One transceiver is the
+/// one-phase receiver to the bit. `None` as [`equalise_chains`], and for a grouping of
+/// another length or a transceiver with no chain.
+pub fn equalise_transceivers(
+    windows: &[&[Sample]],
+    channels: &[ChannelEstimate],
+    transceiver: &[usize],
+    polarity_index: usize,
+    modulation: Modulation,
+    cfg: &RxOfdmConfig,
+    tracking: &mut Tracking,
+) -> Option<(Equalised, Vec<f64>)> {
+    if windows.is_empty() || windows.len() != channels.len() || transceiver.len() != windows.len() {
+        return None;
+    }
+    let n_tx = transceiver.iter().max().map_or(0, |&m| m + 1);
+    if (0..n_tx).any(|t| !transceiver.contains(&t)) {
         return None;
     }
     let zs = windows
@@ -424,11 +500,13 @@ pub fn equalise_chains(
         .map(|w| fft64(w))
         .collect::<Option<Vec<_>>>()?;
     let add = |a: Sample, b: Sample| (a.0 + b.0, a.1 + b.1);
-    // u(b) and g(b) over the chains, from the first chain's term.
-    let u = |b: usize| {
+    // u_t(b) over transceiver t's chains and g(b) over all, from the first chain's term.
+    let u = |t: usize, b: usize| {
         zs.iter()
             .zip(channels)
-            .map(|(z, h)| cmul(z[b], conj(h[b])))
+            .zip(transceiver)
+            .filter(|(_, &x)| x == t)
+            .map(|((z, h), _)| cmul(z[b], conj(h[b])))
             .reduce(add)
             .unwrap_or((0.0, 0.0))
     };
@@ -442,36 +520,50 @@ pub fn equalise_chains(
     let turn = |v: Sample, angle: f64| cmul(v, (angle.cos(), angle.sin()));
     let used = (-26i8..=26).filter(|&k| k != 0);
     let mean_gain = used.map(|k| g(fft_bin(k))).sum::<f64>() / 52.0;
-    let mut common_phase = 0.0;
+    let mut phases = vec![0.0; n_tx];
     if cfg.pilot_tracking {
         let polarity = f64::from(pilot_polarity(polarity_index));
-        let mut p = [(0.0, 0.0); 4];
-        for ((slot, &c), &base) in p.iter_mut().zip(&PILOT_SUBCARRIERS).zip(&PILOT_BASE) {
-            let t = u(fft_bin(c));
-            let s = polarity * f64::from(base);
-            *slot = (s * t.0, s * t.1);
-        }
+        let p: Vec<[Sample; 4]> = (0..n_tx)
+            .map(|t| {
+                let mut p = [(0.0, 0.0); 4];
+                for ((slot, &c), &base) in p.iter_mut().zip(&PILOT_SUBCARRIERS).zip(&PILOT_BASE) {
+                    let v = u(t, fft_bin(c));
+                    let s = polarity * f64::from(base);
+                    *slot = (s * v.0, s * v.1);
+                }
+                p
+            })
+            .collect();
         if cfg.timing_tracking {
-            let gain = |c: i8| g(fft_bin(c));
-            track_timing(
-                &p,
-                [gain(-21), gain(-7), gain(7), gain(21)],
-                mean_gain,
-                polarity_index,
-                tracking,
-            );
+            // Each transceiver's pilot gains, Σ |Hᵢ|² over its chains.
+            let gains: Vec<[f64; 4]> = (0..n_tx)
+                .map(|t| {
+                    PILOT_SUBCARRIERS.map(|c| {
+                        channels
+                            .iter()
+                            .zip(transceiver)
+                            .filter(|(_, &x)| x == t)
+                            .map(|(h, _)| abs2(h[fft_bin(c)]))
+                            .reduce(|a, v| a + v)
+                            .unwrap_or(0.0)
+                    })
+                })
+                .collect();
+            track_timing(&p, &gains, mean_gain, polarity_index, tracking);
         }
         let removed = if cfg.timing_tracking {
             tracking.slope
         } else {
             0.0
         };
-        let sum = p
-            .iter()
-            .zip(&PILOT_SUBCARRIERS)
-            .map(|(v, &c)| turn(*v, -f64::from(c) * removed))
-            .fold((0.0, 0.0), |a, v| (a.0 + v.0, a.1 + v.1));
-        common_phase = sum.1.atan2(sum.0);
+        for (phase, p) in phases.iter_mut().zip(&p) {
+            let sum = p
+                .iter()
+                .zip(&PILOT_SUBCARRIERS)
+                .map(|(v, &c)| turn(*v, -f64::from(c) * removed))
+                .fold((0.0, 0.0), |a, v| (a.0 + v.0, a.1 + v.1));
+            *phase = sum.1.atan2(sum.0);
+        }
     }
     // Without the tracker nothing is removed and the window stays, whatever the state says.
     let slope = if cfg.pilot_tracking && cfg.timing_tracking {
@@ -484,7 +576,12 @@ pub fn equalise_chains(
     for c in data_subcarriers() {
         let b = fft_bin(c);
         let gain = g(b);
-        let v = turn(u(b), -(common_phase + f64::from(c) * slope));
+        let v = phases
+            .iter()
+            .enumerate()
+            .map(|(t, &phi)| turn(u(t, b), -(phi + f64::from(c) * slope)))
+            .reduce(add)
+            .unwrap_or((0.0, 0.0));
         // A subcarrier with no gain carries no information: weight 0, any point.
         let scale = if gain > 0.0 { grid / gain } else { 0.0 };
         points.push((v.0 * scale, v.1 * scale));
@@ -501,11 +598,15 @@ pub fn equalise_chains(
     } else if slope < -ONE_SAMPLE / 2.0 {
         tracking.shift = tracking.shift.saturating_add(1);
     }
-    Some(Equalised {
-        points,
-        weights,
-        common_phase,
-    })
+    let common_phase = phases.first().copied().unwrap_or(0.0);
+    Some((
+        Equalised {
+            points,
+            weights,
+            common_phase,
+        },
+        phases,
+    ))
 }
 
 /// The soft values of one equalised symbol in coded order (deinterleaved), 48·N_BPSC values:

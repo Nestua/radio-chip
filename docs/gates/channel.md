@@ -691,8 +691,8 @@ Not computed: the divergence factor (the convex ground spreads the reflected ray
 its amplitude at long range) — when the flight path of R0-15 needs the 10 km end, `two_ray`
 takes the spherical geometry and the divergence factor then.
 
-## 2026-12-15 · decision · the founder on the air-to-ground K-factor (R0-07d)
+## 2026-12-14 · decision · the founder on the air-to-ground K-factor (R0-07d)
 
-The founder (2026-12-15): **TR 36.777's constant K (20 dB LOS, 10 dB NLOS) stays the default;
+The founder (2026-12-14): **TR 36.777's constant K (20 dB LOS, 10 dB NLOS) stays the default;
 an elevation-dependent K(θ) is a parameter** (`taps_with` already takes any K). A measured
 K(θ) fit (Matolak & Sun, IEEE TVT 2017) would be G1-gated if the papers are obtained.
