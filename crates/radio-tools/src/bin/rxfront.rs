@@ -1986,6 +1986,205 @@ fn tune(million: usize) {
     }
 }
 
+/// Energy rise at each sample: 10·log10 of the mean power over the last `short` samples over
+/// the mean power over `long` samples ending `gap` samples before the short window; −∞ where
+/// the long window is not yet full.
+fn energy_rise_db(y: &[C], short: usize, gap: usize, long: usize) -> Vec<f64> {
+    let mut cum = Vec::with_capacity(y.len() + 1);
+    cum.push(0.0);
+    for s in y {
+        let last = cum.last().copied().unwrap_or(0.0);
+        cum.push(last + s.0 * s.0 + s.1 * s.1);
+    }
+    (0..y.len())
+        .map(|n| {
+            let span = short + gap + long;
+            if n + 1 < span {
+                return f64::NEG_INFINITY;
+            }
+            let e = n + 1;
+            let ps = (cum[e] - cum[e - short]) / short as f64;
+            let l_end = e - short - gap;
+            let pl = (cum[l_end] - cum[l_end - long]) / long as f64;
+            if pl <= 0.0 {
+                f64::INFINITY
+            } else {
+                10.0 * (ps / pl).log10()
+            }
+        })
+        .collect()
+}
+
+/// Events of a run of `r` samples where both the metric ≥ `th` and the rise ≥ `rho_db` (the
+/// rule of `rx_front::events` on the joint condition, re-arming after each).
+fn joint_events(m: &[f64], rise: &[f64], th: f64, rho_db: f64, r: usize) -> u64 {
+    let (mut run, mut k) = (0usize, 0u64);
+    for (v, e) in m.iter().zip(rise) {
+        if *v >= th && *e >= rho_db {
+            run += 1;
+            if run >= r {
+                k += 1;
+                run = 0;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    k
+}
+
+/// R0-08c: detector A gated by an energy rise. A packet raises the power at its start, noise
+/// does not: an event needs the run of `tune` and, on the same samples, the mean power of the
+/// last 64 samples at least ρ dB above that of 128 samples ending 16 before them. Phase 1, on
+/// `million` M samples of ±8.3 MHz filtered noise per case: the lowest threshold on `tune`'s
+/// grid within the budget with a margin of 2, for each window, run and ρ. Phase 2: Pd and
+/// latency as in `tune` (the same frame seeds).
+fn rise(million: usize) {
+    const CASES: [(usize, usize); 4] = [(48, 4), (48, 8), (56, 6), (56, 8)];
+    const RHOS: [f64; 7] = [f64::NEG_INFINITY, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
+    const BUDGET: f64 = 5e-8 / 2.0;
+    const SHORT: usize = 64;
+    const GAP: usize = 16;
+    const LONG: usize = 128;
+    let grid: Vec<f64> = (0..=100).map(|i| 0.30 + 0.005 * i as f64).collect();
+    let cfg = RxConfig::new(FS);
+    let h = lowpass(0.415, 65);
+    let per_thread = million.div_ceil(threads());
+    println!("# rxfront rise: detector A gated by an energy rise (last {SHORT} samples over {LONG} ending {GAP} before), ±8.3 MHz noise");
+    println!(
+        "# phase 1: {} threads x {per_thread} M samples; threshold = lowest on a 0.005 grid with events/sample <= {BUDGET:.1e} (margin 2)",
+        threads()
+    );
+    let res = par(|t| {
+        let mut rng = Rng::new(0x08c2_0000 + t as u64);
+        let mut c = vec![vec![vec![0u64; grid.len()]; RHOS.len()]; CASES.len()];
+        let mut n = 0u64;
+        for _ in 0..per_thread {
+            let x = fir(&noise(1_000_000, &mut rng), &h);
+            let y = front(&x, &cfg);
+            let e = energy_rise_db(&y, SHORT, GAP, LONG);
+            n += (y.len() - 400) as u64;
+            for (ci, &(l, r)) in CASES.iter().enumerate() {
+                let m = autocorrelation_metric(&y, l);
+                for (ri, &rho) in RHOS.iter().enumerate() {
+                    for (gi, &g) in grid.iter().enumerate() {
+                        let k = joint_events(&m[400..], &e[400..], g, rho, r);
+                        c[ci][ri][gi] += k;
+                        if k == 0 {
+                            // Fewer samples qualify at a higher threshold: no run there either.
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        (c, n)
+    });
+    let n: u64 = res.iter().map(|r| r.1).sum();
+    println!("# L   run  rise     threshold  events/sample   (n = {n})");
+    let mut chosen = Vec::new();
+    for (ci, &(l, r)) in CASES.iter().enumerate() {
+        for (ri, &rho) in RHOS.iter().enumerate() {
+            let rate =
+                |gi: usize| res.iter().map(|x| x.0[ci][ri][gi]).sum::<u64>() as f64 / n as f64;
+            if let Some(gi) = (0..grid.len()).find(|&gi| rate(gi) <= BUDGET) {
+                println!(
+                    "  {l:<3} {r:<4} {rho:>5.1} dB  {:.3}      {:.1e}",
+                    grid[gi],
+                    rate(gi)
+                );
+                chosen.push((l, r, rho, grid[gi]));
+            } else {
+                println!("  {l:<3} {r:<4} {rho:>5.1} dB  none on the grid");
+            }
+        }
+    }
+
+    let f = preamble();
+    let points: [(&str, Channel, f64); 6] = [
+        ("AWGN 0 dB", Channel::Awgn, 0.0),
+        ("AWGN 2 dB", Channel::Awgn, 2.0),
+        ("AWGN 4 dB", Channel::Awgn, 4.0),
+        ("TGn D 6 dB", Channel::Tgn(TgnModel::D), 6.0),
+        ("TGn D 9 dB", Channel::Tgn(TgnModel::D), 9.0),
+        // Last, so that the other points keep the frame seeds of `tune`.
+        ("AWGN −2 dB", Channel::Awgn, -2.0),
+    ];
+    let fpt = 4000usize.div_ceil(threads());
+    println!(
+        "\n# phase 2: {} frames per point (the seeds of `tune`); Pd within 80 samples of the STF start, latency = mean (detection - STF start)",
+        fpt * threads()
+    );
+    println!(
+        "# L   run  rise     thr    {}",
+        points
+            .iter()
+            .map(|p| format!("{:>10}: Pd    lat", p.0))
+            .collect::<Vec<_>>()
+            .join(" |")
+    );
+    let rows = chosen.len();
+    let stats = par(|t| {
+        let mut out = vec![vec![(0usize, 0usize); points.len()]; rows];
+        for (pi, &(_, ch, snr)) in points.iter().enumerate() {
+            let mut rng = Rng::new(0x08c1_0000 + (pi * 1000 + t) as u64);
+            for _ in 0..fpt {
+                let lead = 200 + (rng.uniform() * 200.0) as usize;
+                let delay = rng.uniform();
+                let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
+                let mut x = vec![(0.0, 0.0); lead];
+                x.extend_from_slice(&f);
+                x.extend(vec![(0.0, 0.0); 64]);
+                let x = match ch {
+                    Channel::Awgn => fractional_delay(&x, delay),
+                    Channel::Tgn(m) => {
+                        Multipath::new(tgn_taps(m, false), Doppler::Static, 1, FS, &mut rng)
+                            .apply(&x)
+                    }
+                };
+                let x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                let x = awgn(&x, snr, mean_power(&f), &mut rng);
+                let y = front(&x, &cfg);
+                let e = energy_rise_db(&y, SHORT, GAP, LONG);
+                for (ci, &(l, r, rho, th)) in chosen.iter().enumerate() {
+                    let m = autocorrelation_metric(&y, l);
+                    let q: Vec<f64> = m
+                        .iter()
+                        .zip(&e)
+                        .map(|(v, ev)| if *ev >= rho { *v } else { 0.0 })
+                        .collect();
+                    if let Some(d) = first_run(&q, 0, th, r) {
+                        if d >= lead && d < lead + 80 {
+                            out[ci][pi].0 += 1;
+                            out[ci][pi].1 += d - lead;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    });
+    let total = (fpt * threads()) as f64;
+    for (ci, &(l, r, rho, th)) in chosen.iter().enumerate() {
+        let cells: Vec<String> = (0..points.len())
+            .map(|pi| {
+                let det: usize = stats.iter().map(|s| s[ci][pi].0).sum();
+                let lat: usize = stats.iter().map(|s| s[ci][pi].1).sum();
+                let mean = if det > 0 {
+                    lat as f64 / det as f64
+                } else {
+                    f64::NAN
+                };
+                format!("{:>12.4} {:5.1}", det as f64 / total, mean)
+            })
+            .collect();
+        println!(
+            "  {l:<3} {r:<4} {rho:>5.1} dB  {th:.3} {}",
+            cells.join(" |")
+        );
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
@@ -2006,8 +2205,10 @@ fn main() -> ExitCode {
         "level" => level(n.unwrap_or(400)),
         // n: M noise samples per L and noise; phase 2 is 4000 frames per point.
         "tune" => tune(n.unwrap_or(2000)),
+        // n: M noise samples; phase 2 is 4000 frames per point.
+        "rise" => rise(n.unwrap_or(2000)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise [n]");
             return ExitCode::from(2);
         }
     }
