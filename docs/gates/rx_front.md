@@ -5968,3 +5968,61 @@ item of 2026-12-05 is closed by this entry. Kept on the server: `asic-km0_rx_dec
 `asic-km1_rx_decide-keep`; working directories removed.
 
 **Not shown.** More than one seed; the receiver whole with the change.
+
+## 2026-12-14 · R0-08c · detector A: window and run length against Pd at the false-alarm budget; today's constants are L = 48's run-4 threshold at a margin of 4
+
+Command: `rxfront tune 4000` on the build server (32 threads, docker `rust:1-slim`, sources of
+branch `r0-08c-tune`), output `reports/rx_front_tune.txt`. Float model (`front` then
+`autocorrelation_metric` with the window as a parameter; the rule of `events` restated in the
+tool). Phase 1: 4·10⁹ noise samples per window L ∈ {32, 40, 48, 56, 64, 72}, white and behind
+`tailbw`'s ±8.3 MHz 65-tap low-pass (the narrowest filter that keeps the signal); for each run
+length ∈ {1, 2, 4, 6, 8, 12} the lowest threshold on a 0.005 grid within the budget 5·10⁻⁸
+events per sample (1/s), and within half and a quarter of it. Phase 2: Pd within 80 samples of
+the STF start and the mean latency from it, 4000 frames per point (the same frames for every
+row; CFO ±235 kHz, AWGN or static TGn D, as `rxfront pd`), with the thresholds of the filtered
+noise; the frames themselves are not filtered (as in `pd`), which makes Pd slightly
+pessimistic for a filtered receiver.
+
+- **The filtered noise sets the threshold.** Its lag-16 correlation raises the tail: for L =
+  48, run 4 the threshold at the budget is 0.515 on white noise and 0.555 behind the filter.
+  Where the report has the filtered rate at a white-noise threshold, a threshold chosen on
+  white noise exceeds the budget about tenfold behind the filter (L 32 run 8 and L 40 run 2,
+  both 0.575 on white noise: 5.0·10⁻⁷ and 6.4·10⁻⁷). The rate of today's constants behind the
+  filter, 1.2·10⁻⁸, agrees with the fixed receiver's 1.4·10⁻⁸ (`tailbw`, 2026-11-21).
+- **Today's constants (L 48, run 4, θ 0.575) are exactly the margin-4 row of L = 48, run 4.**
+  At that margin the other run lengths of L = 48 gain at most 0.04 in Pd at 2 dB (run 6:
+  0.847 at 0.4 samples more latency; run 12: 0.862 at 3.8 more).
+
+Pd (2 dB / 0 dB AWGN; TGn D 6 dB) and mean latency at 2 dB, selected rows:
+
+| L | run | margin | θ | Pd 2 dB | Pd 0 dB | TGn D 6 dB | latency 2 dB |
+|---|---|---|---|---|---|---|---|
+| 48 | 4 | 4 (today) | 0.575 | 0.826 | 0.225 | 0.916 | 61.1 |
+| 48 | 8 | 2 | 0.545 | 0.871 | 0.293 | 0.928 | 62.1 |
+| 48 | 8 | 1 | 0.530 | 0.914 | 0.372 | 0.937 | 60.9 |
+| 56 | 8 | 4 | 0.525 | 0.906 | 0.326 | 0.933 | 66.3 |
+| 56 | 6 | 2 | 0.520 | 0.931 | 0.389 | 0.942 | 63.9 |
+| 56 | 8 | 1 | 0.500 | 0.959 | 0.466 | 0.946 | 63.7 |
+| 64 | 2 | 1 | 0.510 | 0.948 | 0.414 | 0.942 | 64.1 |
+| 72 | 4 | 1 | 0.470 | 0.894 | 0.325 | 0.927 | 64.0 |
+
+- L = 56 is the best window of those measured at each margin (margins 2 and 4 were run for
+  L 48–64 only); 64 is close; at margin 1, 72 and 32–40 are worse. Comparing each window's
+  best run at the same margin, L = 56 gains about 0.04 at 2 dB over L = 48 (margin 4: 0.906
+  against 0.862; 2: 0.931 against 0.889; 1: 0.959 against 0.917). At 4 dB every row of
+  L ≥ 48 is ≥ 0.996; at TGn D 9 dB 0.984–0.994. The table's rows are a selection, not each
+  margin's best (L 48's best is run 12 at margins 1 and 2).
+- Two kinds of change: **the threshold and run alone** (`THETA_NUM`, `DET_RUN`: parameters of
+  `det_a`, vectors regenerated, G3 rerun) gain up to 0.09 at 2 dB by giving up margin; **the
+  window** gains about 0.04 more at the same margin, but `rx_latch` requires `COARSE_LEN = 2·L`, so the
+  coarse CFO window, the latch depth and the acquisition's timing move with it (G1/G2 of the
+  front, G3 of `det_a` and `rx_latch`, the probe).
+- A detector event is not a false packet: behind the same filter no acquisition in 2·10⁹
+  samples (`tailbw`, 2026-11-21). The margin buys a lower search duty cycle (power) and tolerance to a
+  filter narrower than ±8.3 MHz (×5 the rate at ±7.5 MHz, `tailbw`); its value is a decision
+  (founder question, 2026-12-14). No constant is changed here.
+
+Not measured yet (R0-08c's other items): per-mode thresholds for slot-gated TDMA (open
+question 6), plateau-shape and energy-rise checks, an adaptive threshold from the noise
+floor, spur resilience (open question 4), the hybrid A + B for TDMA. The fixed receiver at a
+new setting (`tailbw`, G2) follows a decision.
