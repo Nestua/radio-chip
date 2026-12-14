@@ -660,9 +660,33 @@ NaN, a scattered part of 0.1 left in).
   of sight, |1 + ρ| varying along a flight path. `two_ray` gives ρ for one position and
   `taps` a fixed line of sight; the join needs a flight path (positions in time, feeding
   `two_ray` and the Doppler), next, with R0-15.
-- The Earth-curvature difference at 10 km (promised in the G0): not recorded.
+- The Earth-curvature difference at 10 km (promised in the G0): recorded in the next entry.
 - A long `Multipath` run measuring the K and Doppler of the scattered tap statistically: the
   scattered tap is R0-07b's machinery and its G1; the line-of-sight tap is shown exactly above.
 - The elevation-dependent K (open; `taps_with` takes it when it comes).
 - `reflection_coefficient` and `two_ray` return values, not errors: their preconditions
   (positive frequency and distance, heights ≥ 0, ε_r ≥ 1, σ ≥ 0) are stated in their docs.
+
+## 2026-12-14 · G1 note · R0-07d: the flat Earth against the curved one
+
+Command: `cargo test -p radio-phy --test g1_air_ground flat_earth -- --nocapture`. The test
+finds the specular point over a sphere of 4/3 · 6371 km (the standard atmosphere's effective
+Earth) by Fermat's principle, written in the test, and compares the excess path and grazing
+angle with `two_ray`'s flat Earth; ground antenna 3 m.
+
+| h_D | d | excess path, flat | curved | phase at 5.8 GHz | grazing, flat | curved |
+|---|---|---|---|---|---|---|
+| 30 m | 1 km | 0.1799 m | 0.1796 m | 2.2° | 1.890° | 1.887° |
+| 100 m | 1 km | 0.5970 m | 0.5967 m | 2.4° | 5.881° | 5.878° |
+| 30 m | 10 km | 0.0180 m | 0.0148 m | 22.0° | 0.189° | 0.162° |
+| 100 m | 10 km | 0.0600 m | 0.0566 m | 23.8° | 0.590° | 0.558° |
+| 300 m | 10 km | 0.1799 m | 0.1764 m | 24.3° | 1.736° | 1.702° |
+
+Reading: the flat Earth holds to a few degrees of phase within 1 km. At 10 km the bulge
+shortens the excess path by 3–4 mm, about 22–24° of the reflected ray's phase at 5.8 GHz, so
+the interference nulls along a flight path sit at shifted distances; the grazing angle is
+lower by 0.03°, which moves Γ (already near −1) little. The test asserts both sides of that
+(under 3° at 1 km, over 15° at 10 km), so it records the limit rather than a reference match.
+Not computed: the divergence factor (the convex ground spreads the reflected ray, lowering
+its amplitude at long range) — when the flight path of R0-15 needs the 10 km end, `two_ray`
+takes the spherical geometry and the divergence factor then.

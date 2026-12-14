@@ -451,3 +451,64 @@ fn multipath_carries_the_line_of_sight_tap() {
         assert!((rot.1.atan2(rot.0) - step).abs() < 1e-9, "sample {n}");
     }
 }
+
+/// The specular path over a sphere of radius `a` (the 4/3 effective Earth): the ground
+/// antenna at `h1` above the surface, the drone at `h2`, `d` metres apart along the surface;
+/// the reflection point minimises the reflected path's length (Fermat). Returns the excess
+/// path in metres and the grazing angle in radians.
+fn spherical_two_ray(h1: f64, h2: f64, d: f64, a: f64) -> (f64, f64) {
+    let th = d / a;
+    let p1 = (0.0, a + h1);
+    let p2 = ((a + h2) * th.sin(), (a + h2) * th.cos());
+    let dist = |u: (f64, f64), v: (f64, f64)| (u.0 - v.0).hypot(u.1 - v.1);
+    let at = |p: f64| (a * p.sin(), a * p.cos());
+    let len = |p: f64| dist(p1, at(p)) + dist(at(p), p2);
+    let (mut lo, mut hi) = (0.0, th);
+    for _ in 0..200 {
+        let (m1, m2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+        if len(m1) < len(m2) {
+            hi = m2;
+        } else {
+            lo = m1;
+        }
+    }
+    let p = (lo + hi) / 2.0;
+    let r = at(p);
+    let v = (r.0 - p1.0, r.1 - p1.1);
+    let psi = (-(v.0 * p.sin() + v.1 * p.cos()) / v.0.hypot(v.1)).asin();
+    (len(p) - dist(p1, p2), psi)
+}
+
+#[test]
+fn flat_earth_against_the_curved_earth() {
+    // Not a pass/fail of the reference but the flat model's limit, recorded (G0's promise):
+    // within 1 km the two agree; at 10 km the curved Earth shortens the excess path by
+    // millimetres, tens of degrees of phase at 5.8 GHz, moving the interference nulls.
+    let a = 4.0 / 3.0 * 6.371e6;
+    let lambda = C / 5.8e9;
+    for (hd, d) in [
+        (30.0, 1000.0),
+        (100.0, 1000.0),
+        (30.0, 10_000.0),
+        (100.0, 10_000.0),
+        (300.0, 10_000.0),
+    ] {
+        let flat = two_ray(3.0, hd, d, 5.8e9, DRY, Polarisation::Vertical).excess_delay_s * C;
+        let (curved, psi) = spherical_two_ray(3.0, hd, d, a);
+        let phase_deg = 360.0 * (flat - curved) / lambda;
+        println!(
+            "h_D {hd:>5} m, d {d:>6} m: excess path flat {flat:.4} m, curved {curved:.4} m, phase {phase_deg:5.1}° at 5.8 GHz, grazing {:.3}° vs {:.3}°",
+            ((hd + 3.0) / d).atan().to_degrees(),
+            psi.to_degrees()
+        );
+        assert!(curved < flat, "the bulge shortens the excess path");
+        if d <= 1000.0 {
+            assert!(
+                phase_deg.abs() < 3.0,
+                "within 1 km the flat Earth holds: {phase_deg}°"
+            );
+        } else {
+            assert!(phase_deg > 15.0, "at 10 km it does not: {phase_deg}°");
+        }
+    }
+}
