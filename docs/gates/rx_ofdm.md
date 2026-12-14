@@ -1648,7 +1648,13 @@ index, modulation, settings and tracker for all. Assumed and stated: the chains 
 share one oscillator and one sample clock (one CFO, one sampling offset) and are sampled
 together, so one window position and one tracker serve them all; the CFO is removed before,
 as for one chain. Each chain's own synchronisation (ADR 0009 counts it per chain) is the
-front's question, not this block's.
+front's question, not this block's. **Open:** ADR 0009's prototype builds eight chains from
+four two-channel transceivers, each with its own receive synthesiser. A fixed phase between
+synthesisers is absorbed by each chain's H, but the assumption needs one reference clock for
+all transceivers of a link (else each chain has its own CFO and sampling offset), and the
+relative phase noise of two synthesisers gives each pair of chains its own common phase,
+which one φ does not track. To settle before the integer step and in R0-16: per-chain
+(or per-transceiver) common phase before the sum, or a shared LO.
 
 **What changes against one chain** (`equalise`, IEEE 802.11-2020 §17.3.5.9 pilots and
 §17.3.3 estimate unchanged per chain):
@@ -1663,7 +1669,7 @@ front's question, not this block's.
 1. N = 1 against `equalise`: equal to the bit, points, weights, phase and tracker state.
 2. Maximal-ratio combining's textbook gain on independent noise: N chains of equal gain and
    equal noise give N times one chain's SNR on the equalised points (Goldsmith, Wireless
-   Communications, §7.2.2: γ_Σ = Σᵢ γᵢ), measured as the error variance at N = 1, 2, 4, 8.
+   Communications, §7.2.4: γ_Σ = Σᵢ γᵢ), measured as the error variance at N = 1, 2, 4, 8.
 3. Diversity in Rayleigh fading: BPSK hard decisions after combining L independent
    unit-power Rayleigh chains with a known channel against the closed form (Proakis, Digital
    Communications, 4th ed., eq. 14.4-15): P_b = ((1−μ)/2)^L · Σ_{k=0}^{L−1} C(L−1+k, k)
@@ -1675,13 +1681,13 @@ Command: `cargo test --release -p radio-phy --test g1_rx_combine -- --nocapture`
 1.100.0): 7 passed, 44 s. Model: `rx_ofdm::equalise_chains`; `equalise` is now its case N = 1.
 The test was written first and failed to compile (no `equalise_chains`).
 
-- **MRC gain on independent noise** (Goldsmith §7.2.2): unit-modulus channels of random phase,
+- **MRC gain on independent noise** (Goldsmith §7.2.4): unit-modulus channels of random phase,
   equal noise (n0 0.1), QPSK, 3000 symbols × 48 points: the equalised points' error variance
   0.19978, 0.09979, 0.05003, 0.02497 at N = 1, 2, 4, 8, a gain of 3.015, 6.013, 9.031 dB
   against 3.010, 6.021, 9.031 (bound 0.1 dB).
 - **Rayleigh diversity** (Proakis eq. 14.4-15): BPSK hard decisions after combining L
   independent unit-power Rayleigh chains with the true channel, at γ̄ = 0, 5, 10 dB per chain,
-  about 2000 errors a point (≥ 96 000 bits): L = 1: 1.453e-1, 6.299e-2, 2.318e-2 against
+  at least 2000 errors and 96 000 bits a point: L = 1: 1.453e-1, 6.299e-2, 2.318e-2 against
   1.464e-1, 6.418e-2, 2.327e-2; L = 2: 5.942e-2, 1.203e-2, 1.630e-3 against 5.806e-2,
   1.183e-2, 1.599e-3; L = 4: 1.109e-2, 5.126e-4, 9.747e-6 against 1.110e-2, 5.073e-4,
   9.698e-6; every point within 4 binomial standard deviations.
@@ -1689,7 +1695,8 @@ The test was written first and failed to compile (no `equalise_chains`).
   error variance than from one (20 000 symbols each; bound 4 ± 0.4).
 - **Without noise** the points are the transmitted 16-QAM symbols for any N = 1…8 Rayleigh
   channels (1e-9), and the weights are Σᵢ|Hᵢ(k)|² over its mean, computed in the test.
-- **N copies of one chain** (same window and estimate, pilot and timing tracking on, 40 ppm):
+- **N copies of one chain** (same window and estimate, pilot and timing tracking on, the tracker starting at
+  40 ppm, the window drifting 0.02 samples a symbol):
   points, weights, phase and tracker equal one chain's over 40 symbols (1e-9; the receiver
   uses only ratios of u and g).
 - **N = 1**: the test against `equalise` now checks only the wrapper. That N = 1 is the
@@ -1703,8 +1710,19 @@ first chain only, u from the last chain only, u summed with the wrong sign, no c
 from the first chain, the timing's gains from the first chain, the length check removed. In
 the first round 4 of them passed (√|H|², the mean gain, the pilots, the timing's gains: the
 first tests had tracking off and unit-modulus channels); the noise-free, copies and pilot
-tests were added for them.
+tests were added for them. The equal-gain test alone would pass equal-gain combining too
+(unit-modulus channels); the Rayleigh and noise-free tests pin the weights to MRC.
 
 **Not done here.** The integer data path (`rx_ofdm_fixed`: u and g grow by log₂N bits, the
 estimate's shift shared by the chains), its G2 against this float model, the chains in the
 whole receiver (`decode_ppdu` over N streams) and antenna selection: next, under R0-17.
+
+## 2026-12-15 · decision · the founder on the chains' oscillators (R0-17)
+
+The open point of the G0 above, decided by the founder (2026-12-15): **one reference clock for
+all transceivers of a link is a hard requirement** (one CFO and one sampling offset for all
+chains), and **the common phase is estimated and removed per transceiver before the sum**
+(each synthesiser's phase noise its own). Today's `equalise_chains` takes one φ for all
+chains; the per-transceiver φ (a pilot sum and a CORDIC per transceiver, the chains grouped by
+transceiver) comes with the integer step, and its G1 with a channel whose transceivers have
+independent phase noise.

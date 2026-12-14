@@ -6119,3 +6119,11 @@ noise at −12 dBFS, 2 dB under the lock level, where a packet of 6 dB already m
 
 Not covered: the phase jump at a gain change (`agc_transient`), a DC offset per gain state
 (`GainDc`), the front's own hold and its release on a clipping ADC, the fixed receiver.
+
+## 2026-12-15 · decision · the founder on detector A (R0-08c)
+
+On the measurements of 2026-12-14 (`rxfront tune`, `rise`, `riseagc`) the founder chose
+(2026-12-15) the recommendation: **window 48, run 8, margin 2 (θ 0.425), plus the energy-rise
+check of 2 dB** (power of the last 64 samples against 128 samples ending 16 before them).
+Next under R0-08c: the rise check and the new constants in the model (`rx_front`), G1/G3
+vectors, then `det_a.sv` and the rise block in RTL.

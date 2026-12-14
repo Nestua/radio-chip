@@ -403,7 +403,7 @@ pub fn equalise(
 /// [`equalise`] over the chains of one link (R0-17, ADR 0009): one FFT window and one channel
 /// estimate per chain, combined per subcarrier by maximal ratio, u(k) = Σᵢ Zᵢ(k)·Hᵢ*(k) and
 /// g(k) = Σᵢ |Hᵢ(k)|², in place of one chain's Z·H* and |H|² everywhere: the pilots, the
-/// timing's gains, the data points (u·e^(−j(φ + k·slope))·√K_MOD / g) and their weights (g
+/// timing's gains, the data points (u·e^(−j(φ + k·slope)) / (g·K_MOD)) and their weights (g
 /// over its mean). The chains share one oscillator and sample clock, so one window position
 /// and one tracker serve them all (`docs/gates/rx_ofdm.md`, G0 of 2026-12-14). Sums start
 /// from the first chain's term, so one chain is [`equalise`] to the bit. `None` for a window

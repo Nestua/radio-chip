@@ -2,7 +2,7 @@
 //! (`docs/gates/rx_ofdm.md`, G0 of 2026-12-14).
 //!
 //! References we did not write: maximal-ratio combining's SNR gain on independent noise,
-//! γ_Σ = Σᵢ γᵢ (Goldsmith, Wireless Communications, §7.2.2), and the closed-form bit error
+//! γ_Σ = Σᵢ γᵢ (Goldsmith, Wireless Communications, §7.2.4), and the closed-form bit error
 //! rate of BPSK with L-fold maximal-ratio combining in Rayleigh fading (Proakis, Digital
 //! Communications, 4th ed., eq. 14.4-15). And the single-chain receiver as the case N = 1.
 
@@ -293,7 +293,8 @@ fn received_turned(
 fn copies_of_one_chain_are_that_chain() {
     // N identical chains (same window, same estimate): u and g are N times one chain's, and
     // the receiver depends only on their ratios, so points, weights, phase and the tracker
-    // are one chain's — with pilot and timing tracking on, through a 40 ppm clock drift.
+    // are one chain's — with pilot and timing tracking on (the tracker starting at 40 ppm, the window drifting
+    // 0.02 samples a symbol).
     let cfg = RxOfdmConfig::default();
     let mut rng = Rng::new(0x17_3000);
     let x: [Sample; 48] = std::array::from_fn(|_| (1.0 / 2f64.sqrt(), -1.0 / 2f64.sqrt()));
