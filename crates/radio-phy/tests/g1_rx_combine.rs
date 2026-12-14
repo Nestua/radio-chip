@@ -1,0 +1,410 @@
+//! G1 gate for R0-17: combining over one to eight receive chains in the float receiver
+//! (`docs/gates/rx_ofdm.md`, G0 of 2026-12-14).
+//!
+//! References we did not write: maximal-ratio combining's SNR gain on independent noise,
+//! γ_Σ = Σᵢ γᵢ (Goldsmith, Wireless Communications, §7.2.2), and the closed-form bit error
+//! rate of BPSK with L-fold maximal-ratio combining in Rayleigh fading (Proakis, Digital
+//! Communications, 4th ed., eq. 14.4-15). And the single-chain receiver as the case N = 1.
+
+// The helpers outside #[test] functions unwrap too (an inverse FFT of 64 points).
+#![allow(clippy::unwrap_used)]
+
+use radio_phy::channel::{ifft, Rng, Sample};
+use radio_phy::modulation::Modulation;
+use radio_phy::ofdm::{data_subcarriers, fft_bin, PILOT_SUBCARRIERS};
+use radio_phy::rx_ofdm::{equalise, equalise_chains, ChannelEstimate, RxOfdmConfig, Tracking};
+
+/// A complex Gaussian sample of variance `var` (var/2 per axis).
+fn cn(rng: &mut Rng, var: f64) -> Sample {
+    let s = (var / 2.0).sqrt();
+    (rng.gaussian() * s, rng.gaussian() * s)
+}
+
+fn cmul(a: Sample, b: Sample) -> Sample {
+    (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
+}
+
+/// The time-domain window whose 64-point FFT is `bins` (the receiver takes the FFT).
+fn window_of(bins: &[Sample; 64]) -> Vec<Sample> {
+    ifft(bins).unwrap()
+}
+
+/// One symbol on all used subcarriers: `x` on the data subcarriers (grid units), +1 on the
+/// pilots, through channel `h` with noise of variance `n0` per bin.
+fn received(x: &[Sample; 48], h: &ChannelEstimate, n0: f64, rng: &mut Rng) -> Vec<Sample> {
+    let mut z = [(0.0, 0.0); 64];
+    for (c, xv) in data_subcarriers().iter().zip(x) {
+        let b = fft_bin(*c);
+        let n = cn(rng, n0);
+        let y = cmul(h[b], *xv);
+        z[b] = (y.0 + n.0, y.1 + n.1);
+    }
+    for c in PILOT_SUBCARRIERS {
+        let b = fft_bin(c);
+        let n = cn(rng, n0);
+        z[b] = (h[b].0 + n.0, h[b].1 + n.1);
+    }
+    window_of(&z)
+}
+
+fn no_tracking() -> RxOfdmConfig {
+    RxOfdmConfig {
+        pilot_tracking: false,
+        timing_tracking: false,
+        ..RxOfdmConfig::default()
+    }
+}
+
+#[test]
+fn one_chain_is_the_single_chain_receiver() {
+    // `equalise` is now the case N = 1 of `equalise_chains`, so this only checks the wrapper;
+    // that N = 1 is the receiver as it was is shown by the single-chain gates (`g1_rx_ofdm`
+    // and the rest), unchanged and passing on the same code.
+    let mut rng = Rng::new(17);
+    for (i, cfg) in [RxOfdmConfig::default(), no_tracking()]
+        .into_iter()
+        .enumerate()
+    {
+        for sym in 0..20 {
+            let mut h = [(0.0, 0.0); 64];
+            for c in -26i8..=26 {
+                if c != 0 {
+                    h[fft_bin(c)] = cn(&mut rng, 1.0);
+                }
+            }
+            let window: Vec<Sample> = (0..64).map(|_| cn(&mut rng, 1.0)).collect();
+            let mut t1 = Tracking::from_clock_offset(3.0);
+            let mut t2 = t1;
+            let a = equalise(&window, &h, sym, Modulation::Qam16, &cfg, &mut t1);
+            let b = equalise_chains(&[&window], &[h], sym, Modulation::Qam16, &cfg, &mut t2);
+            assert_eq!(a, b, "config {i}, symbol {sym}");
+            assert_eq!(t1, t2, "config {i}, symbol {sym}: tracker");
+        }
+    }
+}
+
+#[test]
+fn equal_chains_give_n_times_the_snr() {
+    // Unit-modulus channels of random phase, equal noise: the error variance of the equalised
+    // points falls by N (γ_Σ = Σ γᵢ). 3000 symbols × 48 points per N.
+    let cfg = no_tracking();
+    let n0 = 0.1;
+    let mut var = Vec::new();
+    for n in [1usize, 2, 4, 8] {
+        let mut rng = Rng::new(0x17_0000 + n as u64);
+        let (mut e2, mut k) = (0.0, 0usize);
+        for sym in 0..3000 {
+            let x: [Sample; 48] = std::array::from_fn(|_| {
+                let s = |r: &mut Rng| if r.uniform() < 0.5 { -1.0 } else { 1.0 };
+                (s(&mut rng), s(&mut rng))
+            });
+            let hs: Vec<ChannelEstimate> = (0..n)
+                .map(|_| {
+                    let mut h = [(0.0, 0.0); 64];
+                    for c in -26i8..=26 {
+                        if c != 0 {
+                            let a = 2.0 * std::f64::consts::PI * rng.uniform();
+                            h[fft_bin(c)] = (a.cos(), a.sin());
+                        }
+                    }
+                    h
+                })
+                .collect();
+            // On air the QPSK point is x·K_MOD (1/√2, IEEE 802.11-2020 Table 17-11); the
+            // receiver returns it to the grid.
+            let k_mod = std::f64::consts::FRAC_1_SQRT_2;
+            let air: [Sample; 48] = std::array::from_fn(|i| (x[i].0 * k_mod, x[i].1 * k_mod));
+            let ws: Vec<Vec<Sample>> = hs.iter().map(|h| received(&air, h, n0, &mut rng)).collect();
+            let wr: Vec<&[Sample]> = ws.iter().map(|w| w.as_slice()).collect();
+            let mut t = Tracking::from_clock_offset(0.0);
+            let eq = equalise_chains(&wr, &hs, sym, Modulation::Qpsk, &cfg, &mut t).unwrap();
+            for (p, xv) in eq.points.iter().zip(&x) {
+                e2 += (p.0 - xv.0).powi(2) + (p.1 - xv.1).powi(2);
+                k += 1;
+            }
+        }
+        var.push(e2 / k as f64);
+    }
+    for (i, n) in [1.0f64, 2.0, 4.0, 8.0].into_iter().enumerate() {
+        let gain_db = 10.0 * (var[0] / var[i]).log10();
+        let want = 10.0 * n.log10();
+        println!(
+            "N = {n}: error variance {:.5}, gain {gain_db:.3} dB (textbook {want:.3})",
+            var[i]
+        );
+        assert!(
+            (gain_db - want).abs() < 0.1,
+            "N = {n}: {gain_db} dB vs {want}"
+        );
+    }
+}
+
+/// Proakis eq. 14.4-15: BPSK, L-fold MRC, Rayleigh, γ̄ per chain.
+fn proakis(l: u32, gamma: f64) -> f64 {
+    let mu = (gamma / (1.0 + gamma)).sqrt();
+    let binom = |n: u32, k: u32| (1..=k).fold(1.0, |a, i| a * f64::from(n - k + i) / f64::from(i));
+    let s: f64 = (0..l)
+        .map(|k| binom(l - 1 + k, k) * ((1.0 + mu) / 2.0).powi(k as i32))
+        .sum();
+    ((1.0 - mu) / 2.0).powi(l as i32) * s
+}
+
+#[test]
+fn rayleigh_diversity_is_the_closed_form() {
+    let cfg = no_tracking();
+    for l in [1usize, 2, 4] {
+        for gamma_db in [0.0, 5.0, 10.0] {
+            let gamma = 10f64.powf(gamma_db / 10.0);
+            let n0 = 1.0 / gamma; // BPSK grid ±1: Es = 1, E|h|² = 1
+            let mut rng = Rng::new(0x17_1000 + (l as u64) * 100 + gamma_db as u64);
+            let (mut err, mut bits) = (0usize, 0usize);
+            let want = proakis(l as u32, gamma);
+            // Enough bits for about 2000 errors, at least 96 000.
+            let symbols = ((2000.0 / want / 48.0).ceil() as usize).max(2000);
+            for sym in 0..symbols {
+                let x: [Sample; 48] =
+                    std::array::from_fn(|_| (if rng.uniform() < 0.5 { -1.0 } else { 1.0 }, 0.0));
+                let hs: Vec<ChannelEstimate> = (0..l)
+                    .map(|_| {
+                        let mut h = [(0.0, 0.0); 64];
+                        for c in -26i8..=26 {
+                            if c != 0 {
+                                h[fft_bin(c)] = cn(&mut rng, 1.0);
+                            }
+                        }
+                        h
+                    })
+                    .collect();
+                let ws: Vec<Vec<Sample>> =
+                    hs.iter().map(|h| received(&x, h, n0, &mut rng)).collect();
+                let wr: Vec<&[Sample]> = ws.iter().map(|w| w.as_slice()).collect();
+                let mut t = Tracking::from_clock_offset(0.0);
+                let eq = equalise_chains(&wr, &hs, sym, Modulation::Bpsk, &cfg, &mut t).unwrap();
+                for (p, xv) in eq.points.iter().zip(&x) {
+                    err += usize::from((p.0 < 0.0) != (xv.0 < 0.0));
+                    bits += 1;
+                }
+            }
+            let ber = err as f64 / bits as f64;
+            // Binomial: 4 standard deviations of the count.
+            let tol = 4.0 * (want * (1.0 - want) / bits as f64).sqrt();
+            println!(
+                "L = {l}, γ̄ = {gamma_db} dB: BER {ber:.3e} vs {want:.3e} ({err} errors in {bits})"
+            );
+            assert!(
+                (ber - want).abs() < tol,
+                "L = {l}, {gamma_db} dB: {ber} vs {want} ± {tol}"
+            );
+        }
+    }
+}
+
+#[test]
+fn without_noise_the_points_are_the_symbols_and_the_weights_the_gain_shares() {
+    // Any channels, no noise: Σ Zᵢ·Hᵢ* = x·K_MOD·Σ|Hᵢ|², so every point is x on the grid; the
+    // weight of subcarrier k is Σᵢ|Hᵢ(k)|² over its mean over the 52 used subcarriers.
+    let cfg = no_tracking();
+    let k_mod = 1.0 / 10f64.sqrt(); // 16-QAM, Table 17-11
+    let mut rng = Rng::new(0x17_2000);
+    for n in 1..=8usize {
+        for sym in 0..10 {
+            let levels = [-3.0, -1.0, 1.0, 3.0];
+            let pick = |r: &mut Rng| levels[(r.uniform() * 4.0) as usize % 4];
+            let x: [Sample; 48] = std::array::from_fn(|_| (pick(&mut rng), pick(&mut rng)));
+            let air: [Sample; 48] = std::array::from_fn(|i| (x[i].0 * k_mod, x[i].1 * k_mod));
+            let hs: Vec<ChannelEstimate> = (0..n)
+                .map(|_| {
+                    let mut h = [(0.0, 0.0); 64];
+                    for c in -26i8..=26 {
+                        if c != 0 {
+                            h[fft_bin(c)] = cn(&mut rng, 1.0);
+                        }
+                    }
+                    h
+                })
+                .collect();
+            let ws: Vec<Vec<Sample>> = hs
+                .iter()
+                .map(|h| received(&air, h, 0.0, &mut rng))
+                .collect();
+            let wr: Vec<&[Sample]> = ws.iter().map(|w| w.as_slice()).collect();
+            let mut t = Tracking::from_clock_offset(0.0);
+            let eq = equalise_chains(&wr, &hs, sym, Modulation::Qam16, &cfg, &mut t).unwrap();
+            let g = |c: i8| -> f64 {
+                hs.iter()
+                    .map(|h| h[fft_bin(c)].0.powi(2) + h[fft_bin(c)].1.powi(2))
+                    .sum()
+            };
+            let mean: f64 = (-26i8..=26).filter(|&c| c != 0).map(g).sum::<f64>() / 52.0;
+            for ((p, w), (xv, c)) in eq
+                .points
+                .iter()
+                .zip(&eq.weights)
+                .zip(x.iter().zip(data_subcarriers()))
+            {
+                assert!(
+                    (p.0 - xv.0).abs() < 1e-9 && (p.1 - xv.1).abs() < 1e-9,
+                    "N {n}: {p:?} vs {xv:?}"
+                );
+                assert!(
+                    (w - g(c) / mean).abs() < 1e-9,
+                    "N {n}, subcarrier {c}: weight {w}"
+                );
+            }
+        }
+    }
+}
+
+/// One symbol through `h` with a common phase `phi` and a timing slope of `delay` samples
+/// (subcarrier k turned by 2π·k·delay/64), pilots with their transmitted signs.
+fn received_turned(
+    x: &[Sample; 48],
+    h: &ChannelEstimate,
+    n0: f64,
+    phi: f64,
+    delay: f64,
+    polarity_index: usize,
+    rng: &mut Rng,
+) -> Vec<Sample> {
+    use radio_phy::ofdm::pilot_polarity;
+    let turn = |v: Sample, c: i8| {
+        let a = phi + 2.0 * std::f64::consts::PI * f64::from(c) * delay / 64.0;
+        cmul(v, (a.cos(), a.sin()))
+    };
+    let mut z = [(0.0, 0.0); 64];
+    for (c, xv) in data_subcarriers().iter().zip(x) {
+        let b = fft_bin(*c);
+        let n = cn(rng, n0);
+        let y = turn(cmul(h[b], *xv), *c);
+        z[b] = (y.0 + n.0, y.1 + n.1);
+    }
+    let base = [1.0, 1.0, 1.0, -1.0];
+    let pol = f64::from(pilot_polarity(polarity_index));
+    for (c, s) in PILOT_SUBCARRIERS.iter().zip(base) {
+        let b = fft_bin(*c);
+        let n = cn(rng, n0);
+        let y = turn((h[b].0 * s * pol, h[b].1 * s * pol), *c);
+        z[b] = (y.0 + n.0, y.1 + n.1);
+    }
+    window_of(&z)
+}
+
+#[test]
+fn copies_of_one_chain_are_that_chain() {
+    // N identical chains (same window, same estimate): u and g are N times one chain's, and
+    // the receiver depends only on their ratios, so points, weights, phase and the tracker
+    // are one chain's — with pilot and timing tracking on, through a 40 ppm clock drift.
+    let cfg = RxOfdmConfig::default();
+    let mut rng = Rng::new(0x17_3000);
+    let x: [Sample; 48] = std::array::from_fn(|_| (1.0 / 2f64.sqrt(), -1.0 / 2f64.sqrt()));
+    let mut h = [(0.0, 0.0); 64];
+    for c in -26i8..=26 {
+        if c != 0 {
+            h[fft_bin(c)] = cn(&mut rng, 1.0);
+        }
+    }
+    for n in [2usize, 3, 8] {
+        let mut t1 = Tracking::from_clock_offset(40.0);
+        let mut tn = t1;
+        for sym in 0..40 {
+            let w = received_turned(&x, &h, 0.05, 0.3, 0.02 * sym as f64, sym, &mut rng);
+            let a = equalise_chains(&[&w], &[h], sym, Modulation::Qpsk, &cfg, &mut t1).unwrap();
+            let ws: Vec<&[Sample]> = (0..n).map(|_| w.as_slice()).collect();
+            let hs = vec![h; n];
+            let b = equalise_chains(&ws, &hs, sym, Modulation::Qpsk, &cfg, &mut tn).unwrap();
+            assert!(
+                (a.common_phase - b.common_phase).abs() < 1e-9,
+                "N {n}, symbol {sym}"
+            );
+            for (p, q) in a.points.iter().zip(&b.points) {
+                assert!(
+                    (p.0 - q.0).abs() < 1e-9 && (p.1 - q.1).abs() < 1e-9,
+                    "N {n}, symbol {sym}"
+                );
+            }
+            for (p, q) in a.weights.iter().zip(&b.weights) {
+                assert!((p - q).abs() < 1e-9, "N {n}, symbol {sym}: weights");
+            }
+            assert!(
+                (t1.rate - tn.rate).abs() < 1e-12
+                    && (t1.slope - tn.slope).abs() < 1e-12
+                    && t1.shift == tn.shift,
+                "N {n}, symbol {sym}: tracker {t1:?} vs {tn:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_pilots_combine_too() {
+    // The common phase from the pilots of N independent chains: its error variance falls N
+    // times (the pilots combine by maximal ratio like the data). Timing tracking off.
+    let cfg = RxOfdmConfig {
+        timing_tracking: false,
+        ..RxOfdmConfig::default()
+    };
+    let x: [Sample; 48] = [(1.0 / 2f64.sqrt(), 1.0 / 2f64.sqrt()); 48];
+    let mut var = Vec::new();
+    for n in [1usize, 4] {
+        let mut rng = Rng::new(0x17_4000 + n as u64);
+        let (mut e2, trials) = (0.0, 20000);
+        for i in 0..trials {
+            let phi = 2.0 * std::f64::consts::PI * rng.uniform() - std::f64::consts::PI;
+            let hs: Vec<ChannelEstimate> = (0..n)
+                .map(|_| {
+                    let mut h = [(0.0, 0.0); 64];
+                    for c in -26i8..=26 {
+                        if c != 0 {
+                            let a = 2.0 * std::f64::consts::PI * rng.uniform();
+                            h[fft_bin(c)] = (a.cos(), a.sin());
+                        }
+                    }
+                    h
+                })
+                .collect();
+            let sym = i % 127;
+            let ws: Vec<Vec<Sample>> = hs
+                .iter()
+                .map(|h| received_turned(&x, h, 0.2, phi, 0.0, sym, &mut rng))
+                .collect();
+            let wr: Vec<&[Sample]> = ws.iter().map(|w| w.as_slice()).collect();
+            let mut t = Tracking::from_clock_offset(0.0);
+            let eq = equalise_chains(&wr, &hs, sym, Modulation::Qpsk, &cfg, &mut t).unwrap();
+            let mut d = eq.common_phase - phi;
+            d -= 2.0 * std::f64::consts::PI * (d / (2.0 * std::f64::consts::PI)).round();
+            e2 += d * d;
+        }
+        var.push(e2 / trials as f64);
+    }
+    let ratio = var[0] / var[1];
+    println!(
+        "common phase error variance: N = 1 {:.3e}, N = 4 {:.3e}, ratio {ratio:.2} (4)",
+        var[0], var[1]
+    );
+    assert!((ratio - 4.0).abs() < 0.4, "ratio {ratio}");
+}
+
+#[test]
+fn mismatched_chains_are_refused() {
+    let cfg = RxOfdmConfig::default();
+    let w = vec![(0.1, 0.0); 64];
+    let h = [(1.0, 0.0); 64];
+    let mut t = Tracking::from_clock_offset(0.0);
+    let q = Modulation::Qpsk;
+    assert!(
+        equalise_chains(&[], &[], 0, q, &cfg, &mut t).is_none(),
+        "no chain"
+    );
+    assert!(
+        equalise_chains(&[&w, &w], &[h], 0, q, &cfg, &mut t).is_none(),
+        "two windows, one estimate"
+    );
+    assert!(
+        equalise_chains(&[&w], &[h, h], 0, q, &cfg, &mut t).is_none(),
+        "one window, two estimates"
+    );
+    assert!(
+        equalise_chains(&[&w[..63]], &[h], 0, q, &cfg, &mut t).is_none(),
+        "short window"
+    );
+}

@@ -1634,3 +1634,77 @@ budget, which had some 9 µs left); nothing else in the table moves, since the d
 asked at the verdict, waits for the divider until 529 as before. Evidence: `cargo test --release
 -p radio-phy --test g2_rx_data_schedule`, 7 tests green with the table's 489 replaced by 509 (and
 held at 489 before the change). Open: `viterbi_out` (3) against the RTL's 5, with the top level.
+
+## 2026-12-14 · G0 · R0-17: combining over one to eight chains (float first)
+
+ADR 0009 (accepted 2026-11-20): a link uses one to eight receive chains, combined per
+subcarrier, u = Σᵢ Zᵢ·Hᵢ*, g = Σᵢ |Hᵢ|², the form the integer data path already has for one
+chain. This entry specifies the float step; the integer path (`rx_ofdm_fixed`, G2) follows
+with its own G0 (widths: u and g grow by log₂N bits; the shift shared by the chains).
+
+**Interface.** `equalise_chains(windows, channels, polarity_index, modulation, cfg,
+tracking)`: one 64-sample FFT window and one channel estimate per chain, the same symbol
+index, modulation, settings and tracker for all. Assumed and stated: the chains of a link
+share one oscillator and one sample clock (one CFO, one sampling offset) and are sampled
+together, so one window position and one tracker serve them all; the CFO is removed before,
+as for one chain. Each chain's own synchronisation (ADR 0009 counts it per chain) is the
+front's question, not this block's.
+
+**What changes against one chain** (`equalise`, IEEE 802.11-2020 §17.3.5.9 pilots and
+§17.3.3 estimate unchanged per chain):
+- data point k: Σᵢ Zᵢ(k)·Hᵢ*(k) · e^(−j(φ + k·slope)) / (Σᵢ |Hᵢ(k)|² · K_MOD) on the grid;
+  its weight Σᵢ |Hᵢ(k)|² over the mean of Σᵢ |Hᵢ|² over the 52 used subcarriers;
+- the pilots: P(k) = Σᵢ Zᵢ(k)·Hᵢ*(k) with the transmitted sign removed; the common phase
+  and the timing measurement from them as for one chain, the timing's gains Σᵢ |Hᵢ(k)|²;
+- N = 1 is `equalise` exactly (the same operations in the same order; `equalise` becomes
+  the case N = 1).
+
+**G1 references** (`crates/radio-phy/tests/g1_rx_combine.rs`):
+1. N = 1 against `equalise`: equal to the bit, points, weights, phase and tracker state.
+2. Maximal-ratio combining's textbook gain on independent noise: N chains of equal gain and
+   equal noise give N times one chain's SNR on the equalised points (Goldsmith, Wireless
+   Communications, §7.2.2: γ_Σ = Σᵢ γᵢ), measured as the error variance at N = 1, 2, 4, 8.
+3. Diversity in Rayleigh fading: BPSK hard decisions after combining L independent
+   unit-power Rayleigh chains with a known channel against the closed form (Proakis, Digital
+   Communications, 4th ed., eq. 14.4-15): P_b = ((1−μ)/2)^L · Σ_{k=0}^{L−1} C(L−1+k, k)
+   ((1+μ)/2)^k, μ = √(γ̄/(1+γ̄)), γ̄ the mean SNR per chain, for L = 1, 2, 4.
+
+## 2026-12-14 · G1 · R0-17: the float receiver combines N chains by maximal ratio; the textbook gain and Proakis' diversity curve hold, N = 1 is the receiver as it was
+
+Command: `cargo test --release -p radio-phy --test g1_rx_combine -- --nocapture` (rustc
+1.100.0): 7 passed, 44 s. Model: `rx_ofdm::equalise_chains`; `equalise` is now its case N = 1.
+The test was written first and failed to compile (no `equalise_chains`).
+
+- **MRC gain on independent noise** (Goldsmith §7.2.2): unit-modulus channels of random phase,
+  equal noise (n0 0.1), QPSK, 3000 symbols × 48 points: the equalised points' error variance
+  0.19978, 0.09979, 0.05003, 0.02497 at N = 1, 2, 4, 8, a gain of 3.015, 6.013, 9.031 dB
+  against 3.010, 6.021, 9.031 (bound 0.1 dB).
+- **Rayleigh diversity** (Proakis eq. 14.4-15): BPSK hard decisions after combining L
+  independent unit-power Rayleigh chains with the true channel, at γ̄ = 0, 5, 10 dB per chain,
+  about 2000 errors a point (≥ 96 000 bits): L = 1: 1.453e-1, 6.299e-2, 2.318e-2 against
+  1.464e-1, 6.418e-2, 2.327e-2; L = 2: 5.942e-2, 1.203e-2, 1.630e-3 against 5.806e-2,
+  1.183e-2, 1.599e-3; L = 4: 1.109e-2, 5.126e-4, 9.747e-6 against 1.110e-2, 5.073e-4,
+  9.698e-6; every point within 4 binomial standard deviations.
+- **The pilots combine too**: the common phase from N = 4 chains' pilots has 4.08 times less
+  error variance than from one (20 000 symbols each; bound 4 ± 0.4).
+- **Without noise** the points are the transmitted 16-QAM symbols for any N = 1…8 Rayleigh
+  channels (1e-9), and the weights are Σᵢ|Hᵢ(k)|² over its mean, computed in the test.
+- **N copies of one chain** (same window and estimate, pilot and timing tracking on, 40 ppm):
+  points, weights, phase and tracker equal one chain's over 40 symbols (1e-9; the receiver
+  uses only ratios of u and g).
+- **N = 1**: the test against `equalise` now checks only the wrapper. That N = 1 is the
+  receiver as it was is shown by every single-chain gate of the crate, unchanged and passing
+  on this code (`cargo test --release -p radio-phy`).
+- Refused: no chain, a different number of windows and estimates, a short window.
+
+**Mutants** (`equalise_chains`, restored with `cp` and `touch`): 10 run, 10 fail — g from the
+first chain only, u from the last chain only, u summed with the wrong sign, no conjugate,
+√|H|² for |H|², only the first window's FFT, the mean gain from the first chain, the pilots
+from the first chain, the timing's gains from the first chain, the length check removed. In
+the first round 4 of them passed (√|H|², the mean gain, the pilots, the timing's gains: the
+first tests had tracking off and unit-modulus channels); the noise-free, copies and pilot
+tests were added for them.
+
+**Not done here.** The integer data path (`rx_ofdm_fixed`: u and g grow by log₂N bits, the
+estimate's shift shared by the chains), its G2 against this float model, the chains in the
+whole receiver (`decode_ppdu` over N streams) and antenna selection: next, under R0-17.
