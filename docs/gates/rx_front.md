@@ -6080,3 +6080,42 @@ Pd within 80 samples and mean latency, on the frames of `tune` (same seeds) plus
 - In phase 2 the long window falls in the DC blocker's start-up (its gear shift, samples
   ≈ 25–190), which adds about 1–3 % to the noise power estimate and lowers the rise by
   0.05–0.13 dB: Pd slightly pessimistic. Phase 1 counts from sample 400, after it.
+
+## 2026-12-14 · R0-08c · the energy-rise check behind the AGC (ADR 0008's hold): Pd holds at 0.995 at 2 dB, and the noise after a packet gives no more events than the budget
+
+Command: `rxfront riseagc 20000` on the build server, output `reports/rx_front_riseagc.txt`.
+The short preamble frame (560 samples) at 2–50 dB SNR over the ±8.3 MHz filtered noise the
+thresholds were set on (`rise`, phase 1), through `FastAttackAgc` without a timer (`lock_hold`
+0, ADR 0008 decision 2 as amended), power over 16 samples, unlock on a large overload, and a
+hold from the control's first lock inside the packet to the packet's end, released there with
+the gain back to the maximum (the tool's knowledge of the packet, as `rxagc`'s `FromLock`;
+the front's own hold and its release on a clipping ADC are not modelled). The gain applied per
+sample, I and Q clipped at ±1, no phase jump at a change. Detector A (L 48, run 8) three ways
+on the same stream: no rise check (θ 0.545), the 2 dB rise of the power after the gain, and
+of the power with each sample divided by its own gain before both power sums (θ 0.425 both).
+Then 3000 samples of noise after the frame, events counted from 80 samples past it. Three
+cases: idle noise at −30 dBFS at the largest gain with the DC blocker on and off, and idle
+noise at −12 dBFS, 2 dB under the lock level, where a packet of 6 dB already moves the gain.
+20000 frames per point; a tail is 5.84·10⁷ samples a point, where the noise alone gives about
+1.2 events at 0.545 (2.0·10⁻⁸) and 1.5 at 0.425 with the rise (2.5·10⁻⁸).
+
+- **Pd holds behind the control.** At 2 dB, 0.9958, 0.9950 and 0.9949 with the rise check
+  (either form) against 0.8601, 0.8604 and 0.8608 without (`rise`, no control: 0.997 and
+  0.871); 1.0000 at 6 dB and above in every case, where the gain moves inside the detection
+  window (`changed` 1.0 from 30 dB at −30 dBFS, from 10 dB at −12 dBFS; 0.22 at 6 dB).
+- **The tails stay at the noise budget.** Over the 24 points: 27 events without the rise check
+  (≈ 29 expected) and 44 with it (≈ 35 expected), at most 6 at a point, including the points
+  where the gain rose at or after the packet's end in every frame (`gain up` 1.0). No firing
+  after strong packets and no false rise when the gain comes back up, within what 5.84·10⁷
+  samples a point can show.
+- **After the gain or with the gain out: identical** in every cell (Pd and tail counts); why,
+  sample by sample, not traced. The simpler form, after the gain, suffices with this control.
+- **A correction.** A first version of this run (not kept in the repo) used the control's
+  withdrawn 512-sample timer instead of the hold. There the gain stayed low after the packet
+  until the control's own power comparison left the lock, and detector A fired 0.3–0.7 times a
+  strong packet in the tail on the DC blocker's leftover (6802–14543 events per 20000 frames at
+  30–50 dB, none with the blocker off). With ADR 0008's release at the packet's end it does
+  not happen. A front whose gain stays low after a packet would see it.
+
+Not covered: the phase jump at a gain change (`agc_transient`), a DC offset per gain state
+(`GainDc`), the front's own hold and its release on a clipping ADC, the fixed receiver.

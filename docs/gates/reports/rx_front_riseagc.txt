@@ -1,0 +1,38 @@
+# rxfront riseagc: detector A (L 48, run 8) and the 2 dB energy rise behind FastAttackAgc without a timer
+# (lock_hold 0, power over 16, unlock on a large overload) with a hold from its first lock in the packet to
+# the packet's end; ±8.3 MHz filtered noise; ADC clipping at ±1; 20000 frames per point.
+# Pd within 80 samples of the STF start. Tail: 3000 samples after the frame, counted from 80 past it;
+# frames with >= 1 event / events. The noise alone gives about 1.2 (no rise) and 1.5 (rise) events a point.
+
+## idle noise −30 dBFS, DC blocker on (2^-7)
+#  SNR  changed  Pd: no rise  after gain  gain out | gain up | tail frames/events: no rise    after gain     gain out
+     2   0.0000      0.8601      0.9958    0.9958 |  0.0000 |                   2/2           4/5          4/5
+     6   0.0000      1.0000      1.0000    1.0000 |  0.0000 |                   1/1           2/2          2/2
+    10   0.0000      1.0000      1.0000    1.0000 |  0.0000 |                   2/2           3/4          3/4
+    15   0.0000      1.0000      1.0000    1.0000 |  0.0000 |                   2/2           2/2          2/2
+    20   0.0016      1.0000      1.0000    1.0000 |  0.0032 |                   1/1           1/1          1/1
+    30   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   3/3           0/0          0/0
+    40   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   1/1           0/0          0/0
+    50   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   2/3           1/1          1/1
+
+## idle noise −30 dBFS, DC blocker off
+#  SNR  changed  Pd: no rise  after gain  gain out | gain up | tail frames/events: no rise    after gain     gain out
+     2   0.0000      0.8604      0.9950    0.9950 |  0.0000 |                   1/1           0/0          0/0
+     6   0.0000      1.0000      1.0000    1.0000 |  0.0000 |                   0/0           1/1          1/1
+    10   0.0000      1.0000      1.0000    1.0000 |  0.0000 |                   1/1           0/0          0/0
+    15   0.0000      1.0000      1.0000    1.0000 |  0.0000 |                   0/0           0/0          0/0
+    20   0.0016      1.0000      1.0000    1.0000 |  0.0023 |                   2/2           0/0          0/0
+    30   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   1/1           3/3          3/3
+    40   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   1/1           2/6          2/6
+    50   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   2/2           4/4          4/4
+
+## idle noise −12 dBFS (2 dB under the lock level), DC blocker on
+#  SNR  changed  Pd: no rise  after gain  gain out | gain up | tail frames/events: no rise    after gain     gain out
+     2   0.0106      0.8608      0.9949    0.9949 |  0.1658 |                   0/0           2/2          2/2
+     6   0.2183      1.0000      1.0000    1.0000 |  0.9989 |                   0/0           2/3          2/3
+    10   1.0000      0.9999      1.0000    1.0000 |  1.0000 |                   0/0           0/0          0/0
+    15   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   0/0           2/2          2/2
+    20   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   1/1           3/3          3/3
+    30   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   1/1           2/2          2/2
+    40   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   2/2           1/1          1/1
+    50   1.0000      1.0000      1.0000    1.0000 |  1.0000 |                   0/0           2/2          2/2

@@ -2185,6 +2185,166 @@ fn rise(million: usize) {
     }
 }
 
+/// R0-08c: the energy-rise check behind the gain control. Packets (the short preamble frame,
+/// 560 samples) at SNRs from 2 to 50 dB over idle noise at the largest gain go through
+/// `FastAttackAgc` without a timer (`lock_hold` 0; ADR 0008, decision 2 as amended: the
+/// front's hold alone keeps the gain), power over 16 samples, unlock on a large overload, and
+/// the hold of the tool's own `FromLock` in `rxagc`: from the control's first lock inside the
+/// packet to the packet's end, released there as by an unlock (the gain back to the maximum).
+/// The gain is applied sample by sample, I and Q clipped at ±1, no phase jump at a change. The
+/// noise is the ±8.3 MHz filtered noise the thresholds were set on (`rise`, phase 1: 2.0·10⁻⁸
+/// and 2.5·10⁻⁸ events per sample). Detector A (L 48, run 8) counted three ways on the same
+/// stream: no rise check (θ 0.545), the 2 dB rise of the power after the gain (θ 0.425), and of
+/// the power with each sample divided by its own gain before both power sums (θ 0.425). Pd
+/// within 80 samples of the STF start; `changed` = frames whose gain moved before that window
+/// closed. Then 3000 samples of noise after the frame: `gain up` = frames whose gain rose at or
+/// after the packet's end; per way, the frames with at least one detector event from 80
+/// samples past the frame on, and the events (the rule of `events`, re-arming).
+fn riseagc(frames: usize) {
+    const L: usize = 48;
+    const RUN: usize = 8;
+    const TAIL: usize = 3000;
+    let agc = FastAttackAgc {
+        power_samples: 16,
+        unlock_on_overload: true,
+        ..FastAttackAgc::ad9361_reset(2)
+    };
+    let h = lowpass(0.415, 65);
+    let f = preamble();
+    let p = mean_power(&f);
+    let fpt = frames.div_ceil(threads());
+    println!(
+        "# rxfront riseagc: detector A (L {L}, run {RUN}) and the 2 dB energy rise behind FastAttackAgc without a timer\n\
+         # (lock_hold {}, power over 16, unlock on a large overload) with a hold from its first lock in the packet to\n\
+         # the packet's end; ±8.3 MHz filtered noise; ADC clipping at ±1; {} frames per point.\n\
+         # Pd within 80 samples of the STF start. Tail: 3000 samples after the frame, counted from 80 past it;\n\
+         # frames with >= 1 event / events. The noise alone gives about 1.2 (no rise) and 1.5 (rise) events a point.",
+        agc.lock_hold,
+        fpt * threads()
+    );
+    let sections: [(&str, f64, Option<u32>); 3] = [
+        (
+            "idle noise −30 dBFS, DC blocker on (2^-7)",
+            -30.0,
+            RxConfig::new(FS).dc_shift,
+        ),
+        ("idle noise −30 dBFS, DC blocker off", -30.0, None),
+        (
+            "idle noise −12 dBFS (2 dB under the lock level), DC blocker on",
+            -12.0,
+            RxConfig::new(FS).dc_shift,
+        ),
+    ];
+    for (bi, (name, idle_dbfs, dc_shift)) in sections.into_iter().enumerate() {
+        let cfg = RxConfig {
+            dc_shift,
+            ..RxConfig::new(FS)
+        };
+        println!("\n## {name}");
+        println!("#  SNR  changed  Pd: no rise  after gain  gain out | gain up | tail frames/events: no rise    after gain     gain out");
+        for (si, snr) in [2.0, 6.0, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0]
+            .into_iter()
+            .enumerate()
+        {
+            // The noise at idle_dbfs at the largest gain; the packet snr above it.
+            let noise_amp = 10f64.powf((idle_dbfs - agc.max_gain_db) / 20.0);
+            let sig_amp = noise_amp * (10f64.powf(snr / 10.0) / p).sqrt();
+            let r = par(|t| {
+                let mut rng = Rng::new(0x08c4_0000 + ((bi * 100 + si) * 1000 + t) as u64);
+                let mut c = [0usize; 11];
+                for _ in 0..fpt {
+                    let lead = 600 + (rng.uniform() * 50.0) as usize;
+                    let end = lead + f.len();
+                    let mut x = vec![(0.0, 0.0); lead];
+                    x.extend(f.iter().map(|s| (s.0 * sig_amp, s.1 * sig_amp)));
+                    x.extend(vec![(0.0, 0.0); TAIL]);
+                    let cfo = (2.0 * rng.uniform() - 1.0) * 235e3;
+                    let x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                    let w = fir(&noise(x.len() + 64, &mut rng), &h);
+                    let wa = noise_amp / mean_power(&w).sqrt();
+                    let x: Vec<C> = x
+                        .iter()
+                        .zip(&w[64..])
+                        .map(|(s, v)| (s.0 + v.0 * wa, s.1 + v.1 * wa))
+                        .collect();
+                    let free = agc.run_held(&x, None, &[]);
+                    let holds: Vec<(usize, usize)> = free
+                        .locks
+                        .iter()
+                        .find(|l| **l >= lead && **l < end)
+                        .map(|l| (*l, end))
+                        .into_iter()
+                        .collect();
+                    let tr = agc.run_held(&x, None, &holds);
+                    let clip = |v: f64| v.clamp(-1.0, 1.0);
+                    let y: Vec<C> = x
+                        .iter()
+                        .zip(&tr.gain_db)
+                        .map(|(s, g)| {
+                            let a = 10f64.powf(g / 20.0);
+                            (clip(s.0 * a), clip(s.1 * a))
+                        })
+                        .collect();
+                    let z = front(&y, &cfg);
+                    let m = autocorrelation_metric(&z, L);
+                    let post = energy_rise_db(&z, 64, 16, 128);
+                    let out: Vec<C> = z
+                        .iter()
+                        .zip(&tr.gain_db)
+                        .map(|(s, g)| {
+                            let a = 10f64.powf(-g / 20.0);
+                            (s.0 * a, s.1 * a)
+                        })
+                        .collect();
+                    let pre = energy_rise_db(&out, 64, 16, 128);
+                    let gate = |e: &[f64]| -> Vec<f64> {
+                        m.iter()
+                            .zip(e)
+                            .map(|(v, ev)| if *ev >= 2.0 { *v } else { 0.0 })
+                            .collect()
+                    };
+                    let hit = |d: Option<usize>| d.is_some_and(|d| d >= lead && d < lead + 80);
+                    let (gp, gr) = (gate(&post), gate(&pre));
+                    c[0] += usize::from(tr.changes.iter().any(|ch| ch.0 > 0 && ch.0 < lead + 80));
+                    c[1] += usize::from(hit(first_run(&m, 0, 0.545, RUN)));
+                    c[2] += usize::from(hit(first_run(&gp, 0, 0.425, RUN)));
+                    c[3] += usize::from(hit(first_run(&gr, 0, 0.425, RUN)));
+                    c[4] += usize::from(
+                        tr.changes
+                            .windows(2)
+                            .any(|w| w[1].0 >= end && w[1].1 > w[0].1),
+                    );
+                    let from = end + 80;
+                    let ones = vec![f64::INFINITY; m.len()];
+                    for (i, (q, th)) in [(&m, 0.545), (&gp, 0.425), (&gr, 0.425)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let k = joint_events(&q[from..], &ones[from..], th, 0.0, RUN) as usize;
+                        c[5 + 2 * i] += usize::from(k > 0);
+                        c[6 + 2 * i] += k;
+                    }
+                }
+                c
+            });
+            let n = (fpt * threads()) as f64;
+            let sum = |i: usize| r.iter().map(|c| c[i]).sum::<usize>();
+            let frac = |i: usize| sum(i) as f64 / n;
+            println!(
+                "  {snr:>4} {:>8.4} {:>11.4} {:>11.4} {:>9.4} | {:>7.4} | {:>21} {:>13} {:>12}",
+                frac(0),
+                frac(1),
+                frac(2),
+                frac(3),
+                frac(4),
+                format!("{}/{}", sum(5), sum(6)),
+                format!("{}/{}", sum(7), sum(8)),
+                format!("{}/{}", sum(9), sum(10)),
+            );
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
@@ -2207,8 +2367,10 @@ fn main() -> ExitCode {
         "tune" => tune(n.unwrap_or(2000)),
         // n: M noise samples; phase 2 is 4000 frames per point.
         "rise" => rise(n.unwrap_or(2000)),
+        // n: frames per point.
+        "riseagc" => riseagc(n.unwrap_or(2000)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc [n]");
             return ExitCode::from(2);
         }
     }
