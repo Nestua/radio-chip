@@ -610,3 +610,59 @@ transcribed in the test (not imported from the library), against the model at a 
 heights, distances and frequencies inside each applicability range, 1e-9 dB; outside them, an
 error; (2) the two-ray limits above; (3) the tap's measured K and Doppler from a long
 `Multipath` run within their binomial/χ² bounds, as R0-07b's G1 does.
+
+## 2026-12-14 · G1 · R0-07d: the air-to-ground model against TR 36.777 and the two-ray textbook
+
+Command: `cargo test -p radio-phy --test g1_air_ground -- --nocapture` (rustc 1.100.0): 10
+passed. Model: `crates/radio-phy/src/air_ground.rs` (`los_probability`, `path_loss_db`,
+`shadow_sigma_db`, `reflection_coefficient`, `two_ray`, `two_ray_gain_db`, `taps`,
+`taps_with`).
+
+- **Tables B-1, B-2, B-3** transcribed in the test from the document, compared with the model
+  on 16 heights at and around every row's limits, 10 distances and 2.4, 5.2, 5.8 GHz: 300 LOS
+  probabilities (1e-12), 51 shadowing σ (1e-12) and 4320 path losses (1e-9 dB) inside the
+  ranges, the path loss with three masts each (the table's, our dock's 3 m, and 20 m, which
+  brings 6 points onto UMi-AV's free-space term PL′); every point outside a row's range is
+  refused (an error), as the G0 says. So are d_2D of NaN, 0 or −1 (the 100 % rows too), a mast
+  that is NaN, negative or infinite, and a carrier of NaN, 0 or −2.4 GHz.
+- **Taps (B.1.1-1, B.1.1-2)**: the line of sight on the first tap at delay 0 with K infinite;
+  unit power, K of the channel 20.000 and 10.000 dB, rms delay spread 10 and 30 ns (1e-15 s),
+  for RMa-AV and UMa-AV; UMi-AV refused. `taps_with(k_db, ds_s, f_LOS)` takes K and the spread
+  as parameters (the G0's K(θ) slot; `taps` passes the reference's constants) and refuses a K,
+  spread or Doppler that is not finite, and a negative spread.
+- **`Multipath` with K infinite** (R0-07b's channel, changed here): tap 0 of `taps(RmaAv,
+  LOS, 1234.5 Hz)` through `Multipath::new` at 20 MS/s for 4096 samples has modulus √p0
+  (1e-12) and turns by 2π·f_LOS/f_s a sample (1e-9 rad): the line of sight alone, no scattered
+  part. R0-07b's G1 (`g1_channel`, `g1_channel_fading`, `g1_channel_impairments`) unchanged
+  and passing.
+- **Two-ray**: Γ → −1 at a grazing angle of 1 µrad for both polarisations (1e-4), |Γ| ≤ 1 at
+  0.1° to 89°; at normal incidence Γ_h = (1 − √ε)/(1 + √ε) and Γ_v = −Γ_h with ε complex
+  (1e-12, dry ground and sea water); Γ_v = 0 at the Brewster angle of a lossless ground
+  (1e-12); the reflected ray equal to its definition (d_3D/r)·Γ·e^(−j2πfΔτ) at a near
+  geometry where d_3D/r = 0.94 (1e-9); the G0's excess delay (0.597 m, 1.99 ns; the test
+  holds it within 1 % of 2·h_G·h_D/d, measured 0.5 %); beyond the crossover (h_G = 1.5 m,
+  h_D = 10 m, 2.4 GHz: 480 m) 40 dB a decade and the textbook level (4π·h_G·h_D/(λd))², both
+  polarisations, within 0.1 dB.
+
+**Mutants** (restored with `cp` and `touch`): 26 run, 26 fail. In the first round 19 ran and 4
+passed: Γ_v with the conjugate permittivity, the reflected ray's phase sign, its amplitude
+ratio set to 1, and a moved UMi-AV height limit; the normal-incidence, Brewster and definition
+tests were added. The fifth, UMi-AV's PL′ lowered by 1 dB, was equivalent with the tables'
+10 m mast only (free space exceeds the formula for d_3D under 9.5 m at h_UT = 22.5 m, 33 m at
+300 m); the pre-PR review pointed out that `path_loss_db` takes any mast, and the 20 m mast
+now kills it. Added after the review and failing: the line of sight at 1 ns instead of 0, the
+d_2D check skipped on the 100 % rows, a carrier check that lets 0 and negatives through, and
+three on `Multipath`'s K-infinite branch (amplitudes swapped, the branch removed so tap 0 is
+NaN, a scattered part of 0.1 left in).
+
+**Not done, against the G0's plan.**
+- The two rays are not yet joined to the taps: the G0 sums them into the first tap's line
+  of sight, |1 + ρ| varying along a flight path. `two_ray` gives ρ for one position and
+  `taps` a fixed line of sight; the join needs a flight path (positions in time, feeding
+  `two_ray` and the Doppler), next, with R0-15.
+- The Earth-curvature difference at 10 km (promised in the G0): not recorded.
+- A long `Multipath` run measuring the K and Doppler of the scattered tap statistically: the
+  scattered tap is R0-07b's machinery and its G1; the line-of-sight tap is shown exactly above.
+- The elevation-dependent K (open; `taps_with` takes it when it comes).
+- `reflection_coefficient` and `two_ray` return values, not errors: their preconditions
+  (positive frequency and distance, heights ≥ 0, ε_r ≥ 1, σ ≥ 0) are stated in their docs.
