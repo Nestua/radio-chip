@@ -549,14 +549,20 @@ test:
   22.5 m < h_UT ≤ 300 m.
 - PL (dB; f_c in GHz, d in m): RMa-AV LOS = max(23.9 − 1.8 log10(h_UT), 20) log10(d_3D) +
   20 log10(40π f_c/3), 10 m < h_UT ≤ 300 m, d_2D ≤ 10 km. RMa-AV NLOS = max(PL_RMa-AV-LOS,
-  −12 + (35 − 5.3 log10(h_UT)) log10(d_3D) + 20 log10(40π f_c/3)). UMa-AV LOS = 28.0 +
+  −12 + (35 − 5.3 log10(h_UT)) log10(d_3D) + 20 log10(40π f_c/3)), the same ranges. UMa-AV LOS = 28.0 +
   22 log10(d_3D) + 20 log10(f_c), 22.5 m < h_UT ≤ 300 m, d_2D ≤ 4 km. UMa-AV NLOS = −17.5 +
-  (46 − 7 log10(h_UT)) log10(d_3D) + 20 log10(40π f_c/3), 10 m < h_UT ≤ 100 m. UMi-AV LOS =
-  max(PL′, 30.9 + (22.25 − 0.5 log10(h_UT)) log10(d_3D) + 20 log10(f_c)), PL′ free space.
-  UMi-AV NLOS = max(PL_UMi-AV-LOS, 32.4 + (43.2 − 7.6 log10(h_UT)) log10(d_3D) +
-  20 log10(f_c)).
-- σ_SF (dB): RMa-AV LOS 4.2 exp(−0.0046 h_UT), NLOS 6; UMa-AV LOS 4.64 exp(−0.0066 h_UT),
-  NLOS 6; UMi-AV LOS max(5 exp(−0.01 h_UT), 2), NLOS 8.
+  (46 − 7 log10(h_UT)) log10(d_3D) + 20 log10(40π f_c/3), 10 m < h_UT ≤ 100 m, d_2D ≤ 4 km
+  (the table's own range; it overlaps the row deferred to TR 38.901 between 10 and 22.5 m, and
+  UMa-AV's P_LOS and σ_SF start at 22.5 m, so **the model takes UMa-AV from 22.5 m** and
+  refuses below). UMi-AV LOS = max(PL′, 30.9 + (22.25 − 0.5 log10(h_UT)) log10(d_3D) +
+  20 log10(f_c)), PL′ free space (Note 3, not written out there; here 20 log10(4π d_3D f/c)
+  with c = 3·10⁸ m/s, = 20 log10(40π d_3D f_c/3) with f_c in GHz). UMi-AV NLOS =
+  max(PL_UMi-AV-LOS, 32.4 + (43.2 − 7.6 log10(h_UT)) log10(d_3D) + 20 log10(f_c)). Both UMi-AV:
+  22.5 m < h_UT ≤ 300 m, d_2D ≤ 4 km.
+- σ_SF (dB): RMa-AV LOS 4.2 exp(−0.0046 h_UT), 10 m < h_UT ≤ 300 m; NLOS 6, **10 m < h_UT ≤
+  40 m only** (above 40 m P_LOS is 1 and the table has no NLOS value: the model refuses an
+  NLOS shadowing there); UMa-AV LOS 4.64 exp(−0.0066 h_UT), 22.5 m < h_UT ≤ 300 m; NLOS 6,
+  22.5 m < h_UT ≤ 100 m; UMi-AV LOS max(5 exp(−0.01 h_UT), 2), NLOS 8, 22.5 m < h_UT ≤ 300 m.
 - Below the aerial heights the tables defer to TR 38.901; the model refuses those heights
   (an error, not a fallback) until a need for them is shown.
 
@@ -567,7 +573,9 @@ ground's Fresnel reflection coefficient Γ(ψ) at the grazing angle ψ = atan((h
 for vertical or horizontal polarisation with the ground's relative permittivity ε_r and
 conductivity σ as parameters. Its independent checks for G1 are the textbook's own limits:
 Γ → −1 at grazing incidence, and the received power falling as 1/d⁴ (40 dB a decade) beyond
-the crossover distance 4 h_G h_D/λ with the level P_t G (h_G h_D)²/d⁴. At our heights the
+the crossover distance 4 h_G h_D/λ with the level P_t G (h_G h_D)²/d⁴. The crossover is beyond
+our link at our heights (h_G = 3 m, h_D = 100 m: 9.6 km at 2.4 GHz, 20.8 km at 5.2 GHz), so
+G1 checks the limit at a geometry chosen for it (low heights). At our heights the
 excess delay is a few ns (h_G = 3 m, h_D = 100 m, d_2D = 1 km: 2.0 ns), far under a 50 ns
 sample: the ground ray is a slow change of a flat channel's gain with distance and height
 (a deep null where the two cancel), not an extra tap of the delay line. The two rays are
@@ -576,7 +584,10 @@ flight path.
 
 **Fast fading.** One Rician tap from the two-ray line of sight, with K from Reference 1
 (20 dB LOS, 10 dB NLOS), plus the scattered part as a second tap at the delay that makes the
-rms delay spread the reference's 10 or 30 ns. An elevation-dependent K is NOT in Reference 1:
+rms delay spread the reference's 10 or 30 ns. **A simplification of the reference**: there
+these are the targets to which CDL-D's clusters are scaled (TR 38.901 §7.7.6, §7.7.3), not
+the parameters of a two-tap line; and they are given for RMa-AV and UMa-AV only (alternative
+1), so the model has no fast fading for UMi-AV. An elevation-dependent K is NOT in Reference 1:
 the published form K = c_1 exp(c_2 θ) (cited in the survey arXiv:1801.01656, §IV-F) has no
 fitted constants in any free source read so far, and the survey's mean C-band K of 27 to
 31 dB (§IV-C) are secondary. K(θ) stays a parameter of the model with Reference 1's constant
