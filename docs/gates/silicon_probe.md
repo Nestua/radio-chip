@@ -3082,3 +3082,35 @@ repaired at the slow corner, and what clock it would reach. How many endpoints f
 slow corner. The `asic-fd1_rx_all` to `asic-fd4_rx_all` directories (21 MB each), starts of seeds
 1 to 4 stopped after a minute since they would have repeated `ec1` to `ec4`, are removed
 (the founder, 2026-12-14).
+
+## 2026-12-14 · probe · the nine runs with the history macros together re-timed at the fast corner: hold met in all nine (+0.07 to +0.16 ns), setup +1.57 ns or more
+
+**Runs.** The keep copies of `ec1` to `ec4`, `ed1` and `fd5` to `fd8` (entries of
+2026-12-08 and 2026-12-14), re-timed with `tools/syn/ihp_sg13g2/corner.sh <run> fast`
+(main 488c28a): the standard cells' `fast_1p32V_m40C` Liberty and the macros'
+`fast_1p32V_m55C` (the macros ship no −40 °C one), wires as extracted, no derating. Read,
+not closed: the probe closes at the typical corner only (the founder, 2026-12-14).
+
+| Run | Hold (fast) | Hold (typical, flow) | The worst hold path | Setup between flip-flops | From an input | To an output |
+|---|---|---|---|---|---|---|
+| `ec1_rx_all` | +0.13 ns | +0.22 ns | `rx_decide`'s `acq_cfo` → `rx_handoff`'s `acq_cfo_q` | +2.32 | +1.72 | +3.16 |
+| `ec2_rx_all` | +0.12 ns | +0.21 ns | `rx_search`'s shift register `sr` | +2.35 | +1.72 | +2.91 |
+| `ec3_rx_all` | +0.10 ns | +0.23 ns | `rx_symbol`'s `r1_j` → `r2_j` | +2.33 | +1.74 | +3.21 |
+| `ec4_rx_all` | +0.14 ns | +0.20 ns | `rx_symbol`'s `r5_j` → `r6_j` | +2.34 | +1.57 | +3.13 |
+| `ed1_rx_all` | +0.13 ns | +0.19 ns | `rx_symbol`'s `soft_v` → the deinterleaver's macro | +2.37 | +1.75 | +2.99 |
+| `fd5_rx_all` | +0.13 ns | +0.22 ns | `rx_decide`'s correlator window `win_im` | +2.39 | +1.69 | +2.94 |
+| `fd6_rx_all` | +0.16 ns | +0.27 ns | the Viterbi decoder's `path` → `fvec` | +2.30 | +1.72 | +3.15 |
+| `fd7_rx_all` | +0.07 ns | +0.17 ns | `rx_symbol`'s `r1_j` → `r2_j` | +2.36 | +1.66 | +2.70 |
+| `fd8_rx_all` | +0.09 ns | +0.18 ns | `rx_search`'s shift register `sr` | +2.40 | +1.80 | +3.33 |
+
+- Hold is 0.06 to 0.13 ns lower than at the typical corner in each run and met in all
+  nine. The worst hold paths are flip-flop to flip-flop with no logic between (shift
+  registers, pipeline copies) and one at a macro's pin (`ed1`); in `fd7`'s the clock
+  reaches the capturing flip-flop 0.13 ns after the launching one and the data takes
+  0.16 ns.
+- From an input is the least setup margin at this corner: the clock tree shrinks to
+  about 1.5 ns while the constraint's 2.0 ns of latency outside the block stays.
+
+**Not shown.** Hold with on-chip variation or derating; an RC corner; hold at the macros'
+−40 °C model, which the PDK does not ship. The outputs were made again with
+`corner.sh` and not kept.
