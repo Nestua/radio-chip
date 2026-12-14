@@ -48,8 +48,9 @@ use radio_phy::channel::{
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
 use radio_phy::rx_front::{
-    acquire, acquisitions, backoff_samples, correct, detect, detections, detector_metric, front,
-    DcBlocker, Detector, RxConfig,
+    acquire, acquisitions, autocorrelation_metric, backoff_samples, correct, detect, detections,
+    detector_metric, front, DcBlocker, Detector, RxConfig, AUTOCORR_LEN, AUTOCORR_RUN,
+    AUTOCORR_THRESHOLD,
 };
 use radio_phy::rx_front_fixed::{
     acquire_fixed, acquisitions_fixed, detections_fixed, to_adc, FixedRxConfig, ADC_FULL_SCALE,
@@ -1782,6 +1783,209 @@ fn level(frames: usize) {
     }
 }
 
+/// First index at or after `from` where `run` consecutive metric samples are ≥ `th` (the
+/// rule of `rx_front::events`, restated here for a window the model does not expose).
+fn first_run(m: &[f64], from: usize, th: f64, run: usize) -> Option<usize> {
+    let mut c = 0;
+    for (n, &v) in m.iter().enumerate().skip(from) {
+        if v >= th {
+            c += 1;
+            if c >= run {
+                return Some(n);
+            }
+        } else {
+            c = 0;
+        }
+    }
+    None
+}
+
+/// R0-08c: detector A's window L and run length against Pd and latency at the false-alarm
+/// budget (5·10⁻⁸ events per sample = 1/s at 20 MHz). Phase 1 sets, for each (L, run), the
+/// lowest threshold on a 0.005 grid whose event rate on `million` M samples of noise (after
+/// the DC blocker) is within the budget, for white noise and for noise behind the ±8.3 MHz
+/// 65-tap low-pass of `tailbw` (the narrowest filter that keeps the signal; its correlation
+/// at lag 16 raises the tail, `docs/gates/rx_front.md` 2026-11-21); the filtered one sets the
+/// threshold. Phase 2 measures Pd within 80 samples of the STF start and the mean detection
+/// latency from the STF start, on AWGN and static TGn D frames with CFO ±235 kHz, as `pd`
+/// does (frames unfiltered, as in `pd`).
+fn tune(million: usize) {
+    const LS: [usize; 6] = [32, 40, 48, 56, 64, 72];
+    const RUNS: [usize; 6] = [1, 2, 4, 6, 8, 12];
+    const BUDGET: f64 = 5e-8;
+    let grid: Vec<f64> = (0..=100).map(|i| 0.30 + 0.005 * i as f64).collect();
+    let cfg = RxConfig::new(FS);
+    let per_thread = million.div_ceil(threads());
+    println!("# rxfront tune: detector A, window L x run length at the 1 FA/s budget");
+    println!(
+        "# phase 1: {} threads x {per_thread} M noise samples per L and noise; threshold = lowest on a 0.005 grid with events/sample <= {BUDGET:.0e}",
+        threads()
+    );
+    let h = lowpass(0.415, 65);
+    let mut thresholds = Vec::new();
+    for (ni, nname) in ["white", "±8.3 MHz"].into_iter().enumerate() {
+        // counts[l][r][g]
+        let res = par(|t| {
+            let mut rng = Rng::new(0x08c0_0000 + ((ni as u64) << 20) + t as u64);
+            let mut c = vec![vec![vec![0u64; grid.len()]; RUNS.len()]; LS.len()];
+            let mut n = 0u64;
+            for _ in 0..per_thread {
+                let x = noise(1_000_000, &mut rng);
+                let x = if ni == 1 { fir(&x, &h) } else { x };
+                let y = front(&x, &cfg);
+                n += (y.len() - 200) as u64;
+                for (li, &l) in LS.iter().enumerate() {
+                    let m = autocorrelation_metric(&y, l);
+                    let valid = &m[200..];
+                    for (ri, &r) in RUNS.iter().enumerate() {
+                        // Counted as `rx_front::events` does, re-arming after each event.
+                        for (gi, &g) in grid.iter().enumerate() {
+                            let mut run = 0usize;
+                            let mut k = 0u64;
+                            for &v in valid {
+                                if v >= g {
+                                    run += 1;
+                                    if run >= r {
+                                        k += 1;
+                                        run = 0;
+                                    }
+                                } else {
+                                    run = 0;
+                                }
+                            }
+                            c[li][ri][gi] += k;
+                            if k == 0 {
+                                // No run of r at g: none at any higher threshold either.
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            (c, n)
+        });
+        let n: u64 = res.iter().map(|r| r.1).sum();
+        println!("\n## {nname} noise, n = {n} samples per L");
+        println!("# L   run  threshold  events/sample there               rate at today's 0.575");
+        // Today's threshold is a grid point (0.30 + 0.005·55); the column is its rate.
+        let Some(g575) = grid
+            .iter()
+            .position(|g| (g - AUTOCORR_THRESHOLD).abs() < 1e-9)
+        else {
+            println!("# today's threshold is not on the grid");
+            return;
+        };
+        let mut chosen = Vec::new();
+        for (li, &l) in LS.iter().enumerate() {
+            for (ri, &r) in RUNS.iter().enumerate() {
+                let rate =
+                    |gi: usize| res.iter().map(|x| x.0[li][ri][gi]).sum::<u64>() as f64 / n as f64;
+                // The budget itself, and with a margin of 2 and 4 (today's threshold has about
+                // 4 under this noise): for L 48 to 64 those rows go to phase 2 as well.
+                for (mi, margin) in [1.0, 2.0, 4.0].into_iter().enumerate() {
+                    if let Some(gi) = (0..grid.len()).find(|&gi| rate(gi) <= BUDGET / margin) {
+                        println!(
+                            "  {l:<3} {r:<4} {:.3}      {:.1e}  (margin {margin})  {:.1e}",
+                            grid[gi],
+                            rate(gi),
+                            rate(g575)
+                        );
+                        if mi == 0 || (48..=64).contains(&l) {
+                            chosen.push((l, r, grid[gi]));
+                        }
+                    } else {
+                        println!("  {l:<3} {r:<4} none on the grid (margin {margin})");
+                    }
+                }
+            }
+        }
+        // The white-noise thresholds are printed only; the filtered pass (last) sets them.
+        thresholds = chosen;
+    }
+    let mut chosen = thresholds;
+    chosen.push((AUTOCORR_LEN, AUTOCORR_RUN, AUTOCORR_THRESHOLD));
+
+    let f = preamble();
+    let frames = 4000usize;
+    let points: [(&str, Channel, f64); 5] = [
+        ("AWGN 0 dB", Channel::Awgn, 0.0),
+        ("AWGN 2 dB", Channel::Awgn, 2.0),
+        ("AWGN 4 dB", Channel::Awgn, 4.0),
+        ("TGn D 6 dB", Channel::Tgn(TgnModel::D), 6.0),
+        ("TGn D 9 dB", Channel::Tgn(TgnModel::D), 9.0),
+    ];
+    let fpt = frames.div_ceil(threads());
+    println!(
+        "\n# phase 2, thresholds of the ±8.3 MHz noise: {} frames per point (the same frames for every row); Pd within 80 samples of the STF start, latency = mean (detection - STF start) in samples",
+        fpt * threads()
+    );
+    println!(
+        "# L   run  thr    {}",
+        points
+            .iter()
+            .map(|p| format!("{:>10}: Pd    lat", p.0))
+            .collect::<Vec<_>>()
+            .join(" |")
+    );
+    let rows = chosen.len();
+    // stats[row][point] = (det, latency sum)
+    let stats = par(|t| {
+        let mut out = vec![vec![(0usize, 0usize); points.len()]; rows];
+        for (pi, &(_, ch, snr)) in points.iter().enumerate() {
+            let mut rng = Rng::new(0x08c1_0000 + (pi * 1000 + t) as u64);
+            for _ in 0..fpt {
+                let lead = 200 + (rng.uniform() * 200.0) as usize;
+                let delay = rng.uniform();
+                let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
+                let mut x = vec![(0.0, 0.0); lead];
+                x.extend_from_slice(&f);
+                x.extend(vec![(0.0, 0.0); 64]);
+                let x = match ch {
+                    Channel::Awgn => fractional_delay(&x, delay),
+                    Channel::Tgn(m) => {
+                        Multipath::new(tgn_taps(m, false), Doppler::Static, 1, FS, &mut rng)
+                            .apply(&x)
+                    }
+                };
+                let x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                let x = awgn(&x, snr, mean_power(&f), &mut rng);
+                let y = front(&x, &cfg);
+                for (ci, &(l, r, th)) in chosen.iter().enumerate() {
+                    let m = autocorrelation_metric(&y, l);
+                    if let Some(d) = first_run(&m, 0, th, r) {
+                        if d >= lead && d < lead + 80 {
+                            out[ci][pi].0 += 1;
+                            out[ci][pi].1 += d - lead;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    });
+    let total = (fpt * threads()) as f64;
+    for (ci, &(l, r, th)) in chosen.iter().enumerate() {
+        let cells: Vec<String> = (0..points.len())
+            .map(|pi| {
+                let det: usize = stats.iter().map(|s| s[ci][pi].0).sum();
+                let lat: usize = stats.iter().map(|s| s[ci][pi].1).sum();
+                let mean = if det > 0 {
+                    lat as f64 / det as f64
+                } else {
+                    f64::NAN
+                };
+                format!("{:>12.4} {:5.1}", det as f64 / total, mean)
+            })
+            .collect();
+        let tag = if ci + 1 == rows {
+            "  (today's constants)"
+        } else {
+            ""
+        };
+        println!("  {l:<3} {r:<4} {th:.3} {}{tag}", cells.join(" |"));
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
@@ -1800,8 +2004,10 @@ fn main() -> ExitCode {
         "agcmodel" => agcmodel(n.unwrap_or(400)),
         "agcdc" => agcdc(n.unwrap_or(200)),
         "level" => level(n.unwrap_or(400)),
+        // n: M noise samples per L and noise; phase 2 is 4000 frames per point.
+        "tune" => tune(n.unwrap_or(2000)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune [n]");
             return ExitCode::from(2);
         }
     }
