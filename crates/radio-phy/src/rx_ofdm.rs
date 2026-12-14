@@ -397,22 +397,62 @@ pub fn equalise(
     cfg: &RxOfdmConfig,
     tracking: &mut Tracking,
 ) -> Option<Equalised> {
-    let z = fft64(window)?;
+    equalise_chains(&[window], &[*h], polarity_index, modulation, cfg, tracking)
+}
+
+/// [`equalise`] over the chains of one link (R0-17, ADR 0009): one FFT window and one channel
+/// estimate per chain, combined per subcarrier by maximal ratio, u(k) = Σᵢ Zᵢ(k)·Hᵢ*(k) and
+/// g(k) = Σᵢ |Hᵢ(k)|², in place of one chain's Z·H* and |H|² everywhere: the pilots, the
+/// timing's gains, the data points (u·e^(−j(φ + k·slope)) / (g·K_MOD)) and their weights (g
+/// over its mean). The chains share one oscillator and sample clock, so one window position
+/// and one tracker serve them all (`docs/gates/rx_ofdm.md`, G0 of 2026-12-14). Sums start
+/// from the first chain's term, so one chain is [`equalise`] to the bit. `None` for a window
+/// that is not 64 samples, no chain, or a different number of windows and estimates.
+pub fn equalise_chains(
+    windows: &[&[Sample]],
+    channels: &[ChannelEstimate],
+    polarity_index: usize,
+    modulation: Modulation,
+    cfg: &RxOfdmConfig,
+    tracking: &mut Tracking,
+) -> Option<Equalised> {
+    if windows.is_empty() || windows.len() != channels.len() {
+        return None;
+    }
+    let zs = windows
+        .iter()
+        .map(|w| fft64(w))
+        .collect::<Option<Vec<_>>>()?;
+    let add = |a: Sample, b: Sample| (a.0 + b.0, a.1 + b.1);
+    // u(b) and g(b) over the chains, from the first chain's term.
+    let u = |b: usize| {
+        zs.iter()
+            .zip(channels)
+            .map(|(z, h)| cmul(z[b], conj(h[b])))
+            .reduce(add)
+            .unwrap_or((0.0, 0.0))
+    };
+    let g = |b: usize| {
+        channels
+            .iter()
+            .map(|h| abs2(h[b]))
+            .reduce(|a, v| a + v)
+            .unwrap_or(0.0)
+    };
     let turn = |v: Sample, angle: f64| cmul(v, (angle.cos(), angle.sin()));
     let used = (-26i8..=26).filter(|&k| k != 0);
-    let mean_gain = used.map(|k| abs2(h[fft_bin(k)])).sum::<f64>() / 52.0;
+    let mean_gain = used.map(|k| g(fft_bin(k))).sum::<f64>() / 52.0;
     let mut common_phase = 0.0;
     if cfg.pilot_tracking {
         let polarity = f64::from(pilot_polarity(polarity_index));
         let mut p = [(0.0, 0.0); 4];
         for ((slot, &c), &base) in p.iter_mut().zip(&PILOT_SUBCARRIERS).zip(&PILOT_BASE) {
-            let b = fft_bin(c);
-            let t = cmul(z[b], conj(h[b]));
+            let t = u(fft_bin(c));
             let s = polarity * f64::from(base);
             *slot = (s * t.0, s * t.1);
         }
         if cfg.timing_tracking {
-            let gain = |c: i8| abs2(h[fft_bin(c)]);
+            let gain = |c: i8| g(fft_bin(c));
             track_timing(
                 &p,
                 [gain(-21), gain(-7), gain(7), gain(21)],
@@ -443,11 +483,8 @@ pub fn equalise(
     let (mut points, mut weights) = (Vec::with_capacity(48), Vec::with_capacity(48));
     for c in data_subcarriers() {
         let b = fft_bin(c);
-        let gain = abs2(h[b]);
-        let v = turn(
-            cmul(z[b], conj(h[b])),
-            -(common_phase + f64::from(c) * slope),
-        );
+        let gain = g(b);
+        let v = turn(u(b), -(common_phase + f64::from(c) * slope));
         // A subcarrier with no gain carries no information: weight 0, any point.
         let scale = if gain > 0.0 { grid / gain } else { 0.0 };
         points.push((v.0 * scale, v.1 * scale));
