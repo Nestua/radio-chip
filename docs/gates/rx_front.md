@@ -5932,3 +5932,39 @@ hold with 507 833: the same comparison, one energy lower); the confirmation rule
 one energy of the constant (here the coherence rule binds); `front`'s vectors, which do
 not bite the bit; w other than 12.
 
+
+## 2026-12-14 · probe · `rx_decide`'s E_L·energy with the constant as a module's parameter: 0.011 mm² of cells less, no flip-flop less; not adopted
+
+**Why.** The entry of 2026-12-05 left open the constant as a parameter of the module: through
+`mul_alone`'s port it is not folded, and bit 50 of `rhs`, zero in function, is a flip-flop.
+
+**What was tried** (branch `r0-09-mulk`, not merged): `lib/mulk_alone.sv`, y = a · K with K
+a parameter, kept as a module like the others; `u_rhs` as
+`mulk_alone #(.AW(N_W), .KW(20), .K(20'(LTF_TAP_ENERGY)))`. `make -C hw decide decide_t1
+front`: 0 mismatches. Mutants on private copies (`decide`, then `front`): K + 1 fails
+`decide` (7), K less its bit 18 fails both (488, 12), the module's product halved fails
+both (1529, 12), a sum in place of the product fails both (2096, 37); K − 1 passes both,
+the hole of the vectors already named on 2026-12-05; K without its bit 19 passes both
+and is equivalent (bit 19 of 507 834 is zero).
+
+**The probe.** `rx_decide` alone, `front_mem_blocks.sh` of main, seed as the script sets it,
+typical corner, hold margin 0.3: `km0_rx_decide` from `src-s11` (main's `hw/rtl`) and
+`km1_rx_decide` from the same tree with the change.
+
+| Run | Worst slack | Hold | Cells | Flip-flops | Flip-flops of `rhs` | Power (estimate) |
+|---|---|---|---|---|---|---|
+| `km0_rx_decide` (main) | +0.33 ns | +0.26 ns | 1.818 mm² | 5935 | 51 | 97.2 mW |
+| `km1_rx_decide` (K a parameter) | +0.46 ns | +0.23 ns | 1.807 mm² | 5935 | 51 | 97.5 mW |
+
+The module after synthesis: 0.050 mm² as `mul_alone`, 0.037 mm² as `mulk_alone`. The worst
+path of both is `ts_re` → `qs_re`; `res_energy` → `rhs` is at +0.63 ns in `km0` and not among
+the eight worst of `km1` (all at +0.64 ns or less). **`rhs[0]` and `rhs[50]` are flip-flops in
+both**: the constant is folded inside the kept module, but the bits of its output that are
+zero do not cross the kept port either, so the parent keeps their registers.
+
+**Not adopted.** 0.011 mm² of a block of 1.8 is the whole gain; it would take a new shape in
+`hw/rtl/lib/` and an amendment of ADR 0011 (decision 3, "parameters for widths only"). The
+item of 2026-12-05 is closed by this entry. Kept on the server: `asic-km0_rx_decide-keep`,
+`asic-km1_rx_decide-keep`; working directories removed.
+
+**Not shown.** More than one seed; the receiver whole with the change.
