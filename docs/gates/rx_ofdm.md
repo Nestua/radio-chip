@@ -1829,3 +1829,44 @@ once-a-packet arithmetic, sequential, not per symbol.
 
 Open for G2 to settle: whether u_t's saturation should be U + ⌈log₂T⌉ bits before the rotation
 (the sum then narrowed), and the cut width M for T > 1.
+
+## 2026-12-15 · G2 (structure) · R0-17: the integer path over N chains on T transceivers gives the float receiver's soft values with wide words; one chain is today's path to the bit
+
+Command: `cargo test --release -p radio-phy --test g2_rx_link -- --nocapture` (rustc
+1.100.0): 3 passed. Model: `rx_ofdm_fixed::{FixedLink, link_from_bins, estimate_link_fixed,
+link_tracker_constants, symbol_soft_link}`, as the G0 above; `track_fixed` now takes the
+pilots of each transceiver and sums the pair products before the CORDIC, `soft_pass` is split
+so the link shares its demapper and soft scale, and the tracker's constants share their last
+step (`finish_constants`). Test written first, failed to compile.
+
+- **One chain is today's path to the bit**: every rate (6, 18, 36, 54), a two-path channel,
+  25 dB, 12-bit samples, the default words, both soft formats, the tracker started at 300 ppm:
+  soft values, φ and the tracker equal to `symbol_soft_fixed`'s, the constants to
+  `tracker_constants`. And every single-chain gate passes unchanged, among them the pinned
+  hashes of `the_default_words_bit_for_bit` (`cargo test --release -p radio-phy`), so no
+  vector or G3 gate moves.
+- **Wide words give the float receiver's soft values** (`equalise_transceivers` + `soft_bits`,
+  the G1s above): the same 20-bit samples, each chain its own two-path channel and noise
+  (22 dB), each transceiver its own phase (a random start, wandering 0.002 rad a sample, the
+  chains of a transceiver turned alike), six-bit soft values, every modulation: all within ±1
+  and equal in at least 99.5 % — 2 chains on 2 transceivers: 2016/2016, 2063/2064, 1391/1392,
+  1486/1488 (rates 6, 12, 36, 54); 4 on 2: all equal (2016, 2064, 1392, 1488); 8 on 4:
+  2016/2016, 2064/2064, 1392/1392, 1486/1488.
+- Refused: no chain, lengths that differ, a transceiver with no chain, a short field, a
+  number of windows other than the link's chains.
+
+**Widths.** Above one transceiver the cleared constants S²·D reach ≈ 4·g + 3·log₂T bits:
+with the default words (g < 2^15) they fit 128; wider gains are cut to 15 bits first
+(`LINK_GAIN_BITS`, truncating, Σg by the same shift), which the wide-word test exercises
+(U = 40). u_t is saturated to U bits per transceiver and the turned sum again to U bits.
+
+**Mutants** (`rx_ofdm_fixed.rs`, restored with `cp` and `touch`): 13 run, 13 fail — φ of
+transceiver 0 for all, the data from transceiver 0 only, u_t over all chains, the tracker from
+the first transceiver's products only, S without the square, D_o for D_i, the variance without
+D_o·D_i, Σg without the cut, the shift from the first chain only, each transceiver's pilot
+gains over all chains, no cut of the gains, the window-count check and the gap check removed.
+
+**Not done here.** The loss with the default words needs the whole receiver over N streams
+(`decode_ppdu` with N windows a symbol, the next step); it is measured there in PER against
+the float receiver at 1, 2, 4, 8 chains, with the count of saturated sums (G0's open point on
+U + log₂T bits before the sum). Then G3 block by block (`rx_channel`, `rx_symbol`, `rx_track`).

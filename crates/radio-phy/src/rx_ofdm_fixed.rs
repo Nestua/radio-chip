@@ -473,11 +473,16 @@ pub fn tracker_constants(ch: &FixedChannel, fx: &FixedOfdmConfig) -> TrackerCons
 }
 
 fn constants_of(ch: &FixedChannel, fx: &FixedOfdmConfig) -> Option<TrackerConstants> {
-    fx.is_valid().then_some(())?;
     let mut g = [0i128; 4];
     for (slot, &c) in g.iter_mut().zip(&PILOT_SUBCARRIERS) {
         *slot = i128::from(ch.gain[fft_bin(c)].max(0));
     }
+    constants_one(g, ch.gain_sum, fx)
+}
+
+/// [`tracker_constants`] from the four pilot gains `g` and Σg (one transceiver).
+fn constants_one(g: [i128; 4], gain_sum: i64, fx: &FixedOfdmConfig) -> Option<TrackerConstants> {
+    fx.is_valid().then_some(())?;
     // A pair with both pilots gone has no weight and must not take the other pair's with
     // it: its sum counts as 1 (the pair's own numerator is 0 either way).
     let (a, b) = (
@@ -486,6 +491,19 @@ fn constants_of(ch: &FixedChannel, fx: &FixedOfdmConfig) -> Option<TrackerConsta
     );
     let no = g[0].checked_mul(g[3])?.checked_mul(b)?;
     let ni = g[1].checked_mul(g[2])?.checked_mul(a)?;
+    let spread = i128::from(gain_sum.max(0)).checked_mul(a)?.checked_mul(b)?;
+    finish_constants(no, ni, spread, fx)
+}
+
+/// The three quotients from the cleared numerators N_o, N_i and the variance's numerator
+/// Σg·(the factor the weights were cleared by): D = 9·N_o + N_i cut to M bits, and the rest
+/// by the same shift.
+fn finish_constants(
+    no: i128,
+    ni: i128,
+    spread: i128,
+    fx: &FixedOfdmConfig,
+) -> Option<TrackerConstants> {
     let d = no.checked_mul(9)?.checked_add(ni)?;
     if d <= 0 {
         return None;
@@ -497,9 +515,6 @@ fn constants_of(ch: &FixedChannel, fx: &FixedOfdmConfig) -> Option<TrackerConsta
         let q = ((num << (fx.coef_frac + 1)).checked_add(14 * dn)?) / (28 * dn);
         i64::try_from(q).ok()
     };
-    let spread = i128::from(ch.gain_sum.max(0))
-        .checked_mul(a)?
-        .checked_mul(b)?;
     let variance = ((spread >> s).checked_mul(5)? << fx.var_frac) / (52 * dn);
     // Saturated to the register's V + 2 bits: every value it changes is above the
     // MAX_VARIANCE nominal ones, which are not used either way.
@@ -752,7 +767,7 @@ impl FixedTracking {
         fx: &FixedOfdmConfig,
     ) -> Option<i64> {
         let t = tables(fx)?;
-        track_fixed(p, c, i, self, fx, &t);
+        track_fixed(std::slice::from_ref(p), c, i, self, fx, &t);
         Some(self.theta)
     }
 }
@@ -769,7 +784,7 @@ fn wrap(v: i128, bits: u32) -> i64 {
 /// is subtracted from them modulo a turn, which is the float tracker's rotation of the pilots
 /// before it measures. Leaves the slope to remove in `tracking.theta`.
 fn track_fixed(
-    p: &[IQ; 4],
+    p: &[[IQ; 4]],
     c: &TrackerConstants,
     i: usize,
     tracking: &mut FixedTracking,
@@ -779,17 +794,22 @@ fn track_fixed(
     let p_bits = fx.front.nco_phase_bits;
     let moved = i128::from(tracking.shift) << (p_bits - 6);
     let predicted = i128::from(tracking.drift_at(i, fx)) + moved;
-    let angle = |hi: IQ, lo: IQ, span: i128| -> i128 {
-        // hi·conj(lo), cut to the CORDIC's 64-bit inputs (it normalises further itself).
-        let (ar, ai) = (i128::from(hi.0), i128::from(hi.1));
-        let (br, bi) = (i128::from(lo.0), i128::from(lo.1));
-        let (re, im) = (ar * br + ai * bi, ai * br - ar * bi);
+    let angle = |h: usize, l: usize, span: i128| -> i128 {
+        // Σ_t hi_t·conj(lo_t) over the transceivers (each one's common phase cancels in its
+        // own product), cut to the CORDIC's 64-bit inputs (it normalises further itself).
+        let (mut re, mut im) = (0i128, 0i128);
+        for q in p {
+            let (ar, ai) = (i128::from(q[h].0), i128::from(q[h].1));
+            let (br, bi) = (i128::from(q[l].0), i128::from(q[l].1));
+            re += ar * br + ai * bi;
+            im += ai * br - ar * bi;
+        }
         let s = bit_len(re).max(bit_len(im)).saturating_sub(62);
         let a = cordic_with((re >> s) as i64, (im >> s) as i64, &fx.front, &t.cordic);
         let wide = i128::from(a) << (p_bits - fx.front.angle_bits);
         i128::from(wrap(wide - span * predicted, p_bits))
     };
-    let (outer, inner) = (angle(p[3], p[0], 42), angle(p[2], p[1], 14));
+    let (outer, inner) = (angle(3, 0, 42), angle(2, 1, 14));
     let err = rsh_even(
         i128::from(c.outer) * outer + i128::from(c.inner) * inner,
         fx.coef_frac,
@@ -887,9 +907,30 @@ fn soft_pass(
     fx: &FixedOfdmConfig,
     t: &Tables,
 ) -> Vec<i32> {
+    soft_pass_with(
+        |c| rotate(product(z, ch, c, fx), -(phi + i64::from(c) * theta), fx, t),
+        &ch.gain,
+        ch.gain_sum,
+        modulation,
+        cfg,
+        fx,
+    )
+}
+
+/// The demapper and soft scale over the 48 data subcarriers, each point `point(c)` (U bits,
+/// turned back) with the gain `gain[bin]` and the packet's Σg: [`soft_pass`]'s second half,
+/// shared with the receiver over N chains ([`symbol_soft_link`]).
+fn soft_pass_with(
+    point: impl Fn(i8) -> IQ,
+    gain: &[i64; FFT_SIZE],
+    gain_sum: i64,
+    modulation: Modulation,
+    cfg: &RxOfdmConfig,
+    fx: &FixedOfdmConfig,
+) -> Vec<i32> {
     let n_bpsc = modulation.bits_per_subcarrier();
     let limit = i128::from(cfg.soft_max.max(0));
-    let (q, n) = soft_scale(ch.gain_sum, modulation, cfg, fx);
+    let (q, n) = soft_scale(gain_sum, modulation, cfg, fx);
     let down = n + fx.scale_frac;
     let soft = |m: i64| -> i32 {
         let mag = i128::from(m).abs() * q;
@@ -909,8 +950,8 @@ fn soft_pass(
     let mut on_air = Vec::with_capacity(48 * n_bpsc);
     let mut m = Vec::with_capacity(n_bpsc);
     for c in data_subcarriers() {
-        let v = rotate(product(z, ch, c, fx), -(phi + i64::from(c) * theta), fx, t);
-        let g = ch.gain[fft_bin(c)];
+        let v = point(c);
+        let g = gain[fft_bin(c)];
         m.clear();
         if modulation == Modulation::Bpsk {
             demap_axis(v.0, g, 1, modulation, fx, &mut m);
@@ -990,7 +1031,7 @@ pub(crate) fn symbol_with(
         let p = pilots_of(&z, ch, polarity_index, fx);
         if cfg.timing_tracking {
             track_fixed(
-                &p,
+                std::slice::from_ref(&p),
                 &tracker_constants(ch, fx),
                 polarity_index,
                 tracking,
@@ -1158,4 +1199,277 @@ pub fn decode_ppdu_fixed(
     }
     .map_err(RxOfdmError::Viterbi)?;
     descramble(&bits, signal, log)
+}
+
+/// The channel of one link over N receive chains on T transceivers, as the integer path keeps
+/// it (R0-17, `docs/gates/rx_ofdm.md`, G0 of 2026-12-15): each chain's Hs, one shift for the
+/// link from the gains summed over the chains, g and Σg as [`FixedChannel`]'s, and each
+/// transceiver's gains at the four pilots for the tracker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedLink {
+    /// Hs_i per chain, as [`FixedChannel::hs`].
+    pub hs: Vec<[IQ; FFT_SIZE]>,
+    /// The transceiver of each chain, 0 to T − 1, each with at least one chain.
+    pub transceiver: Vec<usize>,
+    /// The per-link right shift of u and g: the largest Σᵢ|Hs_i|² fits U − 1 bits.
+    pub shift: u32,
+    /// g(k) = Σᵢ |Hs_i(k)|² after the shift, U − 1 bits.
+    pub gain: [i64; FFT_SIZE],
+    /// Σ g over the 52 used subcarriers.
+    pub gain_sum: i64,
+    /// Each transceiver's Σ_{i∈t} |Hs_i|² at the pilots −21, −7, 7, 21, after the shift.
+    pub pilot_gains: Vec<[i64; 4]>,
+}
+
+impl FixedLink {
+    /// The number of transceivers T.
+    pub fn transceivers(&self) -> usize {
+        self.pilot_gains.len()
+    }
+}
+
+/// A link from each chain's two long training symbols' bins (as [`channel_from_bins`]),
+/// `transceiver[i]` chain i's transceiver. One chain is [`channel_from_bins`]'s channel.
+/// `None` for unusable widths, no chain, lengths that differ, or a transceiver with no chain.
+pub fn link_from_bins(
+    t1: &[[IQ; FFT_SIZE]],
+    t2: &[[IQ; FFT_SIZE]],
+    transceiver: &[usize],
+    fx: &FixedOfdmConfig,
+) -> Option<FixedLink> {
+    fx.is_valid().then_some(())?;
+    let n = transceiver.len();
+    if n == 0 || t1.len() != n || t2.len() != n {
+        return None;
+    }
+    let n_tx = transceiver.iter().max().map_or(0, |&m| m + 1);
+    if (0..n_tx).any(|t| !transceiver.contains(&t)) {
+        return None;
+    }
+    let mut hs = Vec::with_capacity(n);
+    // |Hs_i|² at full width, per chain.
+    let mut fulls = Vec::with_capacity(n);
+    for (a, b) in t1.iter().zip(t2) {
+        let ch = channel_from_bins(a, b, fx)?;
+        let mut full = [0i128; FFT_SIZE];
+        for (f, h) in full.iter_mut().zip(&ch.hs) {
+            let (r, i) = (i128::from(h.0), i128::from(h.1));
+            *f = r * r + i * i;
+        }
+        hs.push(ch.hs);
+        fulls.push(full);
+    }
+    fn sum<'a>(chains: impl Iterator<Item = &'a [i128; FFT_SIZE]>, b: usize) -> Option<i128> {
+        let mut chains = chains;
+        chains.try_fold(0i128, |a, f| a.checked_add(f[b]))
+    }
+    let mut full = [0i128; FFT_SIZE];
+    for (b, f) in full.iter_mut().enumerate() {
+        *f = sum(fulls.iter(), b)?;
+    }
+    // One shift for the link: the largest summed gain just fits U − 1 bits.
+    let largest = full.iter().copied().max().unwrap_or(0);
+    let shift = bit_len(largest).saturating_sub(fx.prod_bits - 1);
+    let mut gain = [0i64; FFT_SIZE];
+    for (g, f) in gain.iter_mut().zip(&full) {
+        *g = sat(rsh_even(*f, shift), fx.prod_bits);
+    }
+    let gain_sum = gain.iter().sum();
+    let pilot_gains = (0..n_tx)
+        .map(|t| {
+            let mut g = [0i64; 4];
+            for (slot, &c) in g.iter_mut().zip(&PILOT_SUBCARRIERS) {
+                let own = fulls
+                    .iter()
+                    .zip(transceiver)
+                    .filter(|(_, &x)| x == t)
+                    .map(|(f, _)| f);
+                *slot = sat(rsh_even(sum(own, fft_bin(c))?, shift), fx.prod_bits);
+            }
+            Some(g)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(FixedLink {
+        hs,
+        transceiver: transceiver.to_vec(),
+        shift,
+        gain,
+        gain_sum,
+        pilot_gains,
+    })
+}
+
+/// A link from each chain's two long training symbols (`ltfs[i]` 128 samples from the FFT
+/// window's start, `in_bits` wide), as [`estimate_channel_fixed`] per chain. `None` as
+/// [`link_from_bins`] or for a short field.
+pub fn estimate_link_fixed(
+    ltfs: &[&[IQ]],
+    transceiver: &[usize],
+    fx: &FixedOfdmConfig,
+) -> Option<FixedLink> {
+    let t = tables(fx)?;
+    let mut t1 = Vec::with_capacity(ltfs.len());
+    let mut t2 = Vec::with_capacity(ltfs.len());
+    for ltf in ltfs {
+        t1.push(window_fft(ltf.get(..FFT_SIZE)?, fx, &t)?);
+        t2.push(window_fft(ltf.get(FFT_SIZE..2 * FFT_SIZE)?, fx, &t)?);
+    }
+    link_from_bins(&t1, &t2, transceiver, fx)
+}
+
+/// Bits the pilot gains are cut to (truncating) before the constants of more than one
+/// transceiver are formed, so that S²·D fits 128 bits for up to 8 transceivers; the default
+/// words' gains (U − 1 = 15 bits) are not cut.
+const LINK_GAIN_BITS: u32 = 15;
+
+/// The tracker's constants for a link. One transceiver: [`tracker_constants`] of its gains,
+/// to the bit. More: the float receiver's pair weights S²/D (`rx_ofdm::timing_weights`), with
+/// S = Σ_t A_t, A_t = G_t(a)·G_t(b) and D = Σ_t A_t·(G_t(a) + G_t(b)) per pair, cleared of
+/// their divisions by D_o·D_i: N_o = S_o²·D_i, N_i = S_i²·D_o, the variance's numerator
+/// Σg·D_o·D_i; then as [`tracker_constants`]. All zero as there.
+pub fn link_tracker_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> TrackerConstants {
+    link_constants(link, fx).unwrap_or_default()
+}
+
+fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConstants> {
+    fx.is_valid().then_some(())?;
+    if let [g] = link.pilot_gains.as_slice() {
+        return constants_one(g.map(|v| i128::from(v.max(0))), link.gain_sum, fx);
+    }
+    let largest = link
+        .pilot_gains
+        .iter()
+        .flatten()
+        .map(|&v| v.max(0))
+        .max()
+        .unwrap_or(0);
+    let cut = bit_len(i128::from(largest)).saturating_sub(LINK_GAIN_BITS);
+    let gs: Vec<[i128; 4]> = link
+        .pilot_gains
+        .iter()
+        .map(|g| g.map(|v| i128::from(v.max(0)) >> cut))
+        .collect();
+    let pair = |a: usize, b: usize| -> Option<(i128, i128)> {
+        let (mut s, mut d) = (0i128, 0i128);
+        for g in &gs {
+            let p = g[a].checked_mul(g[b])?;
+            s = s.checked_add(p)?;
+            d = d.checked_add(p.checked_mul(g[a] + g[b])?)?;
+        }
+        // A pair no transceiver hears at both ends has no weight and must not take the
+        // other pair's with it: its D counts as 1 (its S is 0 either way).
+        Some((s, d.max(1)))
+    };
+    let (so, d_o) = pair(0, 3)?;
+    let (si, d_i) = pair(1, 2)?;
+    let no = so.checked_mul(so)?.checked_mul(d_i)?;
+    let ni = si.checked_mul(si)?.checked_mul(d_o)?;
+    let spread = i128::from(link.gain_sum.max(0) >> cut)
+        .checked_mul(d_o)?
+        .checked_mul(d_i)?;
+    finish_constants(no, ni, spread, fx)
+}
+
+/// One symbol over a link's N chains (`windows[i]` chain i's 64-sample FFT window, the tracker
+/// having moved them all alike): the soft values in coded order, as [`symbol_soft_fixed`],
+/// and each transceiver's common phase φ_t. Per transceiver
+/// u_t = Σ_{i∈t} Zᵢ·Hs_i* at full width, then the link's shift and U bits; the pilots and φ_t
+/// from u_t; the tracker from the pair products summed over the transceivers; each data point
+/// Σ_t u_t·e^(−j(φ_t + k·θ)), saturated to U bits. One chain is [`symbol_soft_fixed`] to the
+/// bit. `None` for a short window, a number of windows other than the link's chains, a shift
+/// no link has, or unusable widths.
+#[allow(clippy::too_many_arguments)]
+pub fn symbol_soft_link(
+    windows: &[&[IQ]],
+    link: &FixedLink,
+    polarity_index: usize,
+    modulation: Modulation,
+    cfg: &RxOfdmConfig,
+    fx: &FixedOfdmConfig,
+    tracking: &mut FixedTracking,
+) -> Option<(Vec<i32>, Vec<i64>)> {
+    let t = tables(fx)?;
+    // A summed gain is at most 2·W + 3 + log₂8 bits.
+    if windows.len() != link.hs.len()
+        || link.transceiver.len() != link.hs.len()
+        || link.shift > 2 * fx.fft_bits + 6
+    {
+        return None;
+    }
+    let zs = windows
+        .iter()
+        .map(|w| window_fft(w, fx, &t))
+        .collect::<Option<Vec<_>>>()?;
+    let n_tx = link.transceivers();
+    // u_t(c) = Σ_{i∈t} Z_i·Hs_i* after the link's shift, U bits.
+    let product_t = |tx: usize, c: i8| -> IQ {
+        let b = fft_bin(c);
+        let (mut re, mut im) = (0i128, 0i128);
+        for ((z, hs), _) in zs
+            .iter()
+            .zip(&link.hs)
+            .zip(&link.transceiver)
+            .filter(|(_, &x)| x == tx)
+        {
+            let (zr, zi) = (i128::from(z[b].0), i128::from(z[b].1));
+            let (hr, hi) = (i128::from(hs[b].0), i128::from(hs[b].1));
+            re += zr * hr + zi * hi;
+            im += zi * hr - zr * hi;
+        }
+        (
+            sat(rsh_even(re, link.shift), fx.prod_bits),
+            sat(rsh_even(im, link.shift), fx.prod_bits),
+        )
+    };
+    let mut theta = 0i64;
+    let mut phis = vec![0i64; n_tx];
+    if cfg.pilot_tracking {
+        let polarity = i64::from(pilot_polarity(polarity_index));
+        let ps: Vec<[IQ; 4]> = (0..n_tx)
+            .map(|tx| {
+                let mut p = [(0i64, 0i64); 4];
+                for ((slot, &c), &base) in p.iter_mut().zip(&PILOT_SUBCARRIERS).zip(&PILOT_BASE) {
+                    let s = polarity * i64::from(base);
+                    let v = product_t(tx, c);
+                    *slot = (s * v.0, s * v.1);
+                }
+                p
+            })
+            .collect();
+        if cfg.timing_tracking {
+            track_fixed(
+                &ps,
+                &link_tracker_constants(link, fx),
+                polarity_index,
+                tracking,
+                fx,
+                &t,
+            );
+            theta = tracking.theta;
+        }
+        for (phi, p) in phis.iter_mut().zip(&ps) {
+            *phi = common_phase(p, theta, fx, &t);
+        }
+    }
+    let on_air = soft_pass_with(
+        |c| {
+            let (mut re, mut im) = (0i128, 0i128);
+            for (tx, &phi) in phis.iter().enumerate() {
+                let v = rotate(product_t(tx, c), -(phi + i64::from(c) * theta), fx, &t);
+                re += i128::from(v.0);
+                im += i128::from(v.1);
+            }
+            (sat(re, fx.prod_bits), sat(im, fx.prod_bits))
+        },
+        &link.gain,
+        link.gain_sum,
+        modulation,
+        cfg,
+        fx,
+    );
+    // The window follows the slope left in it, as the single-chain path's.
+    if cfg.pilot_tracking && cfg.timing_tracking {
+        tracking.move_window(fx);
+    }
+    Some((deinterleave_soft(&on_air, modulation), phis))
 }
