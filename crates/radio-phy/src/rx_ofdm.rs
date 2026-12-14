@@ -329,15 +329,48 @@ pub fn demap(point: Sample, modulation: Modulation) -> Vec<f64> {
     out
 }
 
+/// The weights (outer pair −21/21, inner pair −7/7) of the timing measurement, from the
+/// channel gains |H|² of the four pilots, one set a transceiver. A pilot's phase noise goes as
+/// 1/|H|², a pair's product's as the sum of its two: for one transceiver the pair's weight is
+/// the harmonic combination ab/(a + b) (from the estimate, the same for every symbol; the
+/// pilots' own magnitudes are noisy), and one weak pilot makes its pair worthless. Summed over
+/// transceivers, products of amplitude A_t = a_t·b_t whose noise goes as A_t·(a_t + b_t), the
+/// weight is (Σ_t A_t)² / Σ_t A_t·(a_t + b_t), which is ab/(a + b) for one; a pair no
+/// transceiver hears at both ends has none (`docs/gates/rx_ofdm.md`, R0-17).
+pub fn timing_weights(gain: &[[f64; 4]]) -> (f64, f64) {
+    let pair = |a: usize, b: usize| match gain {
+        // One transceiver: the form the single-chain receiver has always had, to the bit.
+        [g] => {
+            let (x, y) = (g[a], g[b]);
+            if x + y > 0.0 {
+                x * y / (x + y)
+            } else {
+                0.0
+            }
+        }
+        _ => {
+            let s: f64 = gain.iter().map(|g| g[a] * g[b]).sum();
+            let d: f64 = gain.iter().map(|g| g[a] * g[b] * (g[a] + g[b])).sum();
+            if d > 0.0 {
+                s * s / d
+            } else {
+                0.0
+            }
+        }
+    };
+    (pair(3, 0), pair(2, 1))
+}
+
 /// The timing tracker's step for one symbol (step 1 of [`equalise`]): `p` are the four pilots
 /// P(k) at −21, −7, 7, 21, one set a transceiver (each with its own common phase, which the
-/// pairs' products cancel before they are summed over the transceivers), `gain` the channel gains |H|² there, `mean_gain` that of the 52
-/// used subcarriers (any common scale), `polarity_index` the symbol's place in time. Leaves
+/// pairs' products cancel before they are summed over the transceivers), `gain` each
+/// transceiver's channel gains |H|² there ([`timing_weights`]), `mean_gain` that of all
+/// chains over the 52 used subcarriers (any common scale), `polarity_index` the symbol's place in time. Leaves
 /// the slope to remove in `tracking.slope`. The integer receiver's tracker is this fit in
 /// its batch form (`rx_ofdm_fixed::FixedTracking`).
 pub(crate) fn track_timing(
     p: &[[Sample; 4]],
-    gain: [f64; 4],
+    gain: &[[f64; 4]],
     mean_gain: f64,
     polarity_index: usize,
     tracking: &mut Tracking,
@@ -364,12 +397,8 @@ pub(crate) fn track_timing(
         .map(pairs)
         .reduce(|a, v| (add(a.0, v.0), add(a.1, v.1)))
         .unwrap_or(((0.0, 0.0), (0.0, 0.0)));
-    // A pilot's phase noise goes as 1/|H|², a pair's as the sum of its two: the pair's
-    // weight is the harmonic combination of the channel gains (from the estimate, which
-    // is the same for every symbol; the pilots' own magnitudes are noisy). One weak
-    // pilot makes its pair worthless, as it should.
-    let pair = |a: f64, b: f64| if a + b > 0.0 { a * b / (a + b) } else { 0.0 };
-    let (wo, wi) = (pair(gain[3], gain[0]), pair(gain[2], gain[1]));
+    // The pairs' weights from the channel gains ([`timing_weights`]).
+    let (wo, wi) = timing_weights(gain);
     let den = 42.0 * 42.0 * wo + 14.0 * 14.0 * wi;
     let error = if den > 0.0 {
         (42.0 * wo * outer.1.atan2(outer.0) + 14.0 * wi * inner.1.atan2(inner.0)) / den
@@ -439,7 +468,7 @@ pub fn equalise_chains(
 }
 
 /// [`equalise_chains`] with a common phase per transceiver (R0-17, the founder's decision of
-/// 2026-12-15, `docs/gates/rx_ofdm.md`): the chains share one reference clock (one window,
+/// 2026-12-14, `docs/gates/rx_ofdm.md`): the chains share one reference clock (one window,
 /// one tracker), but each transceiver's synthesiser turns its chains by a phase of its own.
 /// `transceiver[i]` names chain i's transceiver, 0 to T − 1, each with at least one chain.
 ///
@@ -506,14 +535,21 @@ pub fn equalise_transceivers(
             })
             .collect();
         if cfg.timing_tracking {
-            let gain = |c: i8| g(fft_bin(c));
-            track_timing(
-                &p,
-                [gain(-21), gain(-7), gain(7), gain(21)],
-                mean_gain,
-                polarity_index,
-                tracking,
-            );
+            // Each transceiver's pilot gains, Σ |Hᵢ|² over its chains.
+            let gains: Vec<[f64; 4]> = (0..n_tx)
+                .map(|t| {
+                    PILOT_SUBCARRIERS.map(|c| {
+                        channels
+                            .iter()
+                            .zip(transceiver)
+                            .filter(|(_, &x)| x == t)
+                            .map(|(h, _)| abs2(h[fft_bin(c)]))
+                            .reduce(|a, v| a + v)
+                            .unwrap_or(0.0)
+                    })
+                })
+                .collect();
+            track_timing(&p, &gains, mean_gain, polarity_index, tracking);
         }
         let removed = if cfg.timing_tracking {
             tracking.slope

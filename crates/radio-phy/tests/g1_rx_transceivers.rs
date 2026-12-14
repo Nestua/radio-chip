@@ -1,5 +1,5 @@
 //! G1 gate for R0-17: the common phase per transceiver (the founder's decision of
-//! 2026-12-15, `docs/gates/rx_ofdm.md`). The chains of a link share one reference clock but
+//! 2026-12-14, `docs/gates/rx_ofdm.md`). The chains of a link share one reference clock but
 //! each transceiver's synthesiser has its own phase noise, so each transceiver's chains are
 //! turned by their own common phase ψ_t.
 //!
@@ -17,7 +17,7 @@ use radio_phy::channel::{ifft, Rng, Sample};
 use radio_phy::modulation::Modulation;
 use radio_phy::ofdm::{data_subcarriers, fft_bin, pilot_polarity, PILOT_SUBCARRIERS};
 use radio_phy::rx_ofdm::{
-    equalise_chains, equalise_transceivers, ChannelEstimate, RxOfdmConfig, Tracking,
+    equalise_chains, equalise_transceivers, timing_weights, ChannelEstimate, RxOfdmConfig, Tracking,
 };
 
 fn cn(rng: &mut Rng, var: f64) -> Sample {
@@ -316,4 +316,123 @@ fn the_timing_uses_every_transceiver() {
         "timing measurement variance: T = 1 {one:.3e}, T = 4 {four:.3e}, ratio {ratio:.2} (4)"
     );
     assert!((ratio - 4.0).abs() < 0.6, "ratio {ratio}");
+}
+
+/// The receiver's own model of the timing measurement's inverse variance (up to the noise's
+/// scale): 42²·w_outer + 14²·w_inner with its pair weights.
+fn model_inverse_variance(gains: &[[f64; 4]]) -> f64 {
+    let (wo, wi) = timing_weights(gains);
+    42.0 * 42.0 * wo + 14.0 * 14.0 * wi
+}
+
+/// mean(measured² · 1/variance) over Rayleigh chains grouped as `groups`, a fresh tracker
+/// each symbol: the measurement's true variance in the model's units — the same for every
+/// grouping if the model is calibrated.
+fn calibration(groups: &[usize], seed: u64) -> f64 {
+    let cfg = RxOfdmConfig::default();
+    let n_tx = groups.iter().max().unwrap() + 1;
+    let mut rng = Rng::new(seed);
+    let trials = 20000u32;
+    let mut acc = 0.0;
+    for i in 0..trials {
+        let hs: Vec<ChannelEstimate> = groups.iter().map(|_| rayleigh(&mut rng)).collect();
+        let x = qpsk(&mut rng);
+        let sym = (i % 127) as usize;
+        let psi: Vec<f64> = (0..n_tx).map(|_| 2.0 * PI * rng.uniform()).collect();
+        let ws: Vec<Vec<Sample>> = groups
+            .iter()
+            .zip(&hs)
+            .map(|(&t, h)| received(&on_air(&x), h, 0.01, psi[t], 0.0, sym, &mut rng))
+            .collect();
+        let wr: Vec<&[Sample]> = ws.iter().map(|w| w.as_slice()).collect();
+        let mut t = Tracking::from_clock_offset(0.0);
+        equalise_transceivers(&wr, &hs, groups, sym, Modulation::Qpsk, &cfg, &mut t).unwrap();
+        let gains: Vec<[f64; 4]> = (0..n_tx)
+            .map(|tx| {
+                std::array::from_fn(|k| {
+                    groups
+                        .iter()
+                        .zip(&hs)
+                        .filter(|(&g, _)| g == tx)
+                        .map(|(_, h)| {
+                            let v = h[fft_bin(PILOT_SUBCARRIERS[k])];
+                            v.0 * v.0 + v.1 * v.1
+                        })
+                        .sum()
+                })
+            })
+            .collect();
+        acc += t.measured * t.measured * model_inverse_variance(&gains);
+    }
+    acc / f64::from(trials)
+}
+
+#[test]
+fn the_timing_variance_model_holds_for_every_grouping() {
+    // Rayleigh chains grouped as one transceiver (the single-chain model's weights, gated
+    // since R0-09) or split: the true variance of the measurement in the receiver's own units
+    // (`timing_weights`) must not change with the grouping. Weights from the totals over all
+    // chains (h(ΣG_a, ΣG_b)) understate it ×1.2–1.7 (pre-PR review, 2026-12-14).
+    let one = calibration(&[0, 0, 0, 0], 0x17_9000);
+    for (groups, seed) in [
+        (&[0usize, 0, 1, 1][..], 0x17_9001),
+        (&[0, 1, 2, 3][..], 0x17_9002),
+    ] {
+        let c = calibration(groups, seed);
+        println!(
+            "timing calibration: one transceiver {one:.4}, {groups:?} {c:.4}, ratio {:.3}",
+            c / one
+        );
+        assert!((c / one - 1.0).abs() < 0.1, "{groups:?}: {}", c / one);
+    }
+    let pairs = calibration(&[0, 1], 0x17_9003);
+    let one2 = calibration(&[0, 0], 0x17_9004);
+    println!(
+        "timing calibration: 2 chains, one transceiver {one2:.4}, two {pairs:.4}, ratio {:.3}",
+        pairs / one2
+    );
+    assert!(
+        (pairs / one2 - 1.0).abs() < 0.1,
+        "two chains: {}",
+        pairs / one2
+    );
+}
+
+#[test]
+fn crossed_fades_give_no_timing_measurement() {
+    // Transceiver 0 hears the pilots at +7, +21 and not those at −7, −21; transceiver 1 the
+    // reverse: no transceiver has both ends of a pair, so the symbol says nothing about the
+    // slope and the tracker must not take it (its covariance unchanged). The same chains on
+    // one transceiver have every pair.
+    let cfg = RxOfdmConfig::default();
+    let mut rng = Rng::new(0x17_a000);
+    let mk = |pos: f64, neg: f64| {
+        let mut h = [(0.0, 0.0); 64];
+        for c in -26i8..=26 {
+            if c != 0 {
+                h[fft_bin(c)] = (if c > 0 { pos } else { neg }, 0.0);
+            }
+        }
+        h
+    };
+    let hs = [mk(1.0, 1e-3), mk(1e-3, 1.0)];
+    let x = qpsk(&mut rng);
+    let ws: Vec<Vec<Sample>> = hs
+        .iter()
+        .map(|h| received(&on_air(&x), h, 0.01, 0.0, 0.0, 3, &mut rng))
+        .collect();
+    let wr: Vec<&[Sample]> = ws.iter().map(|w| w.as_slice()).collect();
+    let start = Tracking::from_clock_offset(0.0);
+    let mut split = start;
+    equalise_transceivers(&wr, &hs, &[0, 1], 3, Modulation::Qpsk, &cfg, &mut split).unwrap();
+    assert_eq!(
+        split.covariance, start.covariance,
+        "crossed fades updated the tracker"
+    );
+    let mut joint = start;
+    equalise_transceivers(&wr, &hs, &[0, 0], 3, Modulation::Qpsk, &cfg, &mut joint).unwrap();
+    assert_ne!(
+        joint.covariance, start.covariance,
+        "one transceiver must measure"
+    );
 }

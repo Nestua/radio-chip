@@ -1717,9 +1717,9 @@ tests were added for them. The equal-gain test alone would pass equal-gain combi
 estimate's shift shared by the chains), its G2 against this float model, the chains in the
 whole receiver (`decode_ppdu` over N streams) and antenna selection: next, under R0-17.
 
-## 2026-12-15 · decision · the founder on the chains' oscillators (R0-17)
+## 2026-12-14 · decision · the founder on the chains' oscillators (R0-17)
 
-The open point of the G0 above, decided by the founder (2026-12-15): **one reference clock for
+The open point of the G0 above, decided by the founder (2026-12-14): **one reference clock for
 all transceivers of a link is a hard requirement** (one CFO and one sampling offset for all
 chains), and **the common phase is estimated and removed per transceiver before the sum**
 (each synthesiser's phase noise its own). Today's `equalise_chains` takes one φ for all
@@ -1727,40 +1727,63 @@ chains; the per-transceiver φ (a pilot sum and a CORDIC per transceiver, the ch
 transceiver) comes with the integer step, and its G1 with a channel whose transceivers have
 independent phase noise.
 
-## 2026-12-15 · G1 · R0-17: the common phase per transceiver (float); one transceiver is the one-phase receiver to the bit
+## 2026-12-14 · G1 · R0-17: the common phase per transceiver (float); one transceiver is the one-phase receiver to the bit
 
 Command: `cargo test --release -p radio-phy --test g1_rx_transceivers -- --nocapture` (rustc
-1.100.0): 5 passed. Model: `rx_ofdm::equalise_transceivers(windows, channels, transceiver, …)`,
+1.100.0): 7 passed. Model: `rx_ofdm::equalise_transceivers(windows, channels, transceiver, …)`,
 `transceiver[i]` chain i's transceiver; `equalise_chains` is its case of one transceiver. Test
 written first, failed to compile (no `equalise_transceivers`).
 
 **What it does** (the founder's decision above): per transceiver t the pilots
 P_t = Σ_{i∈t} Zᵢ·Hᵢ*·s and φ_t = ∠Σ_k P_t(k)·e^(−j·k·slope); the timing sums each
 transceiver's pilot-pair products (P(21)·P(−21)*, P(7)·P(−7)*), in which φ_t cancels; the data
-point Σ_t u_t·e^(−j(φ_t + k·slope)) / (g·K_MOD), g over all chains. Cost against one phase: a
-pilot sum and an angle per transceiver, and the pair products per transceiver before their sum.
+point Σ_t u_t·e^(−j(φ_t + k·slope)) / (g·K_MOD), g over all chains. The pairs' weights (and the
+measurement's variance the tracker is told) come from each transceiver's pilot gains,
+`timing_weights`: w = (Σ_t A_t)² / Σ_t A_t·(a_t + b_t), A_t = a_t·b_t, which is the
+single-chain ab/(a + b) for one transceiver (kept in that form, to the bit). Cost against one
+phase: per transceiver a pilot sum, an angle, the two pair products and their gains.
 
-- **One transceiver is `equalise_chains`** for N = 1, 2, 4, 8 chains, 64-QAM, tracking on and
-  timing off: points, weights, phase and tracker equal to the bit (`assert_eq!`).
+- **One transceiver is the receiver as it was, to the bit.** In the repo,
+  `one_transceiver_is_equalise_chains` only checks the wrapper (N = 1, 2, 4, 8, 64-QAM). The
+  evidence is outside it, run once: a seeded dump of `equalise_chains` (N = 1, 2, 3, 8, 200
+  symbols, tracking on / timing off / pilots off; every point, weight and phase as f64 bits
+  and the tracker) from this branch and from `origin/main` b2b4a93: 2400 lines, identical
+  (`cmp`). And every single-chain gate of the crate passes unchanged.
 - **Without noise, each transceiver's phase is removed exactly**: 8 chains on 4 transceivers,
   each ψ_t wandering (0.3 rad a symbol), the window drifting 0.03 samples a symbol, 60
   symbols: points and tracker equal to the same receiver on the signal without ψ (1e-6/1e-9),
   each φ_t is that run's φ_t + ψ_t, and the first symbol is the transmitted QPSK exactly. (The
-  reference is not one common phase: each φ_t, weighted by its own chains, sees a little of
-  the slope the tracker has not yet learnt, so the two differ by ~0.01 while it learns.)
+  reference is the same receiver, not one common phase: each φ_t, weighted by its own chains,
+  sees a little of the slope the tracker has not learnt yet.)
 - **The combining gain survives wandering phases**: 4 Rayleigh chains on 2 transceivers,
-  n0 0.1, 4000 symbols, error variance weighted by the combined gain: one oscillator 0.05692;
-  phases wandering 0.5 rad a symbol: per transceiver 0.05882 (+0.14 dB, bound 0.5 dB, the
-  cost of two phase estimates from two chains' pilots each), one common phase 0.81302
-  (+11.55 dB, bound > 3 dB).
+  n0 0.1, 4000 symbols, timing off, error variance weighted by the combined gain: one
+  oscillator 0.05692; phases wandering 0.5 rad a symbol: per transceiver 0.05882 (+0.14 dB,
+  bound 0.5 dB, the cost of two phase estimates from two chains' pilots each), one common
+  phase 0.81302 (+11.55 dB, bound > 3 dB).
 - **The timing uses every transceiver**: the raw timing measurement's variance with 4
-  transceivers of one chain each and independent ψ is 3.92 times less than with one
-  (2.558e-5 against 6.532e-6; bound 4 ± 0.6, 4000 symbols each, n0 0.05).
+  transceivers of one chain each (unit-modulus channels, independent ψ) is 3.92 times less
+  than with one (2.558e-5 against 6.532e-6; bound 4 ± 0.6, 4000 symbols each, n0 0.05).
+- **The timing's variance model holds for every grouping** (found by the pre-PR review: the
+  first version weighted the pairs by the gains summed over all chains, h(Σa, Σb), which
+  overstates a split pair's weight; the review measured ×1.2–1.7 understated variance in
+  Rayleigh). Rayleigh chains, n0 0.01, 20 000 symbols, a fresh tracker each: mean(measured² ×
+  42²·w_outer + 14²·w_inner) is 0.0050 for 4 chains on one transceiver, 0.0050 on two (ratio
+  1.004) and 0.0051 on four (1.016); 2 chains on one and on two transceivers 0.0051 and 0.0051
+  (0.999). Bound ±10 %.
+- **Crossed fades give no timing measurement**: transceiver 0 hears only +7/+21, transceiver 1
+  only −7/−21: no transceiver has both ends of a pair, the tracker's covariance is unchanged;
+  the same chains on one transceiver do update it.
 - Refused: a grouping of another length, a transceiver with no chain, no chain.
+- `Equalised::common_phase` is transceiver 0's φ; the per-transceiver phases are returned
+  beside it. `receive` (single chain) logs it unchanged; to revisit when the whole receiver
+  takes N streams.
 
-**Mutants** (`equalise_transceivers`/`track_timing`, restored with `cp` and `touch`): 9 run,
-9 fail — transceiver 0's φ for all, the timing from the first transceiver's products only, the
-timing from the last only, the timing from the summed pilots (one phase), u over all chains
-in each transceiver, the data from transceiver 0 only, φ's sign, the gap check and the length
-check removed. The first-transceiver timing mutant passed the first round (the noise-free
-test compares two runs of the same code); the timing-variance test was added for it.
+**Mutants** (`equalise_transceivers`, `track_timing`, `timing_weights`; restored with `cp` and
+`touch`): 12 run, 12 fail — the pair weights from the totals (the first version), the weights
+without the square, each transceiver's gains over all chains, transceiver 0's φ for all, the
+timing from the first transceiver's products only, from the last only, from the summed pilots
+(one phase), u over all chains in each transceiver, the data from transceiver 0 only, φ's
+sign, the gap check and the length check removed. In earlier rounds the first-transceiver
+timing mutant passed (the noise-free test compares two runs of the same code) until the
+timing-variance test was added, and the totals weighting passed every test until the
+calibration and crossed-fades tests.
