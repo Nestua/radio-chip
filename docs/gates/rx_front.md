@@ -6026,3 +6026,57 @@ Not measured yet (R0-08c's other items): per-mode thresholds for slot-gated TDMA
 question 6), plateau-shape and energy-rise checks, an adaptive threshold from the noise
 floor, spur resilience (open question 4), the hybrid A + B for TDMA. The fixed receiver at a
 new setting (`tailbw`, G2) follows a decision.
+
+## 2026-12-14 · R0-08c · detector A gated by an energy rise: at a margin of 2, ρ = 2 dB takes Pd at 0 dB from 0.29 to 0.83 and at 2 dB from 0.87 to 0.997, without changing the window
+
+Command: `rxfront rise 4000` on the build server (32 threads, docker `rust:1-slim`), output
+`reports/rx_front_rise.txt`. An event needs the run of detector A and, on the same samples, the
+mean power of the last 64 samples at least ρ dB above the mean power of 128 samples ending 16
+before them (`energy_rise_db`, `joint_events` in the tool: the rule of `rx_front::events` on the
+joint condition). Phase 1: 4·10⁹ samples of the ±8.3 MHz filtered noise; per window, run and ρ
+the lowest threshold on `tune`'s grid within half the budget (2.5·10⁻⁸, a margin of 2). Phase 2:
+Pd within 80 samples and mean latency, on the frames of `tune` (same seeds) plus AWGN −2 dB.
+
+| L | run | ρ | θ | Pd −2 dB | Pd 0 dB | Pd 2 dB | TGn D 6 dB | latency 2 dB |
+|---|---|---|---|---|---|---|---|---|
+| 48 | 8 | none | 0.545 | 0.030 | 0.293 | 0.871 | 0.928 | 62.1 |
+| 48 | 8 | 1.0 dB | 0.500 | 0.104 | 0.545 | 0.964 | 0.951 | 58.2 |
+| 48 | 8 | 2.0 dB | 0.425 | 0.232 | 0.826 | 0.997 | 0.974 | 50.9 |
+| 48 | 8 | 2.5 dB | 0.360 | 0.195 | 0.794 | 0.998 | 0.970 | 46.9 |
+| 48 | 8 | 3.0 dB | 0.300 | 0.076 | 0.517 | 0.976 | 0.951 | 49.0 |
+| 48 | 4 | 2.0 dB | 0.460 | 0.207 | 0.789 | 0.995 | 0.969 | 50.3 |
+| 56 | 8 | 2.0 dB | 0.400 | 0.252 | 0.864 | 0.999 | 0.976 | 51.9 |
+
+- **The rise check is the larger lever.** At the same margin it gains more than the window
+  (L 48 → 56: +0.04 at 2 dB, `tune`) and more than giving up the margin (margin 2 → 1: +0.04,
+  `tune`). Detection is also earlier, 51 samples from the STF start at 2 dB against 62.
+- **ρ = 2 to 2.5 dB is the optimum** of those measured: 2 dB is best at −2 and 0 dB for run 6
+  and 8, 2.5 dB for L 48 run 4 (0.819 against 0.789 at 0 dB); at 2 dB SNR the two are within
+  0.003. Above it the check cuts real packets at low SNR: a packet at 0 dB SNR raises the
+  power by 10·log10(2) = 3 dB in expectation over a full short window, at −2 dB by 2.1 dB; and
+  the detection usually comes before the 64-sample window is all STF (latency 46–66), e.g. at
+  50 samples about 2.55 dB at 0 dB SNR. At ρ = 3 dB, L 48 run 4 is at the budget (θ 0.310) and
+  loses (0.592 at 0 dB); runs 6 and 8 reach the grid's floor (0.300) with the event rate below
+  the budget there (3.3–6.5·10⁻⁹), so for them ρ = 3 dB is not measured at the budget.
+- With the rise check the run length matters little (L 48: run 4 0.995, run 8 0.997 at 2 dB).
+- The rows without the rise check repeat `tune`'s margin-2 thresholds on new noise (0.565,
+  0.545, 0.520 equal; 56/8 0.510 against 0.515) and, where the threshold is the same, its Pd
+  on the same frames exactly.
+
+**What the check assumes, not measured yet.**
+- **The AGC.** The rise has to be measured on the power before the gain changes: a fast-attack
+  AGC lowers the gain on a strong packet's STF and would cancel its rise. The AGC knows its own
+  step (ADR 0007), so the comparison can add it in dB; to be measured with `agcmodel`'s
+  `FastAttackAgc` before the check enters the model.
+- **The 128 samples before the packet must be noise.** True after SIFS (16 µs = 320 samples
+  > 208); a packet arriving during a weaker ongoing transmission rises by 10·log10(1 + P₂/P₁),
+  ≥ 3 dB when it is the stronger one, and one weaker than the ongoing one could not be decoded
+  anyway. TDMA slot timing (R0-18) to be checked against the window.
+- **Cost.** Two new running power sums, over 64 and 128 samples (detector A's P₁, P₂ are over
+  L = 48 and are not reused), and about 144 samples of history beyond the 64 detector A keeps;
+  a compare with a constant (1 + 1/2 + 1/16 + 1/64 = 1.578, 1.98 dB, for 2 dB). Not
+  synthesised.
+- Phase 1's noise is filtered; the phase-2 frames and their noise are not (as in `tune`).
+- In phase 2 the long window falls in the DC blocker's start-up (its gear shift, samples
+  ≈ 25–190), which adds about 1–3 % to the noise power estimate and lowers the rise by
+  0.05–0.13 dB: Pd slightly pessimistic. Phase 1 counts from sample 400, after it.
