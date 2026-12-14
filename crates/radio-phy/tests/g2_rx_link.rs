@@ -13,7 +13,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use radio_phy::channel::{awgn, mean_power, Rng, Sample};
+use radio_phy::channel::{awgn, mean_power, resample, Rng, Sample};
 use radio_phy::modulation::Modulation;
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
@@ -229,6 +229,76 @@ fn wide_words_give_the_float_transceivers_soft_values() {
 }
 
 #[test]
+fn wide_words_through_a_clock_offset() {
+    // The tracker over transceivers at work: the sample clock off by +60 and −100 ppm (the
+    // windows following each receiver's moves), longer frames, 2 chains on one transceiver
+    // (the one-transceiver constants of summed gains), 4 on 4 (uneven: 1, 1, 2), 8 on 8.
+    let fx = wide();
+    let cfg = six_bits();
+    let mut rng = Rng::new(0x17_d000);
+    for (groups, ppm) in [
+        (&[0usize, 0][..], 60.0),
+        (&[0, 1, 2, 2][..], -100.0),
+        (&[0, 1, 2, 3, 4, 5, 6, 7][..], 60.0),
+        (&[0, 0, 1, 1][..], -100.0),
+    ] {
+        for rate in [Rate::R6, Rate::R54] {
+            // Long enough for the window to move: 0.7 samples at 60 ppm for 54 Mb/s.
+            let len = if rate == Rate::R6 { 800 } else { 4000 };
+            let x = resample(&frame(&psdu(len, &mut rng), rate), ppm);
+            let zs = chains(&x, groups, 22.0, f64::from(1u32 << 19), 20, &mut rng);
+            let ys: Vec<Vec<Sample>> = zs
+                .iter()
+                .map(|z| z.iter().map(|v| (v.0 as f64, v.1 as f64)).collect())
+                .collect();
+            let fft_start = 188;
+            let hs: Vec<ChannelEstimate> = ys
+                .iter()
+                .map(|y| estimate_channel(&y[fft_start..fft_start + 128]).unwrap())
+                .collect();
+            let ltfs: Vec<&[IQ]> = zs.iter().map(|z| &z[fft_start..fft_start + 128]).collect();
+            let link = estimate_link_fixed(&ltfs, groups, &fx).unwrap();
+            let (mut tf, mut ti) = (Tracking::default(), FixedTracking::unknown(&fx));
+            let (mut same, mut total) = (0usize, 0usize);
+            for i in 0..(x.len() - 400) / 80 {
+                let m = if i == 0 {
+                    Modulation::Bpsk
+                } else {
+                    rate.modulation()
+                };
+                assert_eq!(
+                    tf.shift, ti.shift,
+                    "{groups:?} {ppm} {rate:?} symbol {i}: windows"
+                );
+                let start = ((fft_start + 144 + 80 * i) as i64 + ti.shift) as usize;
+                let wf: Vec<&[Sample]> = ys.iter().map(|y| &y[start..start + 64]).collect();
+                let wi: Vec<&[IQ]> = zs.iter().map(|z| &z[start..start + 64]).collect();
+                let (eq, _) = equalise_transceivers(&wf, &hs, groups, i, m, &cfg, &mut tf).unwrap();
+                let want = soft_bits(&eq, m, &cfg);
+                let (got, _) = symbol_soft_link(&wi, &link, i, m, &cfg, &fx, &mut ti).unwrap();
+                for (g, w) in got.iter().zip(&want) {
+                    assert!(
+                        (g - w).abs() <= 1,
+                        "{groups:?} {ppm} {rate:?} symbol {i}: {g} against {w}"
+                    );
+                    same += usize::from(g == w);
+                    total += 1;
+                }
+            }
+            println!(
+                "{groups:?} {ppm} ppm {rate:?}: {same} of {total} equal, window moved {}",
+                ti.shift
+            );
+            assert!(ti.shift != 0, "{groups:?} {ppm}: the window never moved");
+            assert!(
+                same * 1000 >= total * 995,
+                "{groups:?} {ppm} {rate:?}: {same} of {total}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bad_links_are_refused() {
     let fx = FixedOfdmConfig::default();
     let z = vec![(1i64, 0i64); 128];
@@ -240,4 +310,17 @@ fn bad_links_are_refused() {
     let mut t = FixedTracking::unknown(&fx);
     let cfg = RxOfdmConfig::default();
     assert!(symbol_soft_link(&[&z[..64]], &link, 0, Modulation::Bpsk, &cfg, &fx, &mut t).is_none());
+    // A link built by hand whose chains name a transceiver it has no gains for.
+    let mut bad = link.clone();
+    bad.transceiver = vec![0, 2];
+    assert!(symbol_soft_link(
+        &[&z[..64], &z[..64]],
+        &bad,
+        0,
+        Modulation::Bpsk,
+        &cfg,
+        &fx,
+        &mut t
+    )
+    .is_none());
 }

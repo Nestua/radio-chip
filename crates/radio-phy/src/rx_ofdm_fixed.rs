@@ -1376,8 +1376,8 @@ fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConst
 /// u_t = Σ_{i∈t} Zᵢ·Hs_i* at full width, then the link's shift and U bits; the pilots and φ_t
 /// from u_t; the tracker from the pair products summed over the transceivers; each data point
 /// Σ_t u_t·e^(−j(φ_t + k·θ)), saturated to U bits. One chain is [`symbol_soft_fixed`] to the
-/// bit. `None` for a short window, a number of windows other than the link's chains, a shift
-/// no link has, or unusable widths.
+/// bit. `None` for a short window, a number of windows other than the link's chains, a chain
+/// on a transceiver the link has no gains for, a shift no link has, or unusable widths.
 #[allow(clippy::too_many_arguments)]
 pub fn symbol_soft_link(
     windows: &[&[IQ]],
@@ -1392,6 +1392,7 @@ pub fn symbol_soft_link(
     // A summed gain is at most 2·W + 3 + log₂8 bits.
     if windows.len() != link.hs.len()
         || link.transceiver.len() != link.hs.len()
+        || link.transceiver.iter().any(|&t| t >= link.transceivers())
         || link.shift > 2 * fx.fft_bits + 6
     {
         return None;
