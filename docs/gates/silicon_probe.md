@@ -3061,8 +3061,15 @@ typical corner, four of them started by the script with nothing given, from +0.2
 +0.40 ns; none ends below the 0.2 ns that once did not hold from seed to seed. That is
 the evidence the default needed. At the slow corner every one of the nine fails by about half a cycle or more, in macro reads and in logic alike: closing 160 MHz there would be a
 different design (more pipeline stages in most blocks, other macros or none), not a
-repair of a few paths. Which corner 160 MHz must close at is a decision for the founder;
-until it is made, the probe's question stays the typical corner's.
+repair of a few paths. Which corner 160 MHz must close at was a decision for the founder.
+
+**The founder's answer** (2026-12-14): the probe on IHP 130 nm closes at the typical
+corner and no other; the other corners are read with `corner.sh`, not closed. Sign-off at
+real corners belongs to the product's node (ROADMAP: 130 nm for test chips of blocks,
+22FDX for the product). A test chip on IHP would be measured at room temperature and
+nominal supply; for a mode at the slow corner, a 10 MHz channel at 80 MHz has
+the R of 20 MHz at 160 (ADR 0006: the 10 and 5 MHz modes have twice and four times the R);
+whether the RTL runs it as it stands was not checked. `tools/syn/README.md` states the rule.
 
 **Kept** on the server: `asic-fd5_rx_all-keep` to `asic-fd8_rx_all-keep` (reports, logs,
 final database, SPEF, netlist, set-up), each with the final database of its run, checked
@@ -3072,5 +3079,6 @@ the server; `corner.sh` makes them again in minutes.
 **Not shown.** The fast corner, and hold there (`corner.sh` takes `fast`; not run). An RC
 corner for the wires. On-chip variation, derating, voltage drop: no sign-off. A layout
 repaired at the slow corner, and what clock it would reach. How many endpoints fail at the
-slow corner. The `asic-fd1_rx_all` to `asic-fd4_rx_all` directories (21 MB each) are starts
-of seeds 1 to 4 stopped after a minute, since they would have repeated `ec1` to `ec4`.
+slow corner. The `asic-fd1_rx_all` to `asic-fd4_rx_all` directories (21 MB each), starts of seeds
+1 to 4 stopped after a minute since they would have repeated `ec1` to `ec4`, are removed
+(the founder, 2026-12-14).
