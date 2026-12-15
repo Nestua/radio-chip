@@ -21,9 +21,18 @@ package rx_front_rom_pkg;
     localparam int DC_SHIFT       = 7;
     localparam int STF_PERIOD     = 16;
     localparam int AUTOCORR_LEN   = 48;
-    localparam int DET_RUN        = 4;
-    localparam int THETA_NUM      = 21668;
+    localparam int DET_RUN        = 8;
+    localparam int THETA_NUM      = 11840;
     localparam int THETA_SHIFT    = 16;
+    // Energy rise (R0-08c): the power of the last RISE_SHORT samples times
+    // RISE_LONG/RISE_SHORT·2^RHO_SHIFT at least RHO_NUM times that of the RISE_LONG
+    // ending RISE_GAP before them; waived for RISE_WAIVER samples after an event.
+    localparam int RHO_NUM        = 1624;
+    localparam int RHO_SHIFT      = 10;
+    localparam int RISE_SHORT     = 64;
+    localparam int RISE_GAP       = 16;
+    localparam int RISE_LONG      = 128;
+    localparam int RISE_WAIVER    = 264;
     // Provisional latch: COARSE_LEN lag-16 products ending LATCH_LAG samples back.
     localparam int LATCH_LAG      = 24;
     localparam int COARSE_LEN     = 96;
