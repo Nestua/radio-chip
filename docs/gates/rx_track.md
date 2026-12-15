@@ -366,3 +366,68 @@ mismatches); `mhh` negated (23 868); `mll` plus one (3276); `mlh` doubled (stopp
 not pass lint and were not simulated.
 
 **Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.
+
+## 2026-12-15 · G0 · the tracker over T transceivers (ADR 0013, decision 4's third gate)
+
+**The model** (`symbol_soft_link`, `track_fixed` over T pilot sets, `link_tracker_constants`):
+- **The pair products are summed over the transceivers**: Σ_t p₃,t·p₀,t* and Σ_t p₂,t·p₁,t*.
+  Each transceiver's common phase cancels in its own product. Everything after the two angles
+  (e, z, the sums, the fit, θ) is unchanged, with one θ for the link.
+- **The constants** come from each transceiver's pilot gains (`pilot_gains`, which
+  `rx_channel_n` already gives), cut to 15 bits by the largest:
+  - S_o = Σ_t g₀g₃ and D_o = max(Σ_t g₀g₃(g₀ + g₃), 1), and likewise S_i, D_i for g₁, g₂;
+  - N_o = S_o²·D_i, N_i = S_i²·D_o, spread = (Σg >> cut)·D_o·D_i;
+  - then `finish_constants` as for one transceiver.
+  At T = 1 the model takes the one-transceiver path (`constants_one`) to the bit.
+
+**Two widths do not fit today's hardware:**
+
+1. **The CORDIC's input.**
+   - A pair product's part is 34 bits, so the sum over T ≤ 6 is 37 bits. The shared CORDIC
+     takes `CORDIC_IN_BITS` = 34.
+   - The model normalises the full value once, by the bit length of |x| to 15 bits.
+   - Normalising before the CORDIC (in `rx_track`) does not compose with the CORDIC's own
+     normalisation. After a floor shift a negative value's |x| can keep its bit length (for
+     example −(2¹⁶ − 1) >> 1 = −2¹⁵), and the CORDIC would shift it a second time.
+   - **Decision: `CORDIC_IN_BITS` = 37** (34 + ⌈log₂ 6⌉) for the shared CORDIC. The front's
+     and the symbol block's requests are sign-extended. The normaliser is three bits wider:
+     one more level in its bit-length search. At T = 1 the angles are the same to the bit,
+     because the normalisation of a sign-extended value is the same.
+2. **The constants' products.**
+   - S is up to 33 bits and D up to 49, so N_o = S_o²·D_i reaches about 115 bits and the
+     spread about 119. They are then cut to M = 16 bits (`finish_constants`).
+   - `rx_channel_n` makes today's constants with one 37 × 16 multiplier used six times, at
+     46 bits.
+   - The ratios depend only on S_o²/D_o, S_i²/D_i and Σg: N_o, N_i and the spread share the
+     factor D_o·D_i. So a common cut loses nothing beyond the final 16 bits, provided S is cut
+     by k bits and D by 2k bits. N_o, N_i and the spread then all scale by 2^(4k).
+   - **Proposal (a model change, then G2 again):**
+     - k = max(0, ⌈(bit length of the largest D − 32) / 2⌉), so that D fits 32 bits and S
+       fits 33 − k bits;
+     - then N_o, N_i and the spread at most 98 + 32 bits before the cut to 16 bits.
+     That is still wide. It goes through the shared 37 × 16 multiplier in parts, or a second
+     cut to M + 4 bits is taken before the last product.
+   - **The decision waits for its G2:** the loss in PER over 2–8 chains of the cut constants
+     against today's model (`rxlink`; today's words lose ≤ 0.09 dB), and the multiplier passes
+     against the time between chan_valid and the first data symbol's step.
+   - The constants are the channel block's quotients and are only consumed by the tracker.
+     They are gate 3b. They do not block 3a.
+
+**Gate 3a: `rx_track` over T pilot sets** (constants given, as the bench gives them today):
+- pil_valid's T beats (`pil_t`, from `rx_symbol_n`). Each beat's eight pair products go into
+  two wide sums (37 bits a part), on the shared multiplier: 8·T products, one a clock, the
+  first beat's as today.
+- The outer request is up once the last beat's products are summed: 8·(T − 1) edges later
+  than at T = 1. Then the inner, as today.
+- The pilots' register is free after each beat's products. The beats come one a clock, so
+  the block keeps T sets, or the symbol block slows its beats to one per 8 clocks. **Choice:**
+  T registers of four pilots (6 × 4 × 34 bits ≈ 816 flops at T = 6), which leaves
+  `rx_symbol_n`'s interface as built.
+- NTX = 1 is today's block to the bit and to the cycle.
+- Real time: 8·(T − 1) ≤ 40 more edges in a step. The step already ends well inside a
+  symbol's 640 clocks (journal 2026-11-24); the bench's latencies will show it.
+- Vectors: `rvec rx_track_n` from `track_fixed` over T sets with `link_tracker_constants`
+  given. N = 2, 4, 8, T ≤ min(N, 6); a packet's pilots from `link_symbol_pilots` over
+  `rvec rx_symbol_n`'s kind of link.
+- Mutants on the sum over beats, the beat count, the pilot sets' indexing, and the 37-bit
+  width.
