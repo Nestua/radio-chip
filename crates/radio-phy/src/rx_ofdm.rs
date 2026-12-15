@@ -913,3 +913,77 @@ pub fn decode_ppdu_from(
         })?;
     decode_tracked(y, fft_start, &h, cfg, tracking)
 }
+
+/// [`decode_ppdu_from`] over the N chains of a link on T transceivers (R0-17,
+/// [`equalise_transceivers`]): `ys[i]` chain i's stream, all sampled together (one window
+/// position, moved alike), `transceiver[i]` its transceiver. Each chain's channel from its
+/// own long training symbols; SIGNAL and every DATA symbol combined over the chains; the
+/// log's common phase is transceiver 0's. One chain is [`decode_ppdu_from`]. A grouping that
+/// does not fit the chains is reported as a truncated stream of no samples.
+pub fn decode_ppdu_transceivers(
+    ys: &[&[Sample]],
+    transceiver: &[usize],
+    fft_start: usize,
+    cfg: &RxOfdmConfig,
+    mut tracking: Tracking,
+) -> Result<Decoded, RxOfdmError> {
+    let bad = RxOfdmError::Truncated { needed: 0, have: 0 };
+    if ys.is_empty() || ys.len() != transceiver.len() {
+        return Err(bad);
+    }
+    // The shortest chain bounds what can be read.
+    let have = ys.iter().map(|y| y.len()).min().unwrap_or(0);
+    let needed = fft_start.saturating_add(2 * FFT_SIZE);
+    let hs = ys
+        .iter()
+        .map(|y| y.get(fft_start..needed).and_then(estimate_channel))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(RxOfdmError::Truncated { needed, have })?;
+    let symbol = |i: usize, modulation: Modulation, tracking: &mut Tracking| {
+        let start = i64::try_from(symbol_start(fft_start, i))
+            .ok()
+            .and_then(|n| n.checked_add(tracking.shift))
+            .and_then(|n| usize::try_from(n).ok());
+        let end = start.and_then(|s| s.checked_add(FFT_SIZE));
+        let truncated = RxOfdmError::Truncated {
+            needed: end.unwrap_or(usize::MAX),
+            have,
+        };
+        let windows = ys
+            .iter()
+            .map(|y| start.zip(end).and_then(|(s, e)| y.get(s..e)))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(truncated)?;
+        let (eq, _) =
+            equalise_transceivers(&windows, &hs, transceiver, i, modulation, cfg, tracking)
+                .ok_or(truncated)?;
+        Ok::<_, RxOfdmError>((soft_bits(&eq, modulation, cfg), eq.common_phase))
+    };
+    let (soft, phase) = symbol(0, Modulation::Bpsk, &mut tracking)?;
+    let signal = signal_from_soft(&soft)?;
+    let mut log = SymbolLog {
+        common_phase: vec![phase],
+        timing: vec![tracking.timing()],
+    };
+    let Signal { rate, length } = signal;
+    if !(1..=MAX_PSDU_LEN).contains(&length) {
+        return Err(RxOfdmError::SignalLength);
+    }
+    let symbols = data_symbols(rate, length);
+    let needed = symbol_start(fft_start, symbols).saturating_add(FFT_SIZE);
+    if have < needed {
+        return Err(RxOfdmError::Truncated { needed, have });
+    }
+    let mut all = Vec::with_capacity(symbols * 48 * rate.modulation().bits_per_subcarrier());
+    for i in 1..=symbols {
+        let (s, phase) = symbol(i, rate.modulation(), &mut tracking)?;
+        all.extend(s);
+        log.common_phase.push(phase);
+        log.timing.push(tracking.timing());
+    }
+    // §17.3.5.3: the encoder is back in state 0 after SERVICE, the PSDU and the six tail bits.
+    let end = 16 + 8 * length + 6;
+    let bits = decode(&all, rate.code_rate(), Termination::ZeroAfter(end))
+        .map_err(RxOfdmError::Viterbi)?;
+    descramble(&bits, signal, log)
+}
