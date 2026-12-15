@@ -1965,3 +1965,47 @@ What the figures say beyond the loss:
   cannot (+11.55 dB, G1 2026-12-14), and it shrinks as the SNR rises.
 - **Not in it**: the front (rotator, DC removal, acquisition) — the window is known — and the
   saturation counts the integer path reports. Not a whole-receiver loss.
+
+## 2026-12-15 · G0 + G1 · R0-17: antenna selection — the PHY's metric and the choice of the n strongest
+
+**G0.** ADR 0009: more antennas than chains, a switch in front of the chains, the choice made
+by the MAC from what each antenna last received. The PHY's part, here: a metric per antenna
+from the last packet it received and the rule that turns M metrics into n antennas. The MAC's
+part (when to look at an antenna not in use, how long a metric is trusted, hysteresis) waits
+for the MAC model (`radio-mac`).
+- **Metric** (`antenna_select::chain_energy`): Σ_k |Hs(k)|² over the channel estimate the
+  integer path makes anyway (`FixedChannel::hs`, W + 2 bits; exact, < 2^(2W+9)). No new
+  measurement; the noise is common to the antennas behind one gain, so energy orders them as
+  SNR does.
+- **Choice** (`select_chains(metric, n)`): the n largest, in index order, of equal metrics the
+  lower index; `None` for n = 0 or n > M.
+- Over i.i.d. Rayleigh branches this is generalised selection combining (GSC); with ADR
+  0013's slices, n is the number of chains, M the antennas behind the switch.
+
+**G1** — `cargo test --release -p radio-phy --test g1_antenna_select -- --nocapture` (rustc
+1.100.0): 4 passed. Test written first, failed to compile. Eight antennas, each a flat Rayleigh
+gain (E|h|² = 1), the long training field at 10 dB per antenna, one gain to −12 dBFS of 12 bits,
+the metric from each antenna's `estimate_channel_fixed`; the outcome is the true Σ|h|² of the
+chosen. References: Alouini & Simon (IEEE Trans. Commun. 48(3), 2000), the mean of GSC
+Γ·n·(1 + Σ_{k=n+1}^{M} 1/k); Jakes §5.2, selection's (1 − e^{−x/Γ})^M.
+
+| n of 8 | mean SNR/Γ | Alouini–Simon | the true strongest chosen |
+|---|---|---|---|
+| 1 | 2.705 | 2.718 (−0.47 %) | 3863 of 4000 |
+| 2 | 4.429 | 4.436 (−0.16 %) | 3813 |
+| 4 | 6.543 | 6.538 (+0.07 %) | 3745 |
+| 8 | 8.022 | 8.000 (+0.27 %) | 4000 |
+
+Bound 3 % (the mean's standard error is under 1 %). The distribution of n = 1 against
+selection's: Kolmogorov–Smirnov 0.0117 from the estimates, 0.0111 for the true strongest, the
+1 % critical value 0.0129 at 16 000 draws (the true strongest must pass it, the estimates'
+choice twice it). A first version at 4000 draws and the 5 % value failed on the true strongest
+(0.0232 against 0.0215) with its seed; eight other seeds gave 0.008 to 0.017, so a 1-in-40
+draw, not a defect; the seed was kept and the test made larger and held at 1 %.
+
+**Mutants** (restored with `cp` and `touch`), 6 run, 6 fail: the weakest chosen, ties to the
+higher index, the choice not in index order, the metric of the real part only, the first n
+regardless of the metric, n = M refused.
+
+Not here: the switch's timing (which antenna each chain listens to between packets), the
+metric's age, and an antenna that has not received for a while — the MAC's.
