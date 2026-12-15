@@ -1,0 +1,105 @@
+# ADR 0013 — The data path over one to eight chains: a slice per chain up to the products, one back half
+
+Status: **proposed** (Claude, 2026-12-15), for the founder's decision · settles the item
+"More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
+shared; combining" in ADR 0010's Open list · amends nothing decided.
+
+## In plain words
+
+The receiver must combine one to eight antennas (ADR 0009). The arithmetic is decided and
+modelled (`rx_ofdm_fixed`, G2 in `docs/gates/rx_ofdm.md`, 2026-12-15: ≤ 0.09 dB lost in
+PER over 1 to 8 chains). What is open is how much of the hardware is copied per antenna.
+
+- **Proposed:** each antenna gets its own copy of the front of the data path — the FFT, the
+  channel estimate's memory and the product Z·H* — and one shared back half does the
+  combining, the phase tracking, the demapper and the decoder.
+- **Why:** sharing one FFT between antennas is cheaper in area, but from three antennas on
+  it falls behind the air, and from two it eats into the 16 µs SIFS deadline.
+- **Price:** about 0.5 to 0.65 mm² of cells per antenna beyond the first (a rough estimate,
+  ±40 %, as ADR 0010's area table): eight antennas ≈ 4 to 5 mm² of slices.
+- **Reversible:** the slice is one module instantiated N times (a build parameter); two
+  antennas per FFT can be added later as an area option without changing the arithmetic.
+
+## Context
+
+Notation as ADR 0010: R = 8 clocks a sample (160 MHz at 20 MS/s), a symbol 80 samples,
+**640 clocks of air time**. ADR 0010, decision 3: one data path takes one symbol after
+another at **215 to 280 clocks a symbol** (2.3 to 3 times real time), of which the
+transform is 96 clocks and the 52 products one a clock; its verdict on SIGNAL comes about
+650 clocks after the declaration's tick and leaves **about 9 µs of the SIFS** for the
+radio's delay, its turn-around and our transmit chain.
+
+The model over N chains on T transceivers (`symbol_soft_link`, G0 2026-12-15):
+- **per chain**, every symbol: the window, the transform, u_i(k) = Z_i(k)·Hs_i*(k) over the 52
+  used bins; once a packet: Hs_i from T1 + T2 and |Hs_i|²;
+- **per transceiver**: u_t = Σ_{i∈t} u_i at full width then the shift, the pilots p_t, the
+  angle φ_t (one CORDIC angle), the rotation of u_t by −(φ_t + k·θ);
+- **per link**: g = Σ_i |Hs_i|² and its shift, Σg, the tracker (pair products summed over
+  t), the sum v = Σ_t rotated u_t, the demapper, the soft scale, the decoder.
+
+Every chain of a link is sampled together (one window position, ADR 0009 and the founder's
+decision of 2026-12-14 on one shared reference clock), so N streams arrive in lockstep.
+
+## The options, counted
+
+| | A: a slice per chain (proposed) | B: one data path, chains in turn | C: one FFT per two chains |
+|---|---|---|---|
+| per symbol | 215–280 + 18·(T−1) + 52·(T−1) clocks (the back half's CORDIC and rotator shared over T) | 96·N + 52·N + ≈ 100 | 2·148 + ≈ 100 + the back half's T terms |
+| real time (640) at N = 8, T = 4 | ≈ 425 to 490: **holds** | ≈ 1280: **fails** (holds to N = 3) | ≈ 600: holds, no margin |
+| verdict on SIGNAL, extra latency | ≈ +54 clocks (T − 1 angles), **+0.3 µs** | (N − 1)·(3·96 + 2·52) ≈ +390 clocks a chain: **+2.4 µs at N = 2**, +17 µs at 8 | +2.4 µs (any N) |
+| area beyond one chain | N − 1 slices of ≈ 0.5–0.65 mm²: **≈ 3.5–4.6 mm² at N = 8** | ≈ 0 (the stores grow: N channel estimates) | ≈ half of A's transforms: ≈ 2.5–3.4 mm² at 8 |
+| ADR 0009's clock gating of unused chains | per slice | none needed | per pair |
+
+The slice's area: `fft64` ≈ 0.25, the channel store (52 × 34 bits Hs, 52 × 16 bits |Hs|²)
+≈ 0.1–0.25 as macros or flip-flops, one 16 × 17 complex product ≈ 0.1, the window reader and
+control ≈ 0.05 (ADR 0010's area table; none of it through the flow yet).
+
+B is what one would build for two antennas and nothing more; it fails the pool of eight.
+C saves about a quarter of A's slices and costs 2.4 µs of the 9 µs left before the SIFS
+deadline, which the radio's delay and turn-around, unknown until R1, may need.
+
+## Decision (proposed)
+
+1. **A slice per chain** (`rx_slice`, a new top of existing blocks): the window reader over
+   its own stream (the link's window position, so all slices move together), `fft64`, the
+   channel's per-chain part (Hs_i, |Hs_i|² at full width, the pilots' gains per chain), and
+   the product u_i(k) at full width. N slices, N a build parameter (1 to 8); each slice
+   clock-gated through the `hw/rtl/lib/` wrapper when its chain is not in use (ADR 0009).
+2. **One back half per link** in lockstep with its slices: the per-transceiver sums Σ_{i∈t}
+   (adder trees on the slices' outputs, the transceiver map a register), the gain's sum and
+   the packet's shift, the tracker's constants (widths of the G0 of 2026-12-15 in `rx_ofdm.md`: S²·D up to ≈ 119 bits for
+   T > 1, sequential on the one divider, once a packet), **one iterative CORDIC and one
+   rotator taken in turn over the T transceivers**, the sum v, the demapper, the soft scale,
+   the deinterleaver and the Viterbi decoder, all as in ADR 0010.
+3. **One transceiver of one chain is today's path to the bit and to the cycle**: with N = 1
+   the slice and the back half are `rx_channel`, `rx_symbol`, `rx_track` as they are, and
+   their committed vectors and G3 gates stand. The splits are made so that this holds.
+4. **Gates, in this order** (G0 of each in `docs/gates/`): `rx_channel` split into its
+   per-chain part and the link's sum and shift (G3 at N = 1 unchanged, a new chain bench at
+   N = 2, 4, 8 against `estimate_link_fixed`); `rx_symbol` with the per-transceiver sums, φ_t
+   and the rotation in turn (against `symbol_soft_link`); `rx_track` with the summed pair
+   products and the T > 1 constants (against `link_tracker_constants`); then the slice and
+   the back half together on whole packets from `decode_ppdu_link`.
+5. **Two chains per FFT (C) is left as a later area option**, a parameter of the slice,
+   to be taken only if the radio's turn-around, measured at R1, leaves the 2.4 µs.
+
+## Consequences
+
+- ADR 0010, Open: the "more than one chain" item is settled by this one.
+- ADR 0008's area target (2.5 mm² for the front, per chain) and ADR 0010's data path (≈ 1.5
+  to 2.0 mm²) gain ≈ 0.5 to 0.65 mm² a chain beyond the first; for eight chains the receiver's
+  digital part is of the order of 8 × (front + slice) + one back half — the number the
+  prototype's FPGA and the ASIC's area budget have to carry, to be measured through the flow
+  with the first slice.
+- The front (`rx_front` with its hand-off) is per chain already; one front per chain feeds one
+  slice. Which front's acquisition places the link's window (one master chain, or the first to
+  acquire) is the front's question, not this ADR's; until it is settled the benches give the
+  window as the model does (known `fft_start`).
+- Antenna selection (ADR 0009: more antennas than chains, chosen by the MAC) is in front of
+  the slices and does not change them.
+
+## Open
+
+- Which chain's acquisition places the link's window, and what a chain that has not acquired
+  does (the front over N chains: an item for R0-17 or R0-08d).
+- The channel store's form (macros or flip-flops) and with it the slice's area.

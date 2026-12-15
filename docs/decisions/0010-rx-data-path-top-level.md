@@ -303,7 +303,7 @@ target is proposed for it until the Viterbi decoder has been through the flow.
   this path, its latency against SIFS, its area.
 - HT and later formats: more symbols of training, other pilots, 40 MHz and wider.
 - More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
-  shared; combining.
+  shared; combining. Proposed in ADR 0013 (2026-12-15).
 - The radio's receive delay and turn-around, unknown until R1, against the 9 µs.
 - The standard's receive state machine read against decision 5.
 - Transforming T1 + T2 once instead of each (a model change with its G2; one transform
