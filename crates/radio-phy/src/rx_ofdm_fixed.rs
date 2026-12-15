@@ -1474,3 +1474,80 @@ pub fn symbol_soft_link(
     }
     Some((deinterleave_soft(&on_air, modulation), phis))
 }
+
+/// [`decode_ppdu_fixed`] over the N chains of a link on T transceivers (R0-17,
+/// [`symbol_soft_link`]): `zs[i]` chain i's stream, all sampled together (one window position,
+/// moved alike), `transceiver[i]` its transceiver; the log's common phase is transceiver 0's.
+/// One chain is [`decode_ppdu_fixed`]. A grouping that does not fit the chains (another count,
+/// or a transceiver with no chain) and unusable widths are reported as a truncated stream of no
+/// samples; chains of different lengths are read as far as the shortest.
+pub fn decode_ppdu_link(
+    zs: &[&[IQ]],
+    transceiver: &[usize],
+    fft_start: usize,
+    cfg: &RxOfdmConfig,
+    fx: &FixedOfdmConfig,
+    mut tracking: FixedTracking,
+) -> Result<Decoded, RxOfdmError> {
+    let unusable = RxOfdmError::Truncated { needed: 0, have: 0 };
+    let n_tx = transceiver.iter().max().map_or(0, |&m| m + 1);
+    if zs.is_empty()
+        || zs.len() != transceiver.len()
+        || (0..n_tx).any(|t| !transceiver.contains(&t))
+    {
+        return Err(unusable);
+    }
+    tables(fx).ok_or(unusable)?;
+    let have = zs.iter().map(|z| z.len()).min().unwrap_or(0);
+    let needed = fft_start.saturating_add(2 * FFT_SIZE);
+    let short = RxOfdmError::Truncated { needed, have };
+    let ltfs = zs
+        .iter()
+        .map(|z| z.get(fft_start..needed))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(short)?;
+    let link = estimate_link_fixed(&ltfs, transceiver, fx).ok_or(short)?;
+    let symbol = |i: usize, m: Modulation, tr: &mut FixedTracking| {
+        let windows = zs
+            .iter()
+            .map(|z| window_of(z, fft_start, i, tr))
+            .collect::<Result<Vec<_>, _>>()
+            // The shortest chain's length, as one stream of that length reports it.
+            .map_err(|e| match e {
+                RxOfdmError::Truncated { needed, .. } => RxOfdmError::Truncated { needed, have },
+                other => other,
+            })?;
+        symbol_soft_link(&windows, &link, i, m, cfg, fx, tr).ok_or(short)
+    };
+    let phase = |phi: i64| phi as f64 * 2.0 * PI / (1u64 << fx.front.nco_phase_bits) as f64;
+    let (soft, phis) = symbol(0, Modulation::Bpsk, &mut tracking)?;
+    // A length of 0 is refused there (`SignalLength`).
+    let (signal, _) = signal_checked(&soft)?;
+    let mut log = SymbolLog {
+        common_phase: vec![phase(phis.first().copied().unwrap_or(0))],
+        timing: vec![tracking.timing(fx)],
+    };
+    let symbols = data_symbols(signal.rate, signal.length);
+    let end = symbol_start(fft_start, symbols).saturating_add(FFT_SIZE);
+    if have < end {
+        return Err(RxOfdmError::Truncated { needed: end, have });
+    }
+    let modulation = signal.rate.modulation();
+    let mut all = Vec::with_capacity(symbols * 48 * modulation.bits_per_subcarrier());
+    for i in 1..=symbols {
+        let (soft, phis) = symbol(i, modulation, &mut tracking)?;
+        all.extend(soft);
+        log.common_phase
+            .push(phase(phis.first().copied().unwrap_or(0)));
+        log.timing.push(tracking.timing(fx));
+    }
+    // §17.3.5.3 and ADR 0010, as `decode_ppdu_fixed`.
+    let tail = 16 + 8 * signal.length + 6;
+    let end = Termination::ZeroAfter(tail);
+    let bits = match fx.traceback {
+        0 => decode(&all, signal.rate.code_rate(), end),
+        depth => decode_windowed(&all, signal.rate.code_rate(), end, depth),
+    }
+    .map_err(RxOfdmError::Viterbi)?;
+    descramble(&bits, signal, log)
+}
