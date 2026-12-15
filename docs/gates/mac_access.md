@@ -73,3 +73,8 @@ and constant.
 initiating device at 5.2 GHz; the 5150–5250 MHz outdoor note (ADR 0009) is outside both
 standards (the EU decision's table), so this G0 does not settle it; and whether the ground's
 replies inside the drone's COT count as a responding device's or as SCS.
+
+## 2026-12-15 · decision · the founder approves the G0
+
+The founder (2026-12-15) approved the G0 above as the checker's specification: build it in
+`crates/radio-mac` with the G1 plan as written. The lab's questions stay open, as listed.
