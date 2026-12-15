@@ -6157,7 +6157,7 @@ Result: **20 runs, 83 136 samples, 702 464 cycles, 388 197 of them held, 2 376 e
 18 ages, 0 mismatches**. The runs:
 - one frame at each of the 8 rates (30 dB, −22 to +20 ppm);
 - a frame sent with a seed of 0;
-- two frames a SIFS apart;
+- two frames 0.8 µs apart (called a SIFS here by mistake; corrected below);
 - four 6 Mb/s frames at 1 to −2 dB, one of which fails SIGNAL (parity);
 - a frame 20 dB stronger inside a long one's data (the first aborted, the second decoded);
 - a 1200-octet frame at 30 ppm;
@@ -6300,8 +6300,14 @@ The founder (2026-12-15) accepted both additions as implemented:
   the waiver;
 - the samples before the stream's start taken as 0.
 
-Rebased on `rx_top` (#166), the vectors regenerated with this detector:
-`make -C hw rx_top` gives **20 runs, 2 350 events, 17 ages, 386 041 held cycles,
-0 mismatches**. The ends are 16 decoded, 1 seed zero, 2 SIGNAL and 1 aborted. Against the
-earlier detector the counts differ by one decoded frame, which is now a SIGNAL failure:
-a different declaration on the 1 dB frame.
+Rebased on `rx_top` (#166), the vectors regenerated with this detector. Two runs changed,
+and both are the rise's known behaviour, not a fault:
+- `two_frames` had its second frame 16 samples (0.8 µs) after the first; the #166 entry
+  called that gap a SIFS by mistake (a SIFS is 16 µs, 320 samples). With the rise the
+  second frame is missed: the accepted cost for equal-power packets closer than ≈ 10 µs.
+  The scene is now two runs: `sifs_pair` (320 samples, both frames decoded) and
+  `close_pair` (16 samples, the second missed, kept to record the cost).
+- `weak1` (6 Mb/s at 0 dB): nothing was found before; now it is found and fails SIGNAL.
+
+`make -C hw rx_top`: **21 runs, 2 439 events, 19 ages, 390 996 held cycles, 0 mismatches**.
+The ends are 18 decoded, 1 seed zero, 2 SIGNAL and 1 aborted.
