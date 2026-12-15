@@ -1042,8 +1042,8 @@ fn a_search_without_a_packet_closes_in_bounded_time() {
     let f = preamble();
     for _ in 0..50 {
         let x = scene(&f[..160], 300, 1500, 0.0, 70e3, FS, 20.0, &mut rng);
-        // Inside an open search the events need no energy rise (R0-08c): the events that
-        // move the window are the detector's without it.
+        // For the search window an event opens the events need no energy rise (R0-08c,
+        // `RISE_WAIVER`): the events that move the window are the detector's without it.
         let ev = detections(
             &x,
             &RxConfig {

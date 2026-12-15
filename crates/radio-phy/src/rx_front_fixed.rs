@@ -17,8 +17,8 @@ use crate::ppdu::{data_symbols, Rate, MAX_PSDU_LEN};
 use crate::rx_front::{
     backoff_samples, long_training_symbol, Pending, Ring, RxConfig, AUTOCORR_LEN,
     COARSE_END_BEFORE_T1, COARSE_LEN, FINE_GUARD, FINE_LEN, GI2_LEN, GI_LEN, HISTORY, LATCH_LAG,
-    LTF_SYMBOL_LEN, MAX_DECISION_LATENCY, PAIR_LEN, RISE_GAP, RISE_LONG, RISE_SHORT, SEARCH_LEN,
-    SEARCH_OFFSET, STF_PERIOD,
+    LTF_SYMBOL_LEN, MAX_DECISION_LATENCY, PAIR_LEN, RISE_GAP, RISE_LONG, RISE_SHORT, RISE_WAIVER,
+    SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
 };
 use crate::rx_ofdm::{Signal, SignalCheck};
 use std::f64::consts::PI;
@@ -40,13 +40,16 @@ pub struct FixedRxConfig {
     pub dc_frac: u32,
     /// Bits D of the samples entering detector A and the provisional latch.
     pub det_bits: u32,
-    /// Detector threshold θ² as `theta_num / 2^theta_shift` (`rx_front::AUTOCORR_THRESHOLD`
-    /// squared, the nearest at 16 bits).
+    /// Detector threshold θ² as `theta_num / 2^theta_shift`: `rx_front::AUTOCORR_THRESHOLD`
+    /// squared, 11840/2^16 (θ 0.425046) — of the 16-bit numerators at or above 0.425², the
+    /// nearest with 5 set bits (each set bit is an operand of the RTL's comparison;
+    /// 11837, the nearest, has 9).
     pub theta_num: i64,
     /// See [`FixedRxConfig::theta_num`].
     pub theta_shift: u32,
-    /// Detector A's energy rise as `rho_num / 2^rho_shift` (`rx_front::RISE_RATIO`, the
-    /// nearest at 10 bits); 0: no rise check. The fixed model reads this, not
+    /// Detector A's energy rise as `rho_num / 2^rho_shift`: `rx_front::RISE_RATIO`,
+    /// 1624/2^10 (2.0029 dB) — the nearest 10-bit numerator at or above it with 5 set bits
+    /// (1623, the nearest, has 7); 0: no rise check. The fixed model reads this, not
     /// `RxConfig::rise`: set both for a paired run.
     pub rho_num: i64,
     /// See [`FixedRxConfig::rho_num`].
@@ -83,9 +86,9 @@ impl Default for FixedRxConfig {
         Self {
             dc_frac: 10,
             det_bits: 13,
-            theta_num: 11837,
+            theta_num: 11840,
             theta_shift: 16,
-            rho_num: 1623,
+            rho_num: 1624,
             rho_shift: 10,
             cordic_iters: 16,
             cordic_bits: 18,
@@ -964,6 +967,8 @@ pub struct RxFrontFixed {
     dc: Option<DcFixed>,
     det: DetFixed,
     count: usize,
+    /// The rise is waived for samples before this one (`rx_front::RISE_WAIVER`).
+    waive_until: usize,
     y: Ring<IQ>,
     z: Ring<IQ>,
     step: i64,
@@ -1071,6 +1076,7 @@ impl RxFrontFixed {
             b,
             n: 0,
             count: 0,
+            waive_until: 0,
             y: Ring::new(HISTORY, (0, 0)),
             z: Ring::new(PAIR_LEN, (0, 0)),
             step: 0,
@@ -1126,11 +1132,10 @@ impl RxFrontFixed {
 
         // 1. Detector, run counter, search control, provisional latch.
         let mut event = false;
-        // The rise gates only the events that open a search: inside one, a strong packet's
-        // first samples (before the AGC settles) fill the reference window and would stop
-        // the events that keep the search open (`rx_front::RxFront::push`).
-        let open = self.search.searching();
-        if self.det.push(narrow_iq(yv, Y_BITS, fx.det_bits), &fx) && (self.det.rise || open) {
+        // The rise is waived for the search window an event opens, until an acquisition
+        // (`rx_front::RISE_WAIVER`, `rx_front::RxFront::push`).
+        let waived = n < self.waive_until;
+        if self.det.push(narrow_iq(yv, Y_BITS, fx.det_bits), &fx) && (self.det.rise || waived) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
                 self.count = 0;
@@ -1140,6 +1145,7 @@ impl RxFrontFixed {
             self.count = 0;
         }
         if event {
+            self.waive_until = n + RISE_WAIVER;
             self.search.event(n);
             if let Some(k0) = (n + 1).checked_sub(LATCH_LAG + STF_PERIOD + COARSE_LEN) {
                 let c = self.lag_sum(k0, COARSE_LEN, STF_PERIOD, fx.det_bits);
@@ -1179,6 +1185,7 @@ impl RxFrontFixed {
         a.decided_at = n;
         self.search.close();
         self.count = 0;
+        self.waive_until = 0;
         Some(a)
     }
 
@@ -1809,12 +1816,12 @@ mod tests {
 
     /// Detector A's running sums against the sums written out from the definition, at full
     /// scale: C = Σ x(k)·conj(x(k+16)) over the last 48 products, P₁, P₂ the two energies,
-    /// fire when 2^16·|C|² ≥ 11837·P₁·P₂ on a full window. Samples of ±4095 a component with
+    /// fire when 2^16·|C|² ≥ 11840·P₁·P₂ on a full window. Samples of ±4095 a component with
     /// a share of signs repeating at lag 16 take |C| and both energies past 2^30.
     #[test]
     fn detector_a_alone_matches_the_definition_at_full_scale() {
         let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
-        assert_eq!((fx.det_bits, fx.theta_num, fx.theta_shift), (13, 11837, 16));
+        assert_eq!((fx.det_bits, fx.theta_num, fx.theta_shift), (13, 11840, 16));
         let mut s = 0x5eed_0002_u64;
         let mut y: Vec<IQ> = Vec::new();
         for n in 0..3000 {
@@ -1845,7 +1852,7 @@ mod tests {
                 p2 += br * br + bi * bi;
             }
             assert_eq!((i128::from(got.c.0), i128::from(got.c.1)), c, "C at {n}");
-            let fire = ((c.0 * c.0 + c.1 * c.1) << 16) >= 11837 * p1 * p2;
+            let fire = ((c.0 * c.0 + c.1 * c.1) << 16) >= 11840 * p1 * p2;
             assert_eq!(got.fire, fire, "fire at {n}");
             assert_eq!(
                 (i128::from(got.p.0), i128::from(got.p.1)),
@@ -1866,15 +1873,15 @@ mod tests {
     }
 
     /// The energy rise against its definition at full scale: the mean power of the last 64
-    /// inputs at least 1623/1024 times that of the 128 ending 16 before them (64·…·2^10 ≥
-    /// 1623·…·… written out), the inputs before the first taken as 0, true on a silent
+    /// inputs at least 1624/1024 times that of the 128 ending 16 before them (64·…·2^10 ≥
+    /// 1624·…·… written out), the inputs before the first taken as 0, true on a silent
     /// reference. The
     /// magnitude steps among ±4095, a level near the ratio and silence, so both sums reach
     /// half their bounds (2^31, 2^32) and the comparison falls on both sides.
     #[test]
     fn the_energy_rise_matches_its_definition_at_full_scale() {
         let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
-        assert_eq!((fx.rho_num, fx.rho_shift), (1623, 10));
+        assert_eq!((fx.rho_num, fx.rho_shift), (1624, 10));
         let mut s = 0x5eed_0003_u64;
         let levels = [0i64, 4095, 3253, 4095, 2581, 0, 4095, 1, 4095];
         let y: Vec<IQ> = (0..4500)
@@ -1895,7 +1902,7 @@ mod tests {
                 let long: i128 = (n - 207..=n - 80).map(at).sum();
                 silent += usize::from(long == 0);
                 big += usize::from(short >= 1 << 30 && long >= 1 << 31);
-                long == 0 || (short * 128) << 10 >= 1623 * long * 64
+                long == 0 || (short * 128) << 10 >= 1624 * long * 64
             };
             assert_eq!(got.rise, want, "rise at {n}");
             up += usize::from(want);

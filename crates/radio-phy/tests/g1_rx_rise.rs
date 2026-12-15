@@ -52,12 +52,28 @@ fn rise_db(y: &[C], n: usize) -> f64 {
 }
 
 /// Events of the joint rule over blocker outputs `y` with the float metric `m`; also the
-/// samples where either side of it is within `eps` of its threshold (rounding may decide).
-fn reference(y: &[C], m: &[f64], eps: f64) -> (Vec<usize>, Vec<usize>) {
+/// samples where the metric is within `eps` of θ or the rise within `eps_db` of ρ (the
+/// integer constants and rounding may decide there).
+fn reference(y: &[C], m: &[f64], eps: f64, eps_db: f64) -> (Vec<usize>, Vec<usize>) {
     let (mut run, mut ev, mut near) = (0, Vec::new(), Vec::new());
+    // A sample on the boundary moves the run counter's phase for the rest of the stretch
+    // the rule holds over: every sample of it counts as near.
+    let mut stretch: Vec<usize> = Vec::new();
+    let mut stretch_near = false;
     for (n, &mn) in m.iter().enumerate().take(y.len()) {
         let r = rise_db(y, n);
-        if (mn - 0.425).abs() < eps || (r - 2.0).abs() < eps {
+        let on_edge = (mn - 0.425).abs() < eps || (r - 2.0).abs() < eps_db;
+        if mn >= 0.425 && r >= 2.0 || on_edge {
+            stretch.push(n);
+            stretch_near |= on_edge;
+        } else {
+            if stretch_near {
+                near.append(&mut stretch);
+            }
+            stretch.clear();
+            stretch_near = false;
+        }
+        if on_edge {
             near.push(n);
         }
         if mn >= 0.425 && r >= 2.0 {
@@ -70,6 +86,11 @@ fn reference(y: &[C], m: &[f64], eps: f64) -> (Vec<usize>, Vec<usize>) {
             run = 0;
         }
     }
+    if stretch_near {
+        near.append(&mut stretch);
+    }
+    near.sort_unstable();
+    near.dedup();
     (ev, near)
 }
 
@@ -106,9 +127,10 @@ fn the_default_is_the_founders_decision() {
     let b = cfg.with_detector(radio_phy::rx_front::Detector::MatchedFilter);
     assert_eq!(b.rise, None);
     let fx = FixedRxConfig::default();
-    // θ² = 11837/2^16 (θ 0.424992), ρ = 1623/2^10 (2.0002 dB): the nearest at those widths.
-    assert_eq!((fx.theta_num, fx.theta_shift), (11837, 16));
-    assert_eq!((fx.rho_num, fx.rho_shift), (1623, 10));
+    // θ² = 11840/2^16 (θ 0.425046), ρ = 1624/2^10 (2.0029 dB): at or above the decision,
+    // the nearest with 5 set bits each.
+    assert_eq!((fx.theta_num, fx.theta_shift), (11840, 16));
+    assert_eq!((fx.rho_num, fx.rho_shift), (1624, 10));
 }
 
 #[test]
@@ -120,7 +142,7 @@ fn the_float_model_is_the_measured_rule() {
         let x = scene(&mut rng, 24);
         let y = front(&x, &cfg);
         let m = detector_metric(&y, &cfg);
-        let (want, near) = reference(&y, &m, 1e-9);
+        let (want, near) = reference(&y, &m, 1e-9, 1e-9);
         assert!(near.is_empty(), "a sample on the boundary: {near:?}");
         assert_eq!(detections(&x, &cfg), want);
         events += want.len();
@@ -175,7 +197,8 @@ fn the_integer_rule_is_the_float_one_on_the_same_samples() {
             .collect();
         let yf: Vec<C> = y.iter().map(|v| (v.0 as f64, v.1 as f64)).collect();
         let m = radio_phy::rx_front::autocorrelation_metric(&yf, 48);
-        let (want, near) = reference(&yf, &m, 1e-3);
+        // θ² 11840/2^16 is θ + 4.6·10⁻⁵, ρ 1624/2^10 is 2.0029 dB.
+        let (want, near) = reference(&yf, &m, 1e-3, 0.01);
         let got: Vec<usize> = detector_a_trace_fixed(&y, &cfg, &fx)
             .iter()
             .enumerate()
@@ -184,7 +207,8 @@ fn the_integer_rule_is_the_float_one_on_the_same_samples() {
             .collect();
         events += want.len();
         if got != want {
-            // Only near the boundary: every differing event has a near sample within its run.
+            // Only near the boundary: every differing event lies in a stretch with a sample on
+            // it.
             let only: Vec<usize> = got
                 .iter()
                 .filter(|e| !want.contains(e))
@@ -193,7 +217,7 @@ fn the_integer_rule_is_the_float_one_on_the_same_samples() {
                 .collect();
             for e in &only {
                 assert!(
-                    near.iter().any(|&b| b <= *e + 8 && b + 8 >= *e),
+                    near.binary_search(e).is_ok(),
                     "event {e} differs away from the boundary"
                 );
             }
@@ -202,7 +226,9 @@ fn the_integer_rule_is_the_float_one_on_the_same_samples() {
     }
     println!("{events} events, {differ} differing near the boundary");
     assert!(events > 100);
-    assert!(differ * 100 <= events, "{differ} of {events}");
+    // Each differing event is explained above; a sample on the edge moves every later event
+    // of its stretch, so they come in groups.
+    assert!(differ * 20 <= events, "{differ} of {events}");
 }
 
 #[test]

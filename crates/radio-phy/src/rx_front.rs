@@ -49,6 +49,9 @@ pub const RISE_LONG: usize = 128;
 /// The rise detector A needs: the recent window's mean power over the reference window's,
 /// 10^0.2 (2 dB).
 pub const RISE_RATIO: f64 = 1.584_893_192_461_113_5;
+/// Samples after an event for which the receiver waives the rise (the search window the
+/// event opens or moves, [`SEARCH_OFFSET`] + [`SEARCH_LEN`]), until an acquisition.
+pub const RISE_WAIVER: usize = SEARCH_OFFSET + SEARCH_LEN;
 /// STF periods summed non-coherently by detector B (matched filter).
 pub const MATCHED_PERIODS: usize = 4;
 /// Detector-B threshold on Σ|m|²/(‖q‖²·E), which is ≤ 1.
@@ -843,6 +846,8 @@ pub struct RxFront {
     dc: Option<DcBlocker>,
     det: DetectorState,
     rise: RiseState,
+    /// The rise is waived for samples before this one (see [`RISE_WAIVER`]).
+    waive_until: usize,
     count: usize,
     y: Ring<Sample>,
     z: Ring<Sample>,
@@ -870,6 +875,7 @@ impl RxFront {
             dc: cfg.dc_shift.map(DcBlocker::new),
             det: DetectorState::new(cfg.detector),
             rise: RiseState::new(),
+            waive_until: 0,
             cfg,
             w,
             b,
@@ -913,12 +919,13 @@ impl RxFront {
             None => true,
         };
         let mut event = false;
-        // The rise gates only the events that open a search. Inside one, the events keep
-        // moving its end as before: a strong packet's first samples, before the AGC settles,
-        // fill the rise's reference window and would otherwise stop them for up to 208
-        // samples, and the search would close on the wrong maximum (G0, 2026-12-15). In
-        // noise no search is open, so the measured false-alarm rate is the rule's.
-        if metric >= self.cfg.threshold && (rise || self.search.is_some()) {
+        // The rise is waived for the search window an event opens ([`RISE_WAIVER`]), until
+        // an acquisition: the events that keep a search open need none. A strong packet's
+        // first samples, before the AGC settles, fill the rise's reference window and would
+        // otherwise stop them for up to 208 samples, and the search would close on the wrong
+        // maximum (`docs/gates/rx_front.md`, 2026-12-15). In noise no event comes for long,
+        // so the measured false-alarm rate is the rule's.
+        if metric >= self.cfg.threshold && (rise || n < self.waive_until) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
                 self.count = 0;
@@ -928,6 +935,7 @@ impl RxFront {
             self.count = 0;
         }
         if event {
+            self.waive_until = n + RISE_WAIVER;
             let deadline = n + SEARCH_OFFSET + SEARCH_LEN;
             match &mut self.search {
                 Some(s) => s.deadline = deadline,
@@ -966,6 +974,7 @@ impl RxFront {
         a.decided_at = n;
         self.search = None;
         self.count = 0;
+        self.waive_until = 0;
         Some(a)
     }
 
