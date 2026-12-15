@@ -401,7 +401,7 @@ fn step_link_of_one_set_is_step() {
         variance: 900,
     };
     let mut a = FixedTracking::from_cfo_word(123_456, 3616, &fx);
-    let mut b = a.clone();
+    let mut b = a;
     for i in 0..60 {
         let mut p = [(0i64, 0i64); 4];
         for v in p.iter_mut() {

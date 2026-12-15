@@ -119,8 +119,8 @@ struct Gate {
         dut.da_num = rng.u64() & ((1ull << 48) - 1);
         dut.da_den = rng.next() & 0xffffff;
         dut.da_qbits = rng.below(32);
-        dut.ca_re = rng.u64() & ((1ull << 37) - 1);
-        dut.ca_im = rng.u64() & ((1ull << 37) - 1);
+        dut.ca_re = rng.u64() & ((1ull << 35) - 1);
+        dut.ca_im = rng.u64() & ((1ull << 35) - 1);
         dut.drop = 0;
         dut.rst_n = 1;
     }
@@ -234,8 +234,8 @@ struct Gate {
             }
             if (a_cpend) {
                 dut.ca_req = 1;
-                dut.ca_re = mask(cases[a_case].re, 37);
-                dut.ca_im = mask(cases[a_case].im, 37);
+                dut.ca_re = mask(cases[a_case].re, 35);
+                dut.ca_im = mask(cases[a_case].im, 35);
             }
             // the channel block's divisions
             if (dmode != 0 && end_at < 0 && !a_dout && now >= a_dnext && now > t0) {

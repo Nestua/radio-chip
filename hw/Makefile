@@ -16,7 +16,7 @@ VERILATOR ?= verilator
 VFLAGS    := --cc --exe --build -Wall --x-assign unique --x-initial unique lint.vlt
 RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
-VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_deint rx_signal rx_octets rx_data rx_top
+VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_track_n rx_deint rx_signal rx_octets rx_data rx_top
 # Vectors with no block of their own name: the CORDIC's, replayed by `cordic_iter` and
 # `cordic_arb` (the pipelined block they were made for went with ADR 0012).
 VEC_ONLY  := cordic
@@ -47,6 +47,7 @@ TOP_rx_channel_n := channel_chain_n
 TOP_rx_symbol := symbol_chain
 TOP_rx_symbol_n := symbol_chain_n
 TOP_rx_track := track_chain
+TOP_rx_track_n := track_chain_n
 TOP_rx_deint := rx_deint
 TOP_rx_signal := signal_chain
 TOP_rx_octets := rx_octets
@@ -83,13 +84,15 @@ SRC_rx_symbol := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) rtl/round_sat.sv rtl/lib/ram_
 SRC_rx_symbol_n := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/cordic_iter.sv \
                  $(ALONE) rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_sym_slice.sv rtl/rx_symbol_n.sv rtl/rx_symbol.sv tb/symbol_chain_n.sv
 SRC_rx_track  := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/cordic_iter.sv rtl/cordic_share.sv \
-                 rtl/div_serial.sv rtl/div_share.sv $(ALONE) rtl/rx_track.sv tb/track_chain.sv
+                 rtl/div_serial.sv rtl/div_share.sv $(ALONE) rtl/rx_track_n.sv rtl/rx_track.sv tb/track_chain.sv
+SRC_rx_track_n := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/cordic_iter.sv rtl/cordic_share.sv \
+                 rtl/div_serial.sv rtl/div_share.sv $(ALONE) rtl/rx_track_n.sv rtl/rx_track.sv tb/track_chain_n.sv
 SRC_rx_deint  := $(GEN_SYM) rtl/lib/ram_1w1r.sv rtl/rx_deint.sv
 SRC_rx_signal := rtl/viterbi.sv rtl/conv_encoder.sv rtl/rx_signal.sv tb/signal_chain.sv
 SRC_rx_octets := rtl/rx_octets.sv
 SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/round_sat.sv rtl/lib/ram_1w1r.sv \
                  $(ALONE) rtl/fft64.sv rtl/div_serial.sv rtl/div_share.sv rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv rtl/cordic_iter.sv \
-                 rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_sym_slice.sv rtl/rx_symbol_n.sv rtl/rx_symbol.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
+                 rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_sym_slice.sv rtl/rx_symbol_n.sv rtl/rx_symbol.sv rtl/rx_track_n.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
                  rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
 SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/ltf_corr.sv
@@ -247,6 +250,14 @@ rx_track: vectors/rx_track.txt
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/rx_track --top-module track_chain \
 		$(SRC_rx_track) tb/tb_rx_track.cpp -o sim_rx_track
 	./obj_dir/rx_track/sim_rx_track vectors/rx_track.txt +verilator+rand+reset+2
+
+# The tracker over T = 2 … 6 pilot sets (rx_track_n, NTX = 6): every θ and move against
+# FixedTracking::step_link, each in its edge.
+rx_track_n: vectors/rx_track_n.txt
+	rm -rf obj_dir/rx_track_n && mkdir -p obj_dir/rx_track_n
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/rx_track_n --top-module track_chain_n \
+		$(SRC_rx_track_n) tb/tb_rx_track_n.cpp -o sim_rx_track_n
+	./obj_dir/rx_track_n/sim_rx_track_n vectors/rx_track_n.txt +verilator+rand+reset+2
 
 # The deinterleaver and depuncturer: every step to the Viterbi decoder against deinterleave_soft
 # and depuncture, its edge, slot_ok every cycle; packets back to back, drops and resets.

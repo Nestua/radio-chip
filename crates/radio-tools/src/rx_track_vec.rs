@@ -16,7 +16,7 @@ const P: u32 = 22;
 /// The last symbol index of any frame (SIGNAL 0, DATA k at k + 1; 1366 data symbols at most).
 const LAST_SYMBOL: usize = 1366;
 /// The CORDIC's input width (`rx_front_rom_pkg::CORDIC_IN_BITS`).
-const CORDIC_IN_BITS: u32 = 37;
+const CORDIC_IN_BITS: u32 = 35;
 /// The fit's quotient bits and the registers that follow from them (G0,
 /// `tests/g0_rx_track.rs`, `the_fit_never_saturates`).
 const FIT_QBITS: u32 = 26;
@@ -271,6 +271,12 @@ pub fn vectors(out: &mut impl Write) -> io::Result<()> {
             )?;
         }
     }
+    cordic_cases(out, &mut rng, &fx)
+}
+
+/// The CORDIC cases for the bench's other requester: `C <re> <im> <angle>`, input lengths up
+/// to `CORDIC_IN_BITS`, and the corners.
+fn cordic_cases(out: &mut impl Write, rng: &mut Rng, fx: &FixedOfdmConfig) -> io::Result<()> {
     let hi = 1i64 << (CORDIC_IN_BITS - 1);
     for k in 0..400 {
         let pick = |rng: &mut Rng| -> i64 {
@@ -286,7 +292,7 @@ pub fn vectors(out: &mut impl Write) -> io::Result<()> {
             0 => (0, 0),
             1 => (-hi, -hi),
             2 => (hi - 1, -hi),
-            _ => (pick(&mut rng), pick(&mut rng)),
+            _ => (pick(rng), pick(rng)),
         };
         writeln!(out, "C {re} {im} {}", cordic_angle(re, im, &fx.front))?;
     }
@@ -308,14 +314,22 @@ pub fn vectors_n(out: &mut impl Write) -> io::Result<()> {
          # radio_phy::rx_ofdm_fixed::FixedTracking::{{from_cfo_word, unknown, step_link, move_window}}, \
          FixedOfdmConfig::default().\n\
          # P <T> <cfo word> <ratio> <outer> <inner> <variance> <symbols>\n\
-         # S <T x pilots -21 -7 7 21, re im> <theta> <delta> <shift> (SIGNAL first: its theta is the start's)"
+         # S <T x pilots -21 -7 7 21, re im> <theta> <delta> <shift> (SIGNAL first: its theta is the start's)\n\
+         # C <re> <im> <angle> (cordic_angle, for the bench's other requester)"
     )?;
     let mut rng = Rng::new(0x7_2ac6);
     let mut all = packets(&mut rng, &fx);
     // Fewer and shorter than rvec rx_track's: each is run for T = 2 … 6 in turn.
     all.retain(|pk| pk.symbols <= 400);
-    for (k, pk) in all.iter().enumerate().filter(|(k, _)| k % 2 == 0) {
-        let n_tx = 2 + k / 2 % 5;
+    // Every other packet, then four at the rails with T = 6 and 5.
+    let picks: Vec<(usize, bool)> = (0..all.len())
+        .filter(|k| k % 2 == 0)
+        .map(|k| (k, false))
+        .chain([(1, true), (3, true), (5, true), (7, true)])
+        .collect();
+    for (pi, &(k, rails)) in picks.iter().enumerate() {
+        let pk = &all[k];
+        let n_tx = if rails { 6 - pi % 2 } else { 2 + k / 2 % 5 };
         writeln!(
             out,
             "P {} {} {} {} {} {} {}",
@@ -330,6 +344,20 @@ pub fn vectors_n(out: &mut impl Write) -> io::Result<()> {
             let tau = 7.0 + 5.0 * i as f64;
             let slope = pk.rate * tau / 1024.0 + (tr.shift as f64) * 65536.0;
             let p: Vec<[IQ; 4]> = (0..n_tx).map(|_| pilots(&mut rng, pk, slope)).collect();
+            // A packet at the rails: every set's pilots at ±2^15, the pair sums at their largest
+            // (T·2^31, 35 bits signed: the CORDIC's input width).
+            let p = if rails {
+                let r = 1i64 << 15;
+                let corner = [(r, r), (-r, -r), (r, -r), (-r, r)];
+                (0..n_tx)
+                    .map(|_| {
+                        let c = (i % 4, (i / 4) % 4);
+                        [corner[c.0], corner[c.1], corner[c.1], corner[c.0]]
+                    })
+                    .collect()
+            } else {
+                p
+            };
             let theta = tr.step_link(&p, &pk.c, i, &fx).ok_or_else(bad)?;
             tr.move_window(&fx);
             let ps: Vec<String> = p
@@ -347,7 +375,7 @@ pub fn vectors_n(out: &mut impl Write) -> io::Result<()> {
             )?;
         }
     }
-    Ok(())
+    cordic_cases(out, &mut rng, &fx)
 }
 
 /// `rx_track_pkg`: the prior's two weights and the widths G0 fixed.
