@@ -197,7 +197,7 @@ fn occupancy(t: &Timeline, s: u64, e: u64) -> Vec<Tx> {
     o
 }
 
-/// The SCS transmissions in order, and the on-air time of each inside `[a, b)`.
+/// The SCS transmissions, in order of start.
 fn scs_list(t: &Timeline) -> Vec<Tx> {
     let mut o: Vec<Tx> =
         t.tx.iter()
@@ -208,6 +208,7 @@ fn scs_list(t: &Timeline) -> Vec<Tx> {
     o
 }
 
+/// The on-air time of `list` inside `[a, b)`.
 fn on_air(list: &[Tx], a: u64, b: u64) -> u64 {
     list.iter()
         .map(|x| x.end.min(b).saturating_sub(x.start.max(a)))
