@@ -33,14 +33,14 @@ use radio_phy::ppdu::{build_ppdu, frame_hash, Rate};
 use radio_phy::rx_decision::{run_schedule, DecisionTiming};
 use radio_phy::rx_front::{
     backoff_samples, RxConfig, AUTOCORR_LEN, COARSE_LEN, DECISION_LATENCY, FINE_GUARD, FINE_LEN,
-    GI2_LEN, GI_LEN, HISTORY, LATCH_LAG, LTF_SYMBOL_LEN, PAIR_LEN, SEARCH_LEN, SEARCH_OFFSET,
-    STF_PERIOD,
+    GI2_LEN, GI_LEN, HISTORY, LATCH_LAG, LTF_SYMBOL_LEN, PAIR_LEN, RISE_GAP, RISE_LONG, RISE_SHORT,
+    RISE_WAIVER, SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
 };
 use radio_phy::rx_front_fixed::{
-    cordic_angle, cordic_table, detector_a_trace_fixed, detector_trace_fixed, latest_start,
-    ltf_corr, ltf_taps, nco_mix, nco_table, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat,
-    HandoffConfig, HandoffEnd, RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict,
-    ADC_FULL_SCALE, IQ, Y_BITS,
+    cordic_angle, cordic_table, detector_a_trace_fixed, detector_a_trace_waiver,
+    detector_trace_fixed, latest_start, ltf_corr, ltf_taps, nco_mix, nco_table, to_adc,
+    FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, HandoffEnd, RxFrontFixed,
+    RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, Y_BITS,
 };
 use radio_phy::rx_handoff::{dc_offset_of_sums, run_handoff, HandoffReader, HandoffTiming};
 use radio_phy::rx_ofdm_fixed::{fft64_twiddles, fft64_window_fixed, FixedOfdmConfig};
@@ -350,6 +350,10 @@ fn rx_front_rom(out: &mut impl Write) -> io::Result<()> {
         .dc_shift
         .ok_or_else(|| io::Error::other("the default receiver has no DC blocker"))?;
     let det_run = rx.run;
+    let (rho_num, rho_shift) = (fx.rho_num, fx.rho_shift);
+    if rx.rise.is_none() || rho_num == 0 {
+        return Err(io::Error::other("the default detector has no energy rise"));
+    }
     let search_w = GI_LEN.saturating_sub(backoff_samples(&rx));
     let decision_latency = rx.decision_latency;
     let est_bits = fx.est_bits;
@@ -398,6 +402,15 @@ fn rx_front_rom(out: &mut impl Write) -> io::Result<()> {
          \x20   localparam int DET_RUN        = {det_run};\n\
          \x20   localparam int THETA_NUM      = {};\n\
          \x20   localparam int THETA_SHIFT    = {};\n\
+         \x20   // Energy rise (R0-08c): the power of the last RISE_SHORT samples times\n\
+         \x20   // RISE_LONG/RISE_SHORT·2^RHO_SHIFT at least RHO_NUM times that of the RISE_LONG\n\
+         \x20   // ending RISE_GAP before them; waived for the RISE_WAIVER - 1 samples after an event.\n\
+         \x20   localparam int RHO_NUM        = {rho_num};\n\
+         \x20   localparam int RHO_SHIFT      = {rho_shift};\n\
+         \x20   localparam int RISE_SHORT     = {RISE_SHORT};\n\
+         \x20   localparam int RISE_GAP       = {RISE_GAP};\n\
+         \x20   localparam int RISE_LONG      = {RISE_LONG};\n\
+         \x20   localparam int RISE_WAIVER    = {RISE_WAIVER};\n\
          \x20   // Provisional latch: COARSE_LEN lag-16 products ending LATCH_LAG samples back.\n\
          \x20   localparam int LATCH_LAG      = {LATCH_LAG};\n\
          \x20   localparam int COARSE_LEN     = {COARSE_LEN};\n\
@@ -721,7 +734,8 @@ fn round_sat_vectors(out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 
-/// One det segment: `reset <label>`, then per sample `<x re> <x im> <y re> <y im> <fire> <event>`.
+/// One det segment: `reset <label>`, then per sample
+/// `<x re> <x im> <y re> <y im> <fire> <rise> <event>`.
 fn det_segment(out: &mut impl Write, label: &str, x: &[(i16, i16)]) -> io::Result<usize> {
     let tr = detector_trace_fixed(x, &RxConfig::new(20e6), &FixedRxConfig::default());
     if tr.len() != x.len() {
@@ -731,12 +745,13 @@ fn det_segment(out: &mut impl Write, label: &str, x: &[(i16, i16)]) -> io::Resul
     for (s, t) in x.iter().zip(&tr) {
         writeln!(
             out,
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}",
             s.0,
             s.1,
             t.y.0,
             t.y.1,
             u8::from(t.fire),
+            u8::from(t.rise),
             u8::from(t.event)
         )?;
     }
@@ -757,12 +772,12 @@ fn det_vectors(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "# x 12-bit ADC, y {Y_BITS} bits (DC blocker, F = {}), detector A D = {} bits, θ² = {}/2^{}.",
-        fx.dc_frac, fx.det_bits, fx.theta_num, fx.theta_shift
+        "# x 12-bit ADC, y {Y_BITS} bits (DC blocker, F = {}), detector A D = {} bits, θ² = {}/2^{}, ρ = {}/2^{}.",
+        fx.dc_frac, fx.det_bits, fx.theta_num, fx.theta_shift, fx.rho_num, fx.rho_shift
     )?;
     writeln!(
         out,
-        "# reset <label> starts a segment; then <x re> <x im> <y re> <y im> <fire> <event>"
+        "# reset <label> starts a segment; then <x re> <x im> <y re> <y im> <fire> <rise> <event>"
     )?;
     let scenes = [
         ("frame_awgn_25dB", 25.0, -15.0, false, 0x6301u64),
@@ -830,7 +845,7 @@ fn det_vectors(out: &mut impl Write) -> io::Result<()> {
 }
 
 /// One det_y segment: `reset <label>`, then per sample `<y re> <y im> <C re> <C im> <fire>
-/// <event>`. Returns the counts of samples that fire, that do not on a full window, with
+/// <rise> <event>`. Returns the counts of samples that fire, that do not on a full window, with
 /// |C| of 2^30 or more in a component, of events, and with both P₁ and P₂ of 2^30 or more.
 /// `full_scale` segments must each hold 500 firing samples, 500 that do not, 500 with such
 /// C and 1000 with such P; the others 500 firing and 500 not.
@@ -839,22 +854,25 @@ fn det_y_segment(
     label: &str,
     y: &[(i64, i64)],
     full_scale: bool,
-) -> io::Result<[usize; 5]> {
+) -> io::Result<[usize; 7]> {
     let tr = detector_a_trace_fixed(y, &RxConfig::new(20e6), &FixedRxConfig::default());
     if tr.len() != y.len() {
         return Err(io::Error::other("invalid FixedRxConfig"));
     }
     writeln!(out, "reset {label}")?;
-    let mut counts = [0; 5];
+    let mut counts = [0; 7];
     for (n, (s, t)) in y.iter().zip(&tr).enumerate() {
+        counts[5] += usize::from(t.rise);
+        counts[6] += usize::from(!t.rise);
         writeln!(
             out,
-            "{} {} {} {} {} {}",
+            "{} {} {} {} {} {} {}",
             s.0,
             s.1,
             t.c.0,
             t.c.1,
             u8::from(t.fire),
+            u8::from(t.rise),
             u8::from(t.event)
         )?;
         counts[0] += usize::from(t.fire);
@@ -888,12 +906,12 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "# y {Y_BITS} bits into detector A alone, D = {} bits, θ² = {}/2^{}.",
-        fx.det_bits, fx.theta_num, fx.theta_shift
+        "# y {Y_BITS} bits into detector A alone, D = {} bits, θ² = {}/2^{}, ρ = {}/2^{}.",
+        fx.det_bits, fx.theta_num, fx.theta_shift, fx.rho_num, fx.rho_shift
     )?;
     writeln!(
         out,
-        "# reset <label> starts a segment; then <y re> <y im> <C re> <C im> <fire> <event>"
+        "# reset <label> starts a segment; then <y re> <y im> <C re> <C im> <fire> <rise> <event>"
     )?;
     let mut bits = XorShift32(0xDE7_0003);
     let mut word = || (0..32).fold(0u32, |acc, _| (acc << 1) | u32::from(bits.next_bit()));
@@ -916,8 +934,8 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
         y
     };
     let same = |v: (i64, i64), _: usize| v;
-    let mut total = [0usize; 5];
-    let mut add = |c: [usize; 5]| (0..5).for_each(|i| total[i] += c[i]);
+    let mut total = [0usize; 7];
+    let mut add = |c: [usize; 7]| (0..7).for_each(|i| total[i] += c[i]);
     let corners = |w: u32| if w & 1 == 0 { 4095 } else { -4095 };
     add(det_y_segment(
         out,
@@ -960,7 +978,66 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
         &segment(3000, &any, &same),
         false,
     )?);
-    if total[0] < 1000 || total[1] < 1000 || total[2] < 1000 || total[3] < 100 {
+    // The energy rise (R0-08c) over its range: the corners scaled block by block, from
+    // silence to full scale and to levels whose power ratio to full scale lies on either side
+    // of the threshold (3253: 1/1.5847; 2581: 1/2.517), so its sums reach half their bounds
+    // and its comparison falls both ways, near the edge too.
+    const LEVELS: [i64; 9] = [0, 4095, 3253, 4095, 2581, 0, 4095, 1, 4095];
+    let steps: Vec<(i64, i64)> = segment(4500, &corners, &same)
+        .iter()
+        .enumerate()
+        .map(|(k, v)| {
+            let a = LEVELS[(k / 500) % LEVELS.len()];
+            (v.0.signum() * a, v.1.signum() * a)
+        })
+        .collect();
+    add(det_y_segment(out, "power_steps", &steps, false)?);
+    // The waiver's edges: bursts of a period open it, between them the period at a steady
+    // level under noise that holds the metric near the threshold, so that short runs of fires
+    // come and go with no rise; for each edge a seed on which a waiver one sample shorter
+    // (and one for which one sample longer) changes an event.
+    let rx = RxConfig::new(20e6);
+    let waiver_scene = |k: u64| -> Vec<(i64, i64)> {
+        let mut r = XorShift32(0xDE7_1000 + k as u32);
+        let mut coin = || i64::from(r.next_bit()) * 2 - 1;
+        let period: Vec<(i64, i64)> = (0..16).map(|_| (600 * coin(), 600 * coin())).collect();
+        (0..4000)
+            .map(|n| {
+                let (a, b) = period[n % 16];
+                let g = if n % 800 >= 300 && n % 800 < 400 {
+                    3
+                } else {
+                    1
+                };
+                // |y| ≤ 3·600 + 6·300 < 4096: inside the 13 bits.
+                let mut jitter = || (0..6).map(|_| coin()).sum::<i64>() * 300;
+                (g * a + jitter(), g * b + jitter())
+            })
+            .collect()
+    };
+    let events_with = |y: &[(i64, i64)], w: usize| -> Vec<bool> {
+        detector_a_trace_waiver(y, &rx, &fx, w)
+            .iter()
+            .map(|t| t.event)
+            .collect()
+    };
+    for (label, other) in [
+        ("waiver_shorter_edge", RISE_WAIVER - 1),
+        ("waiver_longer_edge", RISE_WAIVER + 1),
+    ] {
+        let y = (0..4000u64)
+            .map(&waiver_scene)
+            .find(|y| events_with(y, RISE_WAIVER) != events_with(y, other))
+            .ok_or_else(|| io::Error::other(format!("det_y: no seed for {label}")))?;
+        add(det_y_segment(out, label, &y, false)?);
+    }
+    if total[0] < 1000
+        || total[1] < 1000
+        || total[2] < 1000
+        || total[3] < 100
+        || total[5] < 1000
+        || total[6] < 1000
+    {
         return Err(io::Error::other(format!(
             "det_y: the segments do not cover what the gate is for: {total:?}"
         )));
@@ -1421,11 +1498,19 @@ fn search_vectors(out: &mut impl Write) -> io::Result<()> {
     for w in [12usize, 16, 8] {
         let mut scenes: Vec<Scene> = base.clone();
         // Silence after a burst: the energies are equal (zero) once the burst has left the
-        // correlator's window.
-        let mut quiet = tone_burst_scene(900, &[(150, 120)], 0x5EA2_0001);
-        for v in quiet.iter_mut().skip(270) {
-            *v = (0, 0);
-        }
+        // correlator's window. The burst's length places its events (and so the search's
+        // maximum) against the silence: the first that gives ties at this w.
+        let quiet = (0..64usize)
+            .map(|k| {
+                let len = 120 + k;
+                let mut x = tone_burst_scene(900, &[(150, len)], 0x5EA2_0001);
+                for v in x.iter_mut().skip(150 + len) {
+                    *v = (0, 0);
+                }
+                x
+            })
+            .find(|x| search_trace(x, w).1.ties > 0)
+            .ok_or_else(|| io::Error::other(format!("w = {w}: no burst gives ties")))?;
         scenes.push(("burst_then_silence".to_string(), quiet));
         // Two bursts: the first event of the second on the last position of the first's
         // search, and on the sample after its close.
@@ -1521,12 +1606,13 @@ fn search_vectors(out: &mut impl Write) -> io::Result<()> {
             let sigma2 = (0.1 * full).powi(2) * 10f64.powf(-17.0 / 10.0);
             let amp = 0.1 * full / p.sqrt();
             let amp_stf = (sigma2 * 10f64.powf(-3.0 / 10.0) / p).sqrt();
-            // The acceptance is at about T1 + 189 + 2·w and the tone's first event some 27
-            // samples after its start: the long field's place g must put the first search's
-            // deadline between the acceptance and its result, the tone's start t the event
-            // on the result's sample. Seeds, since the noise decides the confirmation.
-            let scene = (0..70 * 13 * 12usize).filter(|_| w != 8).find_map(|k| {
-                let (g, t) = (130 + k % 70, 92 + 2 * w + (k / 70) % 13);
+            // The acceptance is at about T1 + 189 + 2·w and the tone's first event some 66
+            // samples after its start (its power rises, so the energy-rise check passes it):
+            // the long field's place g must put the first search's deadline between the
+            // acceptance and its result, the tone's start t the event on the result's sample.
+            // Seeds, since the noise decides the confirmation.
+            let scene = (0..70 * 91 * 4usize).filter(|_| w != 8).find_map(|k| {
+                let (g, t) = (130 + k % 70, 30 + 2 * w + (k / 70) % 91);
                 let mut rng = Rng::new(0x5EA2_3000 + k as u64);
                 let mut x = awgn(&vec![(0.0, 0.0); 1500], 0.0, sigma2, &mut rng);
                 let mut add = |at: usize, y: &[(f64, f64)], gain: f64| {
@@ -2268,12 +2354,14 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
     let p = mean_power(&frame);
     let full = f64::from(ADC_FULL_SCALE);
     // Frames under a tone of their own power: the detector keeps firing while decisions
-    // are made.
-    let under_tone = {
+    // are made (each frame rises 3 dB over the tone, and the rise is waived for the search
+    // window its events open). `k` moves the frames by a sample each: the phase of the events
+    // (every DET_RUN samples) against a decision's requests.
+    let under_tone = |k: usize| {
         let mut rng = Rng::new(0xDEC1_0001);
         let mut x = Vec::new();
         for _ in 0..5 {
-            x.extend(vec![(0.0, 0.0); 400]);
+            x.extend(vec![(0.0, 0.0); 400 + k]);
             x.extend_from_slice(&frame);
         }
         x.extend(vec![(0.0, 0.0); 400]);
@@ -2300,11 +2388,15 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
         "tone_10dB_from_0",
     ];
     // A tone burst, then silence: candidates of zero energy (every position keeps 7/8 of
-    // nothing; the rules hold on 0 ≥ 0 and the energy test alone rejects).
-    let mut silence = tone_burst_scene(900, &[(150, 120)], 0x5EA2_0001);
-    for v in silence.iter_mut().skip(270) {
-        *v = (0, 0);
-    }
+    // nothing; the rules hold on 0 ≥ 0 and the energy test alone rejects). The burst's
+    // length places the search against the silence: the first with such a candidate at w.
+    let silence = |len: usize| {
+        let mut x = tone_burst_scene(900, &[(150, len)], 0x5EA2_0001);
+        for v in x.iter_mut().skip(150 + len) {
+            *v = (0, 0);
+        }
+        x
+    };
     // Streams that begin 32 and 33 samples into a frame: T1 at sample 160, the first with a
     // coarse window in the stream, and at 159.
     let cut_at = |cut: usize, seed: u64| {
@@ -2370,7 +2462,15 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
                 decide_segment(out, label, x, w, &mut c)?;
             }
         }
-        decide_segment(out, "burst_then_silence", &silence, w, &mut c)?;
+        let quiet = (120..184usize)
+            .map(silence)
+            .find(|x| {
+                let mut pc = DecideCover::default();
+                decide_segment(&mut io::sink(), "probe", x, w, &mut pc).is_ok()
+                    && pc.zero_energy > 0
+            })
+            .ok_or_else(|| io::Error::other(format!("w = {w}: no zero-energy candidate")))?;
+        decide_segment(out, "burst_then_silence", &quiet, w, &mut c)?;
         for (label, cut) in [("t1_at_160", 32usize), ("t1_at_159", 33)] {
             let want = |c: &DecideCover| if cut == 32 { c.t1_at_160 } else { c.t1_at_159 };
             let scene = (0..200u64).find_map(|k| {
@@ -2437,7 +2537,22 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
                 scene.ok_or_else(|| io::Error::other(format!("w = {w}: no clear inside a run")))?;
             decide_segment(out, "clear_inside_a_run", &x, w, &mut c)?;
         }
-        decide_segment(out, "frames_under_own_power_tone", &under_tone, w, &mut c)?;
+        // At w = 12 and 4 the first placement with a wait (the latch's request on the
+        // decision's coarse cycle at 12, its fine cycle at 4).
+        let tone = (0..64usize)
+            .map(under_tone)
+            .find(|x| {
+                let mut pc = DecideCover::default();
+                !matches!(w, 4 | 12)
+                    || (decide_segment(&mut io::sink(), "probe", x, w, &mut pc).is_ok()
+                        && if w == 12 {
+                            pc.coarse_waits > 0
+                        } else {
+                            pc.fine_waits > 0
+                        })
+            })
+            .ok_or_else(|| io::Error::other(format!("w = {w}: no coarse wait under the tone")))?;
+        decide_segment(out, "frames_under_own_power_tone", &tone, w, &mut c)?;
         // A decision that the last bit of the taps' energy decides (2·confirmation or
         // 2·coherence within one energy above E_L · energy, one part in E_L): the frequency
         // step at which the candidate is no longer acquired is bisected for seed after seed,
@@ -3555,18 +3670,37 @@ fn handoff_scene(
     gap: usize,
     seed: u64,
 ) -> io::Result<Vec<(i16, i16)>> {
+    handoff_scene_stepped(octets, 0.0, lead, gap, seed)
+}
+
+/// [`handoff_scene`] with every frame after the first `step_db` stronger: a frame that
+/// follows another within some 10 µs must rise over it for detector A (R0-08c).
+fn handoff_scene_stepped(
+    octets: &[usize],
+    step_db: f64,
+    lead: usize,
+    gap: usize,
+    seed: u64,
+) -> io::Result<Vec<(i16, i16)>> {
     let cfg = IfftConfig::tx_default();
     let scale = 1.0 / f64::from(1u32 << cfg.data.frac_bits());
     let mut rng = Rng::new(seed);
     let mut x = vec![(0.0, 0.0); lead];
     let mut p = 1.0;
-    for &n in octets {
+    for (k, &n) in octets.iter().enumerate() {
+        let a = if k == 0 {
+            1.0
+        } else {
+            10f64.powf(step_db / 20.0)
+        };
         let f: Vec<(f64, f64)> = build_ppdu(&vec![0xa7; n], Rate::R6, 0x5d, &cfg)
             .map_err(io::Error::other)?
             .iter()
-            .map(|s| (s.re as f64 * scale, s.im as f64 * scale))
+            .map(|s| (s.re as f64 * scale * a, s.im as f64 * scale * a))
             .collect();
-        p = mean_power(&f);
+        if k == 0 {
+            p = mean_power(&f);
+        }
         x.extend_from_slice(&f);
         x.extend(vec![(0.0, 0.0); gap]);
     }
@@ -3916,12 +4050,12 @@ fn handoff_scripted(out: &mut dyn Write, c: &mut HandoffCover) -> io::Result<()>
     let len = x.len();
     let end = a.fft_start + SIGNAL_END + 80 * SYMBOLS + B;
     let t2 = tick(b.decided_at);
-    // Two frames 30 samples apart: the second is declared less than a history after the
-    // first one's last sample. The first read to its end mark, the mark not taken: a
+    // Two frames 30 samples apart (the second 6 dB stronger, so it rises over the first):
+    // the second is declared less than a history after the first one's last sample. The first read to its end mark, the mark not taken: a
     // packet's mark at the second declaration. With its last sample taken in the declaring
     // tick's own cycle: the same. A cycle later: an abort.
     {
-        let x = handoff_scene(&[24, 24], 500, 30, 0x4A0D_5004)?;
+        let x = handoff_scene_stepped(&[24, 24], 6.0, 500, 30, 0x4A0D_5004)?;
         let (a, b) = two(&x)?;
         let last = a.fft_start + SIGNAL_END + 80 * SYMBOLS + B + 8;
         if b.decided_at <= last || b.decided_at >= last + 505 {

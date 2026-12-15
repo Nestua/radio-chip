@@ -27,7 +27,7 @@ module latch_chain
     output logic signed [Z_BITS-1:0]          z_re,
     output logic signed [Z_BITS-1:0]          z_im
 );
-    logic                         y_valid, c_valid, fire, ev_s;
+    logic                         y_valid, c_valid, fire, rise, ev_s;
     logic signed [Y_BITS-1:0]     y_re, y_im, n_re, n_im;
     logic signed [2*DET_BITS+5:0] c_re, c_im;
     logic [3:0]                   clr;
@@ -46,7 +46,7 @@ module latch_chain
     );
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(clr[3]),
-        .c_valid, .c_re, .c_im, .out_valid(d_valid), .fire, .event_o
+        .c_valid, .c_re, .c_im, .out_valid(d_valid), .fire, .rise, .event_o
     );
     rx_latch #(.D_SAMPLES(D_SAMPLES)) u_latch (
         .clk, .rst_n, .y_valid, .y_re, .y_im, .c_valid, .c_re, .c_im,
@@ -67,7 +67,7 @@ module latch_chain
     );
 
     logic unused;
-    assign unused = &{1'b0, fire, ev_s, b_grant_unused, b_valid_unused};
+    assign unused = &{1'b0, fire, rise, ev_s, b_grant_unused, b_valid_unused};
 endmodule
 
 `default_nettype wire

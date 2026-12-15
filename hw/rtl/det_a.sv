@@ -1,11 +1,22 @@
 // Detector A of the receiver front with its run counter: lag-16 autocorrelation over
 // AUTOCORR_LEN products, C = Σ x(k)·conj(x(k+16)), P1 = Σ|x(k)|², P2 = Σ|x(k+16)|², fire when
-// 2^THETA_SHIFT·|C|² ≥ THETA_NUM·P1·P2 (exact, no normalisation); an event when DET_RUN
-// consecutive samples fire, the counter restarting after each event, on a non-firing sample and
-// on `clear` (the top level's acquisition). Golden model: radio_phy::rx_front_fixed::DetFixed
+// 2^THETA_SHIFT·|C|² ≥ THETA_NUM·P1·P2 (exact, no normalisation); the energy rise (R0-08c)
+// when S(n)·2^(RHO_SHIFT+1) ≥ RHO_NUM·(S(n−80) + S(n−144)), S(n) the power of the last 64
+// samples (the samples before the first 0); an event when DET_RUN consecutive samples fire
+// with the rise met or waived (RISE_WAIVER samples after an event), the counter restarting
+// after each event, on a sample that does not count and on `clear` (the top level's
+// acquisition, which also ends the waiver). Golden model: radio_phy::rx_front_fixed::DetFixed
 // and the run counter of detector_trace_fixed / RxFrontFixed::push step 1. Gates G3:
-// make -C hw det (behind the DC blocker), det_y (alone, the sums at full scale), det_ge (the
-// threshold over any operands); `clear` in make -C hw latch.
+// make -C hw det (behind the DC blocker), det_y (alone, the sums at full scale, the rise over
+// its range), det_ge (the threshold over any operands); `clear` in make -C hw latch.
+//
+// The rise's sums: S(n) = S(n−1) + |x(n)|² − |x(n−64)|², the two terms P2 adds and P1
+// subtracts (stage 1); the reference window y(n−207) … y(n−80) is S(n−80) + S(n−144), the S
+// of earlier samples kept in a memory of 256 (lib/ram_1w2r.sv), read for sample n while it is
+// in stage 1 and registered in stage 3, each taken as 0 before its sample exists (a
+// saturating count, so the memory needs no reset). With components in ±(2^(D−1) − 1) — what
+// dc_block gives, which never reaches −2^(D−1) — S < 64·2^(2D−1) = 2^(2D+5): P_W bits; a
+// driver of det_a alone must keep that (−4096 in both components for 64 samples is 2^31).
 //
 // The model adds a sample's terms from n = 16 on (x(k) exists) and subtracts the oldest from
 // n = 64 on (k ≥ AUTOCORR_LEN), and may fire from n = 63 on (a full window) when P1, P2 > 0; a
@@ -46,6 +57,7 @@ module det_a
     output logic signed [2*DET_BITS+5:0]  c_im,
     output logic                          out_valid,
     output logic                          fire,
+    output logic                          rise,
     output logic                          event_o
 );
     localparam int D     = DET_BITS;
@@ -57,6 +69,13 @@ module det_a
     localparam int P_W   = 2 * D + 5;
     localparam int CMP_W = 4 * D + 12 + THETA_SHIFT;
     localparam int RW    = $clog2(DET_RUN + 1);
+    localparam int SPAN  = RISE_SHORT + RISE_GAP + RISE_LONG;
+    localparam int RA    = 8;                      // the S memory's address bits: 256 ≥ SPAN − RISE_SHORT + 1
+    localparam int WV_W  = $clog2(RISE_WAIVER);
+    if (RISE_SHORT != DEPTH || RISE_LONG != 2 * RISE_SHORT || (1 << RA) <= SPAN - RISE_SHORT
+        || RHO_NUM <= 0) begin : g_rise_shape
+        $error("det_a: the rise's windows are built for 64 + 16 + 128 and a positive RHO_NUM");
+    end
 
     // ---- D-bit samples (the model's narrow(y, Y_BITS, D))
     logic signed [D-1:0] x_re, x_im;
@@ -83,6 +102,18 @@ module det_a
         end
         if (!rst_n)                          n <= '0;
         else if (in_valid && int'(n) < DEPTH) n <= n + 1'b1;
+    end
+    // The rise's sample index (wrapping, the S memory's address) and count (saturating).
+    logic [RA-1:0]                    ni;
+    logic [$clog2(SPAN+1)-1:0]        nr;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            ni <= '0;
+            nr <= '0;
+        end else if (in_valid) begin
+            ni <= ni + 1'b1;
+            if (int'(nr) < SPAN) nr <= nr + 1'b1;
+        end
     end
 
     // x(k) = x(n−16), x(old) = x(n−64), x(old+16) = x(n−48)
@@ -119,6 +150,8 @@ module det_a
     logic signed [PR_W:0]  a_re1, a_im1, s_re1, s_im1;   // x(k)·conj(x(n)), x(old)·conj(x(old+16))
     logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(old)|², |x(old+16)|²
     logic                  add1, sub1, full1, v1;
+    logic [RA-1:0]         i1;                     // the sample's index
+    logic                  g80_1, g144_1;          // S(n−80), S(n−144) exist
     // The sum of each pair of products is a module too (lib/sum_alone.sv, ADR 0011): behind
     // the product it is the cycle's second carry chain, and as an expression here
     // x(k)·conj(x(n))'s failed in one seed of the receiver whole
@@ -153,6 +186,9 @@ module det_a
         add1  <= int'(n) >= LAG;
         sub1  <= int'(n) >= DEPTH;
         full1 <= int'(n) >= DEPTH - 1;
+        i1     <= ni;
+        g80_1  <= int'(nr) >= RISE_SHORT + RISE_GAP;
+        g144_1 <= int'(nr) >= SPAN - RISE_SHORT;
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
     end
@@ -191,8 +227,31 @@ module det_a
     end
     assign c_valid = v2;
 
+    // ---- the rise's running sum S (from the first sample) and its memory
+    logic [P_W-1:0]  s_sum, s_sum_n;
+    logic [RA-1:0]   i2;
+    logic            g80_2, g144_2;
+    sum_alone #(.W(P_W), .NA(2), .NB(1)) u_s_sum
+        (.a({P_W'(an1), s_sum}), .b(sub1 ? P_W'(so1) : '0), .y(s_sum_n));
+    always_ff @(posedge clk) begin
+        if (!rst_n)  s_sum <= '0;
+        else if (v1) s_sum <= s_sum_n;
+        i2     <= i1;
+        g80_2  <= g80_1;
+        g144_2 <= g144_1;
+    end
+    // S(n) written while sample n is in stage 2; S(n−80) and S(n−144) read while it is in
+    // stage 1, out in stage 2 (never the address written in that cycle: 80, 144 ≠ 1 mod 256).
+    logic [P_W-1:0] s80, s144;
+    ram_1w2r #(.W(P_W), .DEPTH(1 << RA)) u_s_mem (
+        .clk, .we(v2), .waddr(i2), .wdata(s_sum),
+        .re_a(v1), .raddr_a(i1 - RA'(RISE_SHORT + RISE_GAP)), .rdata_a(s80),
+        .re_b(v1), .raddr_b(i1 - RA'(SPAN - RISE_SHORT)),    .rdata_b(s144)
+    );
+
     // ---- stage 3: the squares and P1·P2
     logic             ok3, v3;
+    logic [P_W-1:0]   s3, l80_3, l144_3;          // S(n), S(n−80), S(n−144) (0 before them)
     // Natural widths: squares 2·C_W (never negative), P1·P2 2·P_W unsigned (PP_W, the bound
     // of its two parts together); extended to CMP_W only for the shifts and the compare of
     // stage 4.
@@ -247,6 +306,9 @@ module det_a
         ppl3    <= ppl;
         pph3    <= pph;
         ok3  <= full2 && p1 != '0 && p2 != '0;
+        s3     <= s_sum;
+        l80_3  <= g80_2  ? s80  : '0;
+        l144_3 <= g144_2 ? s144 : '0;
         if (!rst_n) v3 <= 1'b0;
         else        v3 <= v2;
     end
@@ -299,16 +361,62 @@ module det_a
     end
     sumge_alone #(.W(CMP_W), .NA(4), .NB(2 * TN_N), .KB(SQ_K)) u_ge (.a(th_a), .b(th_b), .y(ge4));
     assign f4 = ok3 && ge4;
+
+    // The rise: S(n)·2^(RHO_SHIFT+1) ≥ RHO_NUM·(S(n−80) + S(n−144)) (the mean powers, the
+    // reference window twice as long), the right side as the two sums shifted to each set
+    // bit of RHO_NUM; true on a silent reference (0 ≥ 0). A sum of operands as the
+    // threshold's (lib/sumge_alone.sv).
+    localparam int RN_W = $clog2(RHO_NUM + 1);
+    localparam int RN_N = $countones(RHO_NUM);
+    localparam int R_W  = P_W + (RHO_SHIFT + 1 > RN_W ? RHO_SHIFT + 1 : RN_W) + 1;
+    function automatic int rho_bit(input int k);
+        int seen = 0;
+        rho_bit = 0;
+        for (int i = 0; i < RN_W; i++) begin
+            if (((RHO_NUM >> i) & 1) != 0) begin
+                if (seen == k) rho_bit = i;
+                seen++;
+            end
+        end
+    endfunction
+    function automatic int rho_sum();
+        rho_sum = 0;
+        for (int k = 0; k < RN_N; k++) rho_sum += 1 << rho_bit(k);
+    endfunction
+    if (rho_sum() != RHO_NUM) begin : g_rho_sum
+        $error("det_a: the rise's shifts do not add up to RHO_NUM");
+    end
+    logic [0:0][R_W-1:0]          rs_a;
+    logic [2*RN_N-1:0][R_W-1:0]   rs_b;
+    logic                         r4;
+    assign rs_a[0] = R_W'(s3) << (RHO_SHIFT + 1);
+    for (genvar gk = 0; gk < RN_N; gk++) begin : g_rho
+        assign rs_b[2*gk]   = R_W'(l80_3)  << rho_bit(gk);
+        assign rs_b[2*gk+1] = R_W'(l144_3) << rho_bit(gk);
+    end
+    sumge_alone #(.W(R_W), .NA(1), .NB(2 * RN_N)) u_rise (.a(rs_a), .b(rs_b), .y(r4));
+
+    // The waiver: samples left after an event (RISE_WAIVER − 1 of them follow it).
+    logic [WV_W-1:0] wv;
+    logic            cnt4, ev4;
+    assign cnt4 = f4 && (r4 || wv != '0);
+    assign ev4  = cnt4 && int'(count) + 1 >= DET_RUN;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             count   <= '0;
             fire    <= 1'b0;
+            rise    <= 1'b0;
             event_o <= 1'b0;
+            wv      <= '0;
         end else if (v3) begin
             fire    <= f4;
-            event_o <= f4 && int'(count) + 1 >= DET_RUN;
-            if (clear || !f4 || int'(count) + 1 >= DET_RUN) count <= '0;
-            else                                          count <= count + 1'b1;
+            rise    <= r4;
+            event_o <= ev4;
+            if (clear || !cnt4 || ev4) count <= '0;
+            else                       count <= count + 1'b1;
+            if (clear)          wv <= '0;
+            else if (ev4)       wv <= WV_W'(RISE_WAIVER - 1);
+            else if (wv != '0)  wv <= wv - 1'b1;
         end
         if (!rst_n) out_valid <= 1'b0;
         else        out_valid <= v3;

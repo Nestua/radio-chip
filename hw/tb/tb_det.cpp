@@ -1,6 +1,6 @@
 // G3 gate for the receiver's step 1, DC blocker (hw/rtl/dc_block.sv) into detector A with its
 // run counter (hw/rtl/det_a.sv): replays hw/vectors/det.txt through hw/tb/det_chain.sv and
-// requires y, fire and event of every sample to match radio_phy::rx_front_fixed::
+// requires y, fire, rise and event of every sample to match radio_phy::rx_front_fixed::
 // detector_trace_fixed bit for bit.
 //
 // Each `reset` segment starts from reset (the blocker's start-up gear and the detector's
@@ -35,7 +35,7 @@ long sext(uint32_t v, int bits) {
 }
 
 struct Sample {
-    long xr, xi, yr, yi, fire, event;
+    long xr, xi, yr, yi, fire, rise, event;
     long cycle = 0;
 };
 
@@ -85,6 +85,7 @@ struct Gate {
                 if (cycle - w.cycle != kDLatency) fail("fire latency", ds, cycle - w.cycle, 0, kDLatency, 0);
                 if (dut.fire != w.fire || dut.event_o != w.event)
                     fail("fire/event", ds, dut.fire, dut.event_o, w.fire, w.event);
+                if (dut.rise != w.rise) fail("rise", ds, dut.rise, 0, w.rise, 0);
                 ++ds;
             }
         }
@@ -166,7 +167,7 @@ int main(int argc, char** argv) {
         }
         Sample x{};
         x.xr = std::stol(a);
-        if (segments.empty() || !(f >> x.xi >> x.yr >> x.yi >> x.fire >> x.event)) {
+        if (segments.empty() || !(f >> x.xi >> x.yr >> x.yi >> x.fire >> x.rise >> x.event)) {
             std::cerr << "malformed vector line: " << line << "\n";
             return 2;
         }

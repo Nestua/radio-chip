@@ -123,7 +123,8 @@ fn one(out: &mut impl Write, c: &mut Cover, label: &str, x: &[(i16, i16)]) -> io
 }
 
 /// The vectors: one frame at each rate through AWGN and a clock offset, a frame sent with a
-/// seed of 0, two frames close behind each other, and noise with no frame.
+/// seed of 0, two frames a SIFS and 0.8 µs apart, weak frames, a stronger frame inside a
+/// long one, a long frame at 30 ppm, and clipping bursts.
 pub fn write(out: &mut impl Write) -> io::Result<()> {
     writeln!(
         out,
@@ -162,13 +163,16 @@ pub fn write(out: &mut impl Write) -> io::Result<()> {
     }
     let x = adc_seed_zero(Rate::R24, 30, 0x70_0100)?;
     one(out, &mut c, "seed_zero", &x)?;
-    // Two frames, the second 16 samples (a SIFS at 20 MHz) after the first's last sample:
-    // each built with its silence, the first's trailing silence cut to 16.
+    // Two frames at one level, the second `gap` samples after the first's last sample: a
+    // SIFS (16 µs, 320 samples at 20 MHz), and 16 samples (0.8 µs, a RIFS-like gap, where
+    // the energy rise misses the second: the founder's accepted cost, R0-08c).
     let a = adc(Rate::R36, 60, 30.0, 10.0, 0x70_0200)?;
     let b = adc(Rate::R12, 25, 30.0, -10.0, 0x70_0201)?;
-    let mut x = a[..a.len() - 600 + 16].to_vec();
-    x.extend_from_slice(&b[400..]);
-    one(out, &mut c, "two_frames", &x)?;
+    for (label, gap) in [("sifs_pair", 320usize), ("close_pair", 16)] {
+        let mut x = a[..a.len() - 600 + gap].to_vec();
+        x.extend_from_slice(&b[400..]);
+        one(out, &mut c, label, &x)?;
+    }
     // Frames near the floor: SIGNAL's verdict fails on some (the seeds are fixed; the cover
     // below requires a failure among them).
     for (i, snr) in [1.0, 0.0, -1.0, -2.0].iter().enumerate() {

@@ -40,7 +40,7 @@ module search_chain
     output logic [E_W-1:0]                    acc_emax,
     output logic [POS_W-1:0]                  acc_opened
 );
-    logic                              y_valid, cd_valid, d_valid, fire, event_d;
+    logic                              y_valid, cd_valid, d_valid, fire, rise, event_d;
     logic                              l_valid, l_event, z_valid, c_valid;
     logic signed [Y_BITS-1:0]          y_re, y_im, n_re, n_im;
     logic signed [2*DET_BITS+5:0]      cd_re, cd_im;
@@ -63,7 +63,7 @@ module search_chain
     );
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(clr[3]),
-        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire,
+        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire, .rise,
         .event_o(event_d)
     );
     rx_latch #(.D_SAMPLES(D_SAMPLES)) u_latch (
@@ -96,7 +96,7 @@ module search_chain
     );
 
     logic unused;
-    assign unused = &{1'b0, fire, b_grant_unused, b_valid_unused};
+    assign unused = &{1'b0, fire, rise, b_grant_unused, b_valid_unused};
 endmodule
 
 `default_nettype wire

@@ -58,7 +58,7 @@ module rx_front
     localparam int M_W  = 2 * (Z_BITS + TAP_BITS + 7) + 8;
     localparam int N_W  = 2 * Z_BITS + 7;
 
-    logic                              y_valid, cd_valid, d_valid, fire, event_d;
+    logic                              y_valid, cd_valid, d_valid, fire, rise, event_d;
     logic                              l_valid, l_event, z_valid, c_valid;
     logic signed [Y_BITS-1:0]          y_re, y_im, n_re, n_im;
     logic signed [2*DET_BITS+5:0]      cd_re, cd_im;
@@ -86,7 +86,7 @@ module rx_front
     );
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(acquired),
-        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire,
+        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire, .rise,
         .event_o(event_d)
     );
     rx_latch #(.D_SAMPLES(D_SAMPLES)) u_latch (
@@ -131,7 +131,7 @@ module rx_front
     assign acq_fft   = acq_t1 - POS_W'(GI_LEN - W);          // modulo HISTORY
 
     logic unused;
-    assign unused = &{1'b0, fire, e_valid, e, s_valid, searching, acc_opened, dec_valid,
+    assign unused = &{1'b0, fire, rise, e_valid, e, s_valid, searching, acc_opened, dec_valid,
                       res_valid, res_sums, res_coarse_re, res_coarse_im, res_confirmation,
                       res_coherence, res_energy, res_fine_re, res_fine_im, rot_start};
 endmodule

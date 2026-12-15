@@ -150,7 +150,7 @@ fn cut_scene(seed: u64) -> Vec<(i16, i16)> {
 /// The model's own decisions: the sample of each acceptance whose result falls inside the
 /// stream, and the sums it was taken from.
 fn model_sums(x: &[(i16, i16)], cfg: &RxConfig) -> Vec<(usize, Option<DecisionSums>)> {
-    let mut rx = RxFrontFixed::new(cfg.clone(), FixedRxConfig::default());
+    let mut rx = RxFrontFixed::new(cfg.clone(), fx_gate());
     let mut out = Vec::new();
     for (n, s) in x.iter().enumerate() {
         let t = rx.push_traced(*s).1;
@@ -159,6 +159,17 @@ fn model_sums(x: &[(i16, i16)], cfg: &RxConfig) -> Vec<(usize, Option<DecisionSu
         }
     }
     out
+}
+
+/// The front's words with the energy rise off: this gate is the schedule of the decisions
+/// the detector's events lead to, and its tone scenes need a detector that keeps firing
+/// under a steady tone (with the rise, R0-08c, a tone alone opens no search; the rise has
+/// its own gates, `g1_rx_rise`).
+fn fx_gate() -> FixedRxConfig {
+    FixedRxConfig {
+        rho_num: 0,
+        ..FixedRxConfig::default()
+    }
 }
 
 fn with_backoff(ns: f64) -> RxConfig {
@@ -176,7 +187,7 @@ fn no_latch(_: usize) -> bool {
 }
 
 fn run(x: &[(i16, i16)], cfg: &RxConfig, t: &DecisionTiming) -> Vec<DecisionRun> {
-    run_schedule(x, cfg, &FixedRxConfig::default(), t, &no_idle, &no_latch).unwrap()
+    run_schedule(x, cfg, &fx_gate(), t, &no_idle, &no_latch).unwrap()
 }
 
 fn accepted(runs: &[DecisionRun]) -> Vec<FixedAcquisition> {
@@ -210,7 +221,7 @@ fn scenes() -> Vec<Scene> {
 
 #[test]
 fn the_schedule_makes_the_models_decisions() {
-    let fx = FixedRxConfig::default();
+    let fx = fx_gate();
     let t = DecisionTiming::default();
     let (mut some, mut none) = (0, 0);
     for (name, x, backoff) in scenes() {
@@ -235,7 +246,7 @@ fn the_schedule_makes_the_models_decisions() {
 
 #[test]
 fn each_way_out_of_a_decision_is_taken() {
-    let fx = FixedRxConfig::default();
+    let fx = fx_gate();
     let t = DecisionTiming::default();
     let cfg = RxConfig::new(FS);
     let tap_energy: i128 = ltf_taps(&fx)
@@ -318,7 +329,7 @@ fn a_decision_ends_at_the_clock_the_schedule_says() {
 
 #[test]
 fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
-    let fx = FixedRxConfig::default();
+    let fx = fx_gate();
     let t = DecisionTiming::default();
     let cfg = RxConfig::new(FS);
     let x = frames_scene(6, 20.0, 0x61);
@@ -403,7 +414,7 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
 
 #[test]
 fn the_memories_hold_what_the_schedule_reads() {
-    let fx = FixedRxConfig::default();
+    let fx = fx_gate();
     let t = DecisionTiming::default();
     for (name, x, backoff) in scenes() {
         let cfg = with_backoff(backoff);
@@ -479,7 +490,7 @@ fn the_memories_hold_what_the_schedule_reads() {
 
 #[test]
 fn idle_clocks_between_samples_only_add_slack() {
-    let fx = FixedRxConfig::default();
+    let fx = fx_gate();
     let t = DecisionTiming::default();
     let cfg = RxConfig::new(FS);
     let x = frames_scene(6, 20.0, 0x71);
@@ -503,7 +514,7 @@ fn idle_clocks_between_samples_only_add_slack() {
 
 #[test]
 fn what_does_not_fit_is_refused() {
-    let fx = FixedRxConfig::default();
+    let fx = fx_gate();
     let cfg = RxConfig::new(FS);
     let x = frames_scene(4, 20.0, 0x81);
     let t = DecisionTiming::default();
@@ -596,7 +607,7 @@ fn the_models_trace_names_the_energy_and_the_accepted_maximum() {
         let mut moved = 0;
         let cfg = with_backoff(backoff);
         let w = 16 - (backoff / 50.0) as usize;
-        let mut rx = RxFrontFixed::new(cfg.clone(), FixedRxConfig::default());
+        let mut rx = RxFrontFixed::new(cfg.clone(), fx_gate());
         let (mut pairs, mut energies, mut seen) = (Vec::new(), Vec::new(), 0);
         let (mut events, mut last_event) = (Vec::new(), 0);
         for (n, s) in x.iter().enumerate() {

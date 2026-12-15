@@ -1,5 +1,5 @@
 // G3 gate for detector A alone (hw/rtl/det_a.sv) over the whole range of its sums: replays
-// hw/vectors/det_y.txt, blocker outputs given directly, and requires C, fire and event of
+// hw/vectors/det_y.txt, blocker outputs given directly, and requires C, fire, rise and event of
 // every sample to match radio_phy::rx_front_fixed::detector_a_trace_fixed bit for bit.
 // Why beside make -C hw det: through a 12-bit ADC and the DC blocker no vector takes |C|,
 // P1 or P2 to 2^30, and a mutant of P1's top bit passed every gate (docs/gates/rx_front.md,
@@ -33,7 +33,7 @@ constexpr long kCLatency = 1;
 constexpr long kDLatency = 3;
 
 struct Sample {
-    long yr, yi, cr, ci, fire, event;
+    long yr, yi, cr, ci, fire, rise, event;
     long cycle = 0;
 };
 
@@ -83,6 +83,7 @@ struct Gate {
                 if (cycle - w.cycle != kDLatency) fail("fire latency", ds, cycle - w.cycle, 0, kDLatency, 0);
                 if (dut.fire != w.fire || dut.event_o != w.event)
                     fail("fire/event", ds, dut.fire, dut.event_o, w.fire, w.event);
+                if (dut.rise != w.rise) fail("rise", ds, dut.rise, 0, w.rise, 0);
                 ++ds;
             }
         }
@@ -165,7 +166,7 @@ int main(int argc, char** argv) {
         }
         Sample x{};
         x.yr = std::stol(a);
-        if (segments.empty() || !(f >> x.yi >> x.cr >> x.ci >> x.fire >> x.event)) {
+        if (segments.empty() || !(f >> x.yi >> x.cr >> x.ci >> x.fire >> x.rise >> x.event)) {
             std::cerr << "malformed vector line: " << line << "\n";
             return 2;
         }

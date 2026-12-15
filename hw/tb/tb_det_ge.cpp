@@ -28,7 +28,7 @@ using u128 = unsigned __int128;
 using i128 = __int128;
 
 // rx_front_rom_pkg's constants (hw/rtl/gen); a change there fails this gate until it follows.
-constexpr uint64_t THETA_NUM = 21668;
+constexpr uint64_t THETA_NUM = 11840;
 constexpr int THETA_SHIFT = 16;
 constexpr uint32_t P_MAX = 0x7fffffffu;  // P_W = 31 bits
 
@@ -137,9 +137,13 @@ int main(int argc, char** argv) {
         }
         check(cr, ci, static_cast<uint32_t>(rng()), static_cast<uint32_t>(rng()));
     }
-    // 2. Exact equalities: THETA_NUM = 4·5417, so C = 5417·(u + jv), P1 = 2^14·5417 and
-    //    P2 = u² + v² give 2^16·|C|² = THETA_NUM·P1·P2; with P2 ± 1, and P1, P2 exchanged.
-    const uint32_t pe = (1u << 14) * 5417u;
+    // 2. Exact equalities: THETA_NUM = 2^t·K with K odd, so C = K·(u + jv),
+    //    P1 = 2^(16 − t)·K and P2 = u² + v² give 2^16·|C|² = THETA_NUM·P1·P2; with P2 ± 1,
+    //    and P1, P2 exchanged (11840 = 2^6·185).
+    int t = 0;
+    while (((THETA_NUM >> t) & 1) == 0) t++;
+    const int32_t K = static_cast<int32_t>(THETA_NUM >> t);
+    const uint32_t pe = (1u << (16 - t)) * static_cast<uint32_t>(K);
     for (int n = 0; n < 150000; n++) {
         const int bits = 1 + rng() % 15;
         int32_t u = static_cast<int32_t>(rng() & ((1u << bits) - 1));
@@ -151,8 +155,8 @@ int main(int argc, char** argv) {
         for (int d = -1; d <= 1; d++) {
             const int64_t p2 = s + d;
             if (p2 < 0 || p2 > P_MAX) continue;
-            check(5417 * u, 5417 * v, pe, static_cast<uint32_t>(p2));
-            check(5417 * u, 5417 * v, static_cast<uint32_t>(p2), pe);
+            check(K * u, K * v, pe, static_cast<uint32_t>(p2));
+            check(K * u, K * v, static_cast<uint32_t>(p2), pe);
         }
     }
     std::printf("det_ge G3: %ld cases (%ld true, %ld exact equalities, %ld with |C| of 2^30 or "

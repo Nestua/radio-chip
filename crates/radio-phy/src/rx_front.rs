@@ -31,11 +31,32 @@ pub const GI_LEN: usize = 16;
 /// Products in the detector-A (autocorrelation) window. 48 products + lag 16 = 64 samples
 /// (3.2 µs at 20 MHz) of the 80-sample (4 µs) detection budget.
 pub const AUTOCORR_LEN: usize = 48;
-/// Detector-A threshold on |C|/√(P₁P₂). With [`AUTOCORR_RUN`] = 4: no event in 10⁹ noise
-/// samples (budget 5·10⁻⁸ per sample = 1 false alarm/s at 20 MHz; `rxfront tail`).
-pub const AUTOCORR_THRESHOLD: f64 = 0.575;
-/// Consecutive samples above the threshold detector A needs.
-pub const AUTOCORR_RUN: usize = 4;
+/// Detector-A threshold on |C|/√(P₁P₂): with [`AUTOCORR_RUN`] = 8 and the energy rise, the
+/// lowest within half the false-alarm budget (5·10⁻⁸ per sample = 1/s at 20 MHz) on
+/// ±8.3 MHz filtered noise; the founder's decision of 2026-12-14 (`rxfront rise`,
+/// `docs/gates/rx_front.md`).
+pub const AUTOCORR_THRESHOLD: f64 = 0.425;
+/// Consecutive samples detector A needs with the metric at or above the threshold and the
+/// energy rise met.
+pub const AUTOCORR_RUN: usize = 8;
+/// Samples of the energy rise's recent window (detector A's gate): a packet raises the power
+/// at its start, noise does not.
+pub const RISE_SHORT: usize = 64;
+/// Samples between the rise's two windows.
+pub const RISE_GAP: usize = 16;
+/// Samples of the rise's reference window, ending [`RISE_GAP`] before the recent one.
+pub const RISE_LONG: usize = 128;
+/// The rise detector A needs: the recent window's mean power over the reference window's,
+/// 10^0.2 (2 dB).
+pub const RISE_RATIO: f64 = 1.584_893_192_461_113_5;
+/// Samples after an event for which detector A waives the rise (the search window the event
+/// opens or moves, [`SEARCH_OFFSET`] + [`SEARCH_LEN`]); an acquisition ends the waiver. The
+/// events that keep a search open need no rise: a strong packet's first samples, before the
+/// AGC settles, fill the rise's reference window and would otherwise stop them for up to 208
+/// samples, and the search would close on the wrong maximum (`docs/gates/rx_front.md`,
+/// 2026-12-15). Noise gives an event about once a second, so the measured false-alarm rate
+/// stays the rule's.
+pub const RISE_WAIVER: usize = SEARCH_OFFSET + SEARCH_LEN;
 /// STF periods summed non-coherently by detector B (matched filter).
 pub const MATCHED_PERIODS: usize = 4;
 /// Detector-B threshold on Σ|m|²/(‖q‖²·E), which is ≤ 1.
@@ -105,6 +126,9 @@ pub struct RxConfig {
     pub threshold: f64,
     /// Consecutive samples at or above the threshold that make a detection.
     pub run: usize,
+    /// The energy rise a sample also needs to count, as a power ratio (see [`RISE_RATIO`]);
+    /// `None`: no rise check (the matched filters, and tests).
+    pub rise: Option<f64>,
     /// DC blocker pole: the DC estimate moves by 2^(−shift) of the error per sample; `None`
     /// disables the blocker (test only).
     pub dc_shift: Option<u32>,
@@ -135,6 +159,7 @@ impl RxConfig {
             detector: Detector::Autocorrelation,
             threshold: AUTOCORR_THRESHOLD,
             run: AUTOCORR_RUN,
+            rise: Some(RISE_RATIO),
             dc_shift: Some(7),
             backoff_ns: 200.0,
             decision_latency: DECISION_LATENCY,
@@ -144,14 +169,15 @@ impl RxConfig {
 
     /// The same configuration with `detector` and that detector's threshold and run length.
     pub fn with_detector(mut self, detector: Detector) -> Self {
-        let (threshold, run) = match detector {
-            Detector::Autocorrelation => (AUTOCORR_THRESHOLD, AUTOCORR_RUN),
-            Detector::MatchedFilter => (MATCHED_THRESHOLD, MATCHED_RUN),
-            Detector::MatchedExact => (MATCHED_EXACT_THRESHOLD, MATCHED_RUN),
+        let (threshold, run, rise) = match detector {
+            Detector::Autocorrelation => (AUTOCORR_THRESHOLD, AUTOCORR_RUN, Some(RISE_RATIO)),
+            Detector::MatchedFilter => (MATCHED_THRESHOLD, MATCHED_RUN, None),
+            Detector::MatchedExact => (MATCHED_EXACT_THRESHOLD, MATCHED_RUN, None),
         };
         self.detector = detector;
         self.threshold = threshold;
         self.run = run;
+        self.rise = rise;
         self
     }
 }
@@ -477,6 +503,72 @@ impl AutocorrState {
     }
 }
 
+/// The energy rise, one sample at a time: whether the mean power of y(n−63) … y(n) is at
+/// least `ratio` times that of y(n−207) … y(n−80), the samples before the stream's start
+/// taken as 0 (a packet right after the receiver starts rises from silence); true when the
+/// reference window is silent.
+#[derive(Debug, Clone)]
+struct RiseState {
+    p: Ring<f64>,
+    n: usize,
+    short: f64,
+    long: f64,
+}
+
+impl RiseState {
+    const SPAN: usize = RISE_SHORT + RISE_GAP + RISE_LONG;
+
+    fn new() -> Self {
+        Self {
+            p: Ring::new(Self::SPAN + 1, 0.0),
+            n: 0,
+            short: 0.0,
+            long: 0.0,
+        }
+    }
+
+    fn push(&mut self, s: Sample, ratio: f64) -> bool {
+        let n = self.n;
+        let e = abs2(s);
+        self.p.put(n, e);
+        self.n += 1;
+        let p = |j: usize| self.p.get(j);
+        // Recomputed every 4096 samples so float rounding cannot accumulate (the RTL's sums
+        // are exact).
+        if (n + 1).is_multiple_of(4096) && n + 1 >= Self::SPAN {
+            self.short = (n + 1 - RISE_SHORT..=n).map(p).sum();
+            self.long = (n + 1 - Self::SPAN..=n - RISE_SHORT - RISE_GAP)
+                .map(p)
+                .sum();
+        } else {
+            self.short += e;
+            if n >= RISE_SHORT {
+                self.short -= p(n - RISE_SHORT);
+            }
+            if n >= RISE_SHORT + RISE_GAP {
+                self.long += p(n - RISE_SHORT - RISE_GAP);
+            }
+            if n >= Self::SPAN {
+                self.long -= p(n - Self::SPAN);
+            }
+        }
+        // short/SHORT ≥ ratio·long/LONG.
+        self.long <= 0.0 || self.short * RISE_LONG as f64 >= ratio * self.long * RISE_SHORT as f64
+    }
+}
+
+/// Whether each sample of an already DC-blocked stream meets the configured energy rise (all
+/// true without one).
+pub fn rise_met(y: &[Sample], cfg: &RxConfig) -> Vec<bool> {
+    match cfg.rise {
+        Some(ratio) => {
+            let mut st = RiseState::new();
+            y.iter().map(|&s| st.push(s, ratio)).collect()
+        }
+        None => vec![true; y.len()],
+    }
+}
+
 /// Detector A's metric |C(n)|/√(P₁(n)·P₂(n)) with C(n) = Σ x(k)·x*(k+16) over the `len`
 /// products whose later sample is at most n; 0 where the window is incomplete or empty.
 pub fn autocorrelation_metric(x: &[Sample], len: usize) -> Vec<f64> {
@@ -597,18 +689,27 @@ pub fn detector_metric(y: &[Sample], cfg: &RxConfig) -> Vec<f64> {
     y.iter().map(|&s| st.push(s)).collect()
 }
 
-/// Detection events in `metric` at or after `from`: the threshold held for `run` consecutive
-/// samples; after an event the run counter restarts.
-fn events(metric: &[f64], from: usize, cfg: &RxConfig, first_only: bool) -> Vec<usize> {
+/// Detection events in `metric` at or after `from`: the threshold held, with the rise met or
+/// waived ([`RISE_WAIVER`] samples after an event), for `run` consecutive samples; after an
+/// event the run counter restarts.
+fn events(
+    metric: &[f64],
+    rise: &[bool],
+    from: usize,
+    cfg: &RxConfig,
+    first_only: bool,
+) -> Vec<usize> {
     let (threshold, run) = (cfg.threshold, cfg.run.max(1));
     let mut out = Vec::new();
     let mut count = 0;
-    for (n, &m) in metric.iter().enumerate().skip(from) {
-        if m >= threshold {
+    let mut waive_until = 0;
+    for (n, (&m, &r)) in metric.iter().zip(rise).enumerate().skip(from) {
+        if m >= threshold && (r || n < waive_until) {
             count += 1;
             if count >= run {
                 out.push(n);
                 count = 0;
+                waive_until = n + RISE_WAIVER;
                 if first_only {
                     break;
                 }
@@ -623,15 +724,21 @@ fn events(metric: &[f64], from: usize, cfg: &RxConfig, first_only: bool) -> Vec<
 /// First detection at or after `from` (DC blocker, then the configured detector).
 pub fn detect(x: &[Sample], from: usize, cfg: &RxConfig) -> Option<usize> {
     let y = front(x, cfg);
-    events(&detector_metric(&y, cfg), from, cfg, true)
-        .first()
-        .copied()
+    events(
+        &detector_metric(&y, cfg),
+        &rise_met(&y, cfg),
+        from,
+        cfg,
+        true,
+    )
+    .first()
+    .copied()
 }
 
 /// Every detection event in the stream (the detector re-arms after each).
 pub fn detections(x: &[Sample], cfg: &RxConfig) -> Vec<usize> {
     let y = front(x, cfg);
-    events(&detector_metric(&y, cfg), 0, cfg, false)
+    events(&detector_metric(&y, cfg), &rise_met(&y, cfg), 0, cfg, false)
 }
 
 /// The first PPDU the streaming receiver ([`RxFront`]) acquires whose opening detection
@@ -746,6 +853,9 @@ pub struct RxFront {
     n: usize,
     dc: Option<DcBlocker>,
     det: DetectorState,
+    rise: RiseState,
+    /// The rise is waived for samples before this one (see [`RISE_WAIVER`]).
+    waive_until: usize,
     count: usize,
     y: Ring<Sample>,
     z: Ring<Sample>,
@@ -772,6 +882,8 @@ impl RxFront {
         Self {
             dc: cfg.dc_shift.map(DcBlocker::new),
             det: DetectorState::new(cfg.detector),
+            rise: RiseState::new(),
+            waive_until: 0,
             cfg,
             w,
             b,
@@ -810,8 +922,14 @@ impl RxFront {
 
         // 1. Detector, run counter, search control, provisional CFO latch.
         let metric = self.det.push(yv);
+        let rise = match self.cfg.rise {
+            Some(ratio) => self.rise.push(yv, ratio),
+            None => true,
+        };
         let mut event = false;
-        if metric >= self.cfg.threshold {
+        // The rise is waived for the search window an event opens ([`RISE_WAIVER`]), until
+        // an acquisition: the events that keep a search open need none.
+        if metric >= self.cfg.threshold && (rise || n < self.waive_until) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
                 self.count = 0;
@@ -821,6 +939,7 @@ impl RxFront {
             self.count = 0;
         }
         if event {
+            self.waive_until = n + RISE_WAIVER;
             let deadline = n + SEARCH_OFFSET + SEARCH_LEN;
             match &mut self.search {
                 Some(s) => s.deadline = deadline,
@@ -859,6 +978,7 @@ impl RxFront {
         a.decided_at = n;
         self.search = None;
         self.count = 0;
+        self.waive_until = 0;
         Some(a)
     }
 
