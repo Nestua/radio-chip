@@ -6180,3 +6180,45 @@ dropped port as unused): 10 run, 9 fail.
 **Open:** the joined receiver through timing and the open ASIC flow (area against ADR 0008's
 2.5 mm²); `det_a` serial after R0-08c (PR #157), which regenerates these vectors.
 
+## 2026-12-15 · G0 · R0-08c: detector A with the energy-rise check, as decided (run 8, θ 0.425, ρ 2 dB)
+
+The founder's decision of 2026-12-14 (above) in the model and the RTL. The rule is the one
+measured by `rxfront rise`/`riseagc` (`joint_events`, `energy_rise_db`), on detector A's own
+input y (the DC blocker's output):
+
+- **fire_A(n)**: the metric |C|/√(P₁P₂) ≥ θ over the window of L = 48 (unchanged).
+- **rise(n)**: the mean power of y(n−63) … y(n) at least ρ times that of the 128 samples ending
+  16 before them, y(n−207) … y(n−80); false until n ≥ 207 (both windows full); true when the
+  long window's power is 0.
+- **The run counter counts samples with fire_A and rise both**; an event at DET_RUN = 8, the
+  counter restarting after each event, on a sample without both, and on the acquisition's
+  clear — as today with fire_A alone.
+
+**Integer form** (`rx_front_fixed`, the RTL): S(n) = Σ |y|² over the 64, L(n) = Σ |y|² over the
+128 (Y_BITS = 13: |y|² < 2^25, S < 2^31, L < 2^32, exact). rise ⇔ 2^RHO_SHIFT·2·S ≥ RHO_NUM·L
+with RHO_NUM/2^RHO_SHIFT = 1623/1024 = 1.58496 (10^0.2 = 1.58489; 2.0002 dB; nearest at 10
+bits). θ² = THETA_NUM/2^16 = 11837/65536 = 0.180618 (θ = 0.424992; 0.425² = 0.180625, nearest).
+The float model takes θ = 0.425 and ρ = 10^0.2; G2 states where they may differ (a sample on
+the boundary).
+
+**Where.** Float: `rx_front` (`AUTOCORR_THRESHOLD`, `AUTOCORR_RUN`, the rise beside the
+autocorrelation state). Integer: `DetFixed` and the run counter of `detector_trace_fixed` /
+`RxFrontFixed::push` step 1; `FixedRxConfig` gains `rho_num`, `rho_shift` (the doc's "θ² ≥
+0.575²" bound goes). RTL: a block `rise.sv` beside `det_a` in `rx_front.sv`: |y|² a sample, one
+power history of 208 (a `lib/` memory wrapper: three reads — n−64 leaving S, n−80 entering L,
+n−208 leaving L), the two running sums, the compare; `det_a`'s counter takes fire_A ∧ rise.
+Constants through `rx_front_rom_pkg` (`rvec`).
+
+**What moves.** Detection about 11 samples earlier on average (`rxfront rise`), so the
+acquisition's timing and every pinned front vector and hash change; the downstream PER
+reports are rerun (`rxper fixed`, `rxagc`) and recorded.
+
+**Gates.**
+- G1: the float model's events equal `rxfront`'s measured rule on the same samples (noise and
+  frames), and Pd/false alarms at the measured points (Pd 0.997 at 2 dB AWGN, events in noise
+  within the budget at margin 2) — the measurement is ours, so the independent reference stays
+  detection of the standard's Annex I.1 frame (`g1_annex_i1`), which must still pass.
+- G2: the integer detector's events equal the float's except on samples whose metric or rise
+  is within a rounding of the threshold; count them.
+- G3: `make -C hw det det_y det_ge latch front` bit-exact on regenerated vectors, plus a new
+  `make -C hw rise`; a mutant each.
