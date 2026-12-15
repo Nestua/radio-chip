@@ -431,3 +431,22 @@ not pass lint and were not simulated.
   `rvec rx_symbol_n`'s kind of link.
 - Mutants on the sum over beats, the beat count, the pilot sets' indexing, and the 37-bit
   width.
+
+## 2026-12-15 · G3 · the shared CORDIC's input at 37 bits (gate 3a, its first step)
+
+The G0's decision: `CORDIC_IN_BITS` goes from 34 to 37 bits, in `rvec`'s constant and so in
+the generated `rx_front_rom_pkg`. The CORDIC's vectors (`rvec cordic`) draw input lengths up to
+the new width, and the benches of `cordic_iter`, `cordic_arb` and `rx_track` drive 37-bit
+words. The front's and the symbol block's requests are sign-extended by the `CORDIC_IN_BITS'`
+casts they already have. No RTL source changes: every user of the width takes it from the
+package.
+
+**Evidence** (`make -C hw` after `make -C hw vectors`): every gate passes, 0 mismatches. That
+includes `cordic_iter` (6196 cases), `cordic_arb`, `rx_track`, `rx_symbol`, `rx_symbol_n`,
+`rx_data` and `rx_top`. The angles at T = 1 are therefore unchanged to the bit.
+
+**Test of the test:** the package and `tb_cordic_iter` set back to 34 bits, with the new
+vectors, give `cordic_iter` 655 mismatches (inputs above 34 bits cut). Restored with `cp` and
+a new mtime.
+
+The probe was not rerun. The normaliser's bit-length search is three bits longer.

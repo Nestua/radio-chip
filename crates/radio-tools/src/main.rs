@@ -522,10 +522,12 @@ fn rom_function(
     )
 }
 
-/// Input width of the front's CORDIC (`hw/rtl/cordic_iter.sv` behind `cordic_arb.sv`): the receiver's widest angle input, the provisional
-/// latch's lag-16 sum of 96 products of D-bit samples (|re|, |im| < 96 · 2 · 2^(2D−2) < 2^33
-/// at D = 13), as a signed register.
-const CORDIC_IN_BITS: u32 = 34;
+/// Input width of the shared CORDIC (`hw/rtl/cordic_iter.sv` behind `cordic_arb.sv`): the
+/// receiver's widest angle input. Up to R0-17 the provisional latch's lag-16 sum of 96 products
+/// of D-bit samples (|re|, |im| < 96 · 2 · 2^(2D−2) < 2^33 at D = 13), 34 bits signed; since
+/// R0-17 the tracker's pilot-pair product summed over T ≤ 6 transceivers (34 + ⌈log₂ 6⌉ bits,
+/// `docs/gates/rx_track.md`, G0 2026-12-15).
+const CORDIC_IN_BITS: u32 = 37;
 
 /// Vectors for `hw/rtl/cordic_iter.sv` (gates G3: `make -C hw cordic_iter`, `cordic_arb`): `<re> <im> <angle>` per
 /// line, angle = `cordic_angle(re, im)`. Edges (zero, the axes, the extremes of the input
