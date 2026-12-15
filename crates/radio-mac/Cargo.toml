@@ -1,0 +1,12 @@
+[package]
+name = "radio-mac"
+description = "The MAC's golden model: first, the TDMA profile's channel access checked against ETSI's frame-based equipment rules."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
