@@ -49,8 +49,13 @@ pub const RISE_LONG: usize = 128;
 /// The rise detector A needs: the recent window's mean power over the reference window's,
 /// 10^0.2 (2 dB).
 pub const RISE_RATIO: f64 = 1.584_893_192_461_113_5;
-/// Samples after an event for which the receiver waives the rise (the search window the
-/// event opens or moves, [`SEARCH_OFFSET`] + [`SEARCH_LEN`]), until an acquisition.
+/// Samples after an event for which detector A waives the rise (the search window the event
+/// opens or moves, [`SEARCH_OFFSET`] + [`SEARCH_LEN`]); an acquisition ends the waiver. The
+/// events that keep a search open need no rise: a strong packet's first samples, before the
+/// AGC settles, fill the rise's reference window and would otherwise stop them for up to 208
+/// samples, and the search would close on the wrong maximum (`docs/gates/rx_front.md`,
+/// 2026-12-15). Noise gives an event about once a second, so the measured false-alarm rate
+/// stays the rule's.
 pub const RISE_WAIVER: usize = SEARCH_OFFSET + SEARCH_LEN;
 /// STF periods summed non-coherently by detector B (matched filter).
 pub const MATCHED_PERIODS: usize = 4;
@@ -684,8 +689,9 @@ pub fn detector_metric(y: &[Sample], cfg: &RxConfig) -> Vec<f64> {
     y.iter().map(|&s| st.push(s)).collect()
 }
 
-/// Detection events in `metric` at or after `from`: the threshold held, with the rise met,
-/// for `run` consecutive samples; after an event the run counter restarts.
+/// Detection events in `metric` at or after `from`: the threshold held, with the rise met or
+/// waived ([`RISE_WAIVER`] samples after an event), for `run` consecutive samples; after an
+/// event the run counter restarts.
 fn events(
     metric: &[f64],
     rise: &[bool],
@@ -696,12 +702,14 @@ fn events(
     let (threshold, run) = (cfg.threshold, cfg.run.max(1));
     let mut out = Vec::new();
     let mut count = 0;
+    let mut waive_until = 0;
     for (n, (&m, &r)) in metric.iter().zip(rise).enumerate().skip(from) {
-        if m >= threshold && r {
+        if m >= threshold && (r || n < waive_until) {
             count += 1;
             if count >= run {
                 out.push(n);
                 count = 0;
+                waive_until = n + RISE_WAIVER;
                 if first_only {
                     break;
                 }
@@ -920,11 +928,7 @@ impl RxFront {
         };
         let mut event = false;
         // The rise is waived for the search window an event opens ([`RISE_WAIVER`]), until
-        // an acquisition: the events that keep a search open need none. A strong packet's
-        // first samples, before the AGC settles, fill the rise's reference window and would
-        // otherwise stop them for up to 208 samples, and the search would close on the wrong
-        // maximum (`docs/gates/rx_front.md`, 2026-12-15). In noise no event comes for long,
-        // so the measured false-alarm rate is the rule's.
+        // an acquisition: the events that keep a search open need none.
         if metric >= self.cfg.threshold && (rise || n < self.waive_until) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {

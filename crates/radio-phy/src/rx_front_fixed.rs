@@ -627,8 +627,9 @@ pub struct DetectorTrace {
     pub fire: bool,
     /// The energy rise met at this sample.
     pub rise: bool,
-    /// A detection event: the run counter (of samples with `fire` and `rise`) reached `run`
-    /// (it restarts after each event).
+    /// A detection event: the run counter (of samples with `fire` and `rise`, or `fire` alone
+    /// for `rx_front::RISE_WAIVER` samples after an event) reached `run` (it restarts after
+    /// each event).
     pub event: bool,
 }
 
@@ -667,8 +668,7 @@ pub struct DetectorATrace {
     pub fire: bool,
     /// The energy rise met at this sample.
     pub rise: bool,
-    /// A detection event: the run counter (of samples with `fire` and `rise`) reached `run`
-    /// (it restarts after each event).
+    /// A detection event: as [`DetectorTrace::event`].
     pub event: bool,
 }
 
@@ -685,15 +685,18 @@ pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> V
     let mut det = DetFixed::new();
     let run = cfg.run.max(1);
     let mut count = 0;
+    let mut waive_until = 0;
     y.iter()
-        .map(|&s| {
+        .enumerate()
+        .map(|(n, &s)| {
             let fire = det.push(narrow_iq(s, Y_BITS, fx.det_bits), fx);
             let mut event = false;
-            if fire && det.rise {
+            if fire && (det.rise || n < waive_until) {
                 count += 1;
                 if count >= run {
                     event = true;
                     count = 0;
+                    waive_until = n + RISE_WAIVER;
                 }
             } else {
                 count = 0;

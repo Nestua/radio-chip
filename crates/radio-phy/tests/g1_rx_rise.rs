@@ -1,9 +1,10 @@
 //! R0-08c: detector A gated by an energy rise, as the founder decided on 2026-12-14 (L 48,
 //! run 8, θ 0.425, ρ 2 dB; `docs/gates/rx_front.md`).
 //!
-//! The rule is the one `rxfront rise` measured: written out here again from its definition
-//! (direct sums, the power ratio in dB), and compared event for event with the float model
-//! and with the integer one on the same blocker outputs. The independent reference of the
+//! The rule is the one `rxfront rise` measured, with the rise waived for 264 samples after an
+//! event (the search window it opens): written out here again from its definition (direct
+//! sums, the power ratio in dB), and compared event for event with the float model and with
+//! the integer one on the same blocker outputs. The independent reference of the
 //! detector as a whole stays the standard's Annex I.1 frame (`g1_annex_i1`).
 
 #![allow(clippy::unwrap_used)]
@@ -56,14 +57,17 @@ fn rise_db(y: &[C], n: usize) -> f64 {
 /// integer constants and rounding may decide there).
 fn reference(y: &[C], m: &[f64], eps: f64, eps_db: f64) -> (Vec<usize>, Vec<usize>) {
     let (mut run, mut ev, mut near) = (0, Vec::new(), Vec::new());
+    // After an event the rise is waived for its search window (264 samples).
+    let mut waive_until = 0;
     // A sample on the boundary moves the run counter's phase for the rest of the stretch
     // the rule holds over: every sample of it counts as near.
     let mut stretch: Vec<usize> = Vec::new();
     let mut stretch_near = false;
     for (n, &mn) in m.iter().enumerate().take(y.len()) {
         let r = rise_db(y, n);
-        let on_edge = (mn - 0.425).abs() < eps || (r - 2.0).abs() < eps_db;
-        if mn >= 0.425 && r >= 2.0 || on_edge {
+        let rise = r >= 2.0 || n < waive_until;
+        let on_edge = (mn - 0.425).abs() < eps || (n >= waive_until && (r - 2.0).abs() < eps_db);
+        if mn >= 0.425 && rise || on_edge {
             stretch.push(n);
             stretch_near |= on_edge;
         } else {
@@ -76,11 +80,12 @@ fn reference(y: &[C], m: &[f64], eps: f64, eps_db: f64) -> (Vec<usize>, Vec<usiz
         if on_edge {
             near.push(n);
         }
-        if mn >= 0.425 && r >= 2.0 {
+        if mn >= 0.425 && rise {
             run += 1;
             if run >= 8 {
                 ev.push(n);
                 run = 0;
+                waive_until = n + 264;
             }
         } else {
             run = 0;
@@ -153,31 +158,32 @@ fn the_float_model_is_the_measured_rule() {
 
 #[test]
 fn a_steady_preamble_does_not_fire_without_a_rise() {
-    // The short training period repeated from the first sample at a constant power: the
-    // autocorrelation is high throughout; the power rises from the silence before the stream
-    // only, so events at the start alone; without the check, events all along.
+    // Noise, then the short training period repeated at the noise's power: the
+    // autocorrelation is high from the switch on, the power does not rise, so no event;
+    // without the check, events all along. A step of 3 dB later fires once the short window
+    // has risen by 2 dB (and, the rise waived after each event, the steady signal goes on
+    // firing: an acquisition would end that).
     let stf = short_training_period();
-    let x: Vec<C> = (0..4000).map(|n| stf[n % 16]).collect();
+    let p = stf.iter().map(|v| v.0 * v.0 + v.1 * v.1).sum::<f64>() / 16.0;
+    let mut rng = Rng::new(0x08c_e004);
+    let mut x = awgn(&vec![(0.0, 0.0); 1000], 0.0, p, &mut rng);
+    x.extend((0..3000).map(|n| stf[n % 16]));
     let cfg = RxConfig::new(20e6);
-    let ev = detections(&x, &cfg);
-    assert!(!ev.is_empty() && ev.iter().all(|&e| e < 208), "{ev:?}");
+    assert_eq!(detections(&x, &cfg), Vec::<usize>::new());
     let off = RxConfig {
         rise: None,
         ..cfg.clone()
     };
     assert!(detections(&x, &off).len() > 100);
-    // A step of 3 dB in it fires once the short window has risen by 2 dB.
     let a = 10f64.powf(3.0 / 20.0);
     let y: Vec<C> = x
         .iter()
         .enumerate()
-        .map(|(n, v)| if n < 2000 { *v } else { (v.0 * a, v.1 * a) })
+        .map(|(n, v)| if n < 2500 { *v } else { (v.0 * a, v.1 * a) })
         .collect();
-    let ev: Vec<usize> = detections(&y, &cfg)
-        .into_iter()
-        .filter(|&e| e >= 208)
-        .collect();
-    assert!(!ev.is_empty() && ev[0] > 2000 && ev[0] < 2064, "{ev:?}");
+    let ev = detections(&y, &cfg);
+    assert!(!ev.is_empty() && ev[0] > 2500 && ev[0] < 2564, "{ev:?}");
+    assert!(ev.windows(2).all(|w| w[1] - w[0] == 8), "{ev:?}");
 }
 
 #[test]
