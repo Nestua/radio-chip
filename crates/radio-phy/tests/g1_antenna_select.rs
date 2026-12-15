@@ -69,7 +69,7 @@ fn gsc_mean(n: usize) -> f64 {
 #[test]
 fn the_n_strongest_of_eight_give_generalised_selection_combinings_mean() {
     let x = ltf_field();
-    let mut rng = Rng::new(0x0017_5e1);
+    let mut rng = Rng::new(0x0001_75e1);
     let trials: usize = 4000;
     let ns = [1usize, 2, 4, 8];
     let mut sum = [0.0f64; 4];
@@ -121,7 +121,7 @@ fn ks_to_selection(v: &mut [f64]) -> f64 {
 #[test]
 fn the_strongest_of_eight_follows_selections_distribution() {
     let x = ltf_field();
-    let mut rng = Rng::new(0x0017_5e2);
+    let mut rng = Rng::new(0x0001_75e2);
     let trials: usize = 16000;
     let (mut picked, mut genie): (Vec<f64>, Vec<f64>) = (0..trials)
         .map(|_| {
