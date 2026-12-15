@@ -78,3 +78,59 @@ replies inside the drone's COT count as a responding device's or as SCS.
 
 The founder (2026-12-15) approved the G0 above as the checker's specification: build it in
 `crates/radio-mac` with the G1 plan as written. The lab's questions stay open, as listed.
+
+## 2026-12-15 · G1 · the checker (`crates/radio-mac`, `access`)
+
+**What.** `radio_mac::access`: `check_en301893(&Timeline)` and `check_en300328(&Timeline,
+declared_cot)` take a timeline (frame periods; CCAs with device, span and result;
+transmissions with device, span and kind: occupancy or SCS), in integer nanoseconds, and return
+every violated rule with its clause and time. `edt_en301893(P_max)` and `tl_en300328(P_out)` are
+the two thresholds. Rules: the schedule's contiguity; FFP 1–10 ms and at most one change per
+200 ms; occupancy from the FFP's start (5 GHz) or anywhere after a clear CCA (2.4 GHz); the CCA
+of ≥ 9 µs / ≥ 18 µs ending exactly at the occupancy's first transmission; a busy CCA before the
+occupancy bars the frame (SCS still allowed); gaps > 18 µs need the initiator's clear slot in the
+gap ending at the next transmission; the responder only inside the initiator's COT, within 18 µs
+of the previous transmission or after its own clear slot inside the gap and the 27 µs before;
+COT ≤ 95 % of the FFP and idle ≥ max(5 % of COT, 100 µs) (5 GHz); COT used ≤ the declared COT,
+declared COT 1–10 ms, idle ≥ 5 % of the COT used (2.4 GHz); SCS ≤ 50 and < 2 500 µs per 50 ms
+(5 GHz), ≤ 10 % per 50 ms (2.4 GHz).
+
+**Reading choices** (the checker's, to be confirmed by a lab with the rest, risk point):
+"immediately before" is read as the slot ending at the transmission's start, to the nanosecond;
+the responder's slot must lie inside the gap (after the previous transmission's end) as well as
+inside the 27 µs; a busy CCA inside a gap is the gap rule's violation, not the frame's; the SCS
+windows start at each SCS transmission (the count and the on-air time in a sliding 50 ms window
+both peak at such a window: a window starting inside a transmission loses nothing by moving
+back to its start, one starting in a gap nothing by moving on to the next start).
+
+**Not modelled** (listed in the module): responses after a correct reception (EN 301 893
+§4.2.7.3.1.5 5), EN 300 328 item 4), non-adaptive mode, several channels at once, the
+unwanted-signal test, the threshold's antenna-gain correction.
+
+**G1** (`crates/radio-mac/tests/g1_access.rs`, the clauses transcribed into the test): 29 tests.
+Every numeric rule has a timeline on each side of its limit: COT 9.5 ms passes and 9.5 ms + 1 ns
+fails in a 10 ms FFP; at a 1 ms FFP a COT of 900 µs passes and 900 µs + 1 ns fails on the 100 µs
+idle floor; a 9.6 ms COT in 10 ms breaks both the 95 % and the 5 % idle rule; FFP 1 ms and 10 ms
+pass, 1 ms − 1 ns and 10 ms + 1 ns fail; FFP changes 200 ms apart pass, 199 and 196 ms fail; CCA
+of 9 µs / 18 µs pass, 1 ns shorter fail, 1 ns early fails; gaps of 18 µs pass, 18 µs + 1 ns fail,
+pass with a clear 9 µs slot, fail with a busy or short one; the responder at 18 µs passes, at
+18 µs + 1 ns fails, passes after its own slot in the 27 µs, fails with the slot 1 ns earlier,
+with the initiator's slot in its place, with a slot overlapping the initiator's transmission,
+ahead of the initiator, or in an FFP without a COT; 50 SCS in 45 ms pass and 51 fail, 51 over
+51 ms pass; SCS totals of 2 499 µs pass and 2 500 µs fail, with partial overlaps at the window's
+end both ways; SCS duty 10 % passes and 10 % + 10 ns fails; declared COT 1 and 10 ms pass, 1 ns
+outside fails; the 2.4 GHz idle of 5 % passes and 1 ns less fails, and 50 µs after a 1 ms COT
+passes there (no floor); EDT at 10, 18, 20.5, 23, 30 dBm and TL at 20, 10, 0 dBm.
+The first 24 tests were run against a stub that found nothing: 21 failed; the 3 that passed
+expect no violation (Figures 5 and 2, the 2.4 GHz start after a clear CCA). The 5 added after
+the first mutant run (below) were shown to bite by the mutants they were written for.
+
+**Mutants** (`scratchpad/mut_mac.py`, one edit each, `cargo test -p radio-mac`): 48, every
+comparison and constant of the checker. 46 fail the gate. The two that pass are equivalent: the
+EDT's boundaries (`≤ 18` → `< 18`, `< 23` → `< 24`), where equation (2) is continuous. The first
+run left 8 passing; five showed missing tests (a change 199 ms apart, a responder ahead of the
+initiator, a responder's slot overlapping the initiator's transmission, the 5 % idle rule above
+95 %, the clip at the window's end), now added; one, the windows ending at each SCS
+transmission's end, was redundant by the argument above and was removed.
+
+Commit: the PR's head; command: `cargo test -p radio-mac`; result: 29 passed.
