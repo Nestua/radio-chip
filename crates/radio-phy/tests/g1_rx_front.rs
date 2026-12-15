@@ -914,12 +914,8 @@ fn decision_latency_only_delays_the_result() {
     // Up to 63 + (GI − B) the acquisitions are those of latency 0, each decided exactly L
     // samples later.
     let mut rng = Rng::new(0x0d13);
-    // Without the energy rise: a second packet as strong as the first within ≈ 10 µs of
-    // it does not rise over it and opens no search (R0-08c, `g1_rx_rise`), and this gate's
-    // scenes put one 0–40 samples after the first.
     let base = RxConfig {
         decision_latency: 0,
-        rise: None,
         ..RxConfig::new(FS)
     };
     let w = GI_LEN - backoff_samples(&base);
@@ -928,10 +924,21 @@ fn decision_latency_only_delays_the_result() {
         let a0 = acquisitions(&x, &base);
         acquired += a0.len();
         if k % 5 == 4 && k % 2 == 1 {
-            // Two packets at 10 dB: an acquisition closes its search and re-arms the detector,
-            // so the second packet opens a search of its own.
-            assert_eq!(a0.len(), 2, "scene {k}: {a0:?}");
-            assert!(a0[1].detected_at > a0[0].decided_at, "scene {k}: {a0:?}");
+            // Two packets at 10 dB, the second 0–40 samples after the first: at the same power
+            // it does not rise over the first and opens no search (R0-08c, `g1_rx_rise`); the
+            // first is acquired. (Without the rise check the acquisition re-arms the detector
+            // and the second is acquired too.)
+            assert_eq!(a0.len(), 1, "scene {k}: {a0:?}");
+            let off = RxConfig {
+                rise: None,
+                ..base.clone()
+            };
+            let both = acquisitions(&x, &off);
+            assert_eq!(both.len(), 2, "scene {k}: {both:?}");
+            assert!(
+                both[1].detected_at > both[0].decided_at,
+                "scene {k}: {both:?}"
+            );
         }
         for l in [1, 17, DECISION_LATENCY, LTF_SYMBOL_LEN - 1 + w] {
             let cfg = RxConfig {
@@ -948,15 +955,19 @@ fn decision_latency_only_delays_the_result() {
             assert_eq!(acquisitions(&x, &cfg), shifted, "L = {l}");
         }
     }
-    assert!(acquired >= 150, "{acquired} acquisitions in 150 scenes");
+    // 150 scenes, the second packets of the 15 close pairs lost to the rise check.
+    assert!(acquired >= 129, "{acquired} acquisitions in 150 scenes");
 
     // A CW tone near the signal level keeps the detector firing after an acquisition. The run
     // counter is reset when the result is applied, L samples after the acceptance, so a search
     // opened in between may start at another sample, with another provisional latch (the
     // independent review's counterexample). The first acquisition of each stream is unchanged.
+    // With the energy rise (R0-08c) the acquisition ends the waiver and the steady tone does
+    // not rise, so the next search is the next frame's own and does not move with L; the
+    // counterexample is a detector that fires under the tone: the rise off.
     let f = preamble();
     let p = mean_power(&f);
-    let (mut moved, mut later) = (0, 0);
+    let (mut moved, mut later, mut moved_rise, mut later_rise) = (0, 0, 0, 0);
     for _ in 0..60 {
         let mut f2 = f.clone();
         f2.extend(vec![(0.0, 0.0); (rng.uniform() * 200.0) as usize]);
@@ -965,11 +976,32 @@ fn decision_latency_only_delays_the_result() {
         let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
         let x = scene(&f2, lead, 400, rng.uniform(), cfo, FS, 20.0, &mut rng);
         let x = add_tone(&x, p, (rng.uniform() * 2.0 - 1.0) * 5e6, FS, 0.3);
-        let a0 = acquisitions(&x, &base);
+        for l in [DECISION_LATENCY, LTF_SYMBOL_LEN - 1 + w] {
+            let with_rise = acquisitions(&x, &base);
+            let at_l = acquisitions(
+                &x,
+                &RxConfig {
+                    decision_latency: l,
+                    ..base.clone()
+                },
+            );
+            later_rise += with_rise.len().saturating_sub(1);
+            moved_rise += at_l
+                .iter()
+                .zip(&with_rise)
+                .skip(1)
+                .filter(|(a, b)| a.detected_at != b.detected_at)
+                .count();
+        }
+        let off = RxConfig {
+            rise: None,
+            ..base.clone()
+        };
+        let a0 = acquisitions(&x, &off);
         for l in [DECISION_LATENCY, LTF_SYMBOL_LEN - 1 + w] {
             let cfg = RxConfig {
                 decision_latency: l,
-                ..base.clone()
+                ..off.clone()
             };
             let al = acquisitions(&x, &cfg);
             if let (Some(a), Some(b)) = (al.first(), a0.first()) {
@@ -988,11 +1020,21 @@ fn decision_latency_only_delays_the_result() {
                 .count();
         }
     }
-    // With θ 0.425 and run 8 (R0-08c) the tone alone keeps the detector firing, so every
-    // later search opens `run` samples after the counter's reset and moves with L (with
+    // Without the rise, with θ 0.425 and run 8, the tone alone keeps the detector firing, so
+    // every later search opens `run` samples after the counter's reset and moves with L (with
     // θ 0.575 and run 4 some did not); only the first acquisition is pinned.
-    println!("{moved} of {later} later acquisitions moved");
-    assert!(later >= 20, "{later} later acquisitions");
+    println!(
+        "later acquisitions moved: {moved} of {later} without the rise, {moved_rise} of {later_rise} with it"
+    );
+    assert!(
+        later >= 20 && later_rise >= 10,
+        "{later}, {later_rise} later acquisitions"
+    );
+    assert_eq!(moved, later, "{moved} of {later} moved");
+    assert_eq!(
+        moved_rise, 0,
+        "{moved_rise} of {later_rise} moved with the rise"
+    );
 }
 
 #[test]

@@ -43,13 +43,13 @@ pub struct FixedRxConfig {
     /// Detector threshold θ² as `theta_num / 2^theta_shift`: `rx_front::AUTOCORR_THRESHOLD`
     /// squared, 11840/2^16 (θ 0.425046) — of the 16-bit numerators at or above 0.425², the
     /// nearest with 5 set bits (each set bit is an operand of the RTL's comparison;
-    /// 11837, the nearest, has 9).
+    /// 11838, the nearest at or above, has 8).
     pub theta_num: i64,
     /// See [`FixedRxConfig::theta_num`].
     pub theta_shift: u32,
     /// Detector A's energy rise as `rho_num / 2^rho_shift`: `rx_front::RISE_RATIO`,
     /// 1624/2^10 (2.0029 dB) — the nearest 10-bit numerator at or above it with 5 set bits
-    /// (1623, the nearest, has 7); 0: no rise check. The fixed model reads this, not
+    /// (1623, the nearest, has 7); 0: no rise check (the model's only: the RTL refuses 0). The fixed model reads this, not
     /// `RxConfig::rise`: set both for a paired run.
     pub rho_num: i64,
     /// See [`FixedRxConfig::rho_num`].
@@ -559,8 +559,8 @@ impl DetFixed {
         }
     }
 
-    /// The energy rise at sample n (exact sums: |x|² < 2^(2D−1) ≤ 2^25, the recent sum
-    /// < 2^31, the reference < 2^32): short·LONG·2^s ≥ num·long·SHORT, i.e. the recent mean
+    /// The energy rise at sample n (exact sums; with components in ±4095, as the DC blocker
+    /// gives, |x|² < 2^25, the recent sum < 2^31 — the RTL's width — the reference < 2^32): short·LONG·2^s ≥ num·long·SHORT, i.e. the recent mean
     /// power at least num/2^s times the reference's, the inputs before the first taken as 0;
     /// true on a silent reference.
     fn rise_step(&mut self, n: usize, s: IQ, fx: &FixedRxConfig) {

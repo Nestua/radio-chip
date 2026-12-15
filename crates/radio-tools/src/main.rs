@@ -404,7 +404,7 @@ fn rx_front_rom(out: &mut impl Write) -> io::Result<()> {
          \x20   localparam int THETA_SHIFT    = {};\n\
          \x20   // Energy rise (R0-08c): the power of the last RISE_SHORT samples times\n\
          \x20   // RISE_LONG/RISE_SHORT·2^RHO_SHIFT at least RHO_NUM times that of the RISE_LONG\n\
-         \x20   // ending RISE_GAP before them; waived for RISE_WAIVER samples after an event.\n\
+         \x20   // ending RISE_GAP before them; waived for the RISE_WAIVER - 1 samples after an event.\n\
          \x20   localparam int RHO_NUM        = {rho_num};\n\
          \x20   localparam int RHO_SHIFT      = {rho_shift};\n\
          \x20   localparam int RISE_SHORT     = {RISE_SHORT};\n\

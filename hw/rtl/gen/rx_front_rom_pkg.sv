@@ -26,7 +26,7 @@ package rx_front_rom_pkg;
     localparam int THETA_SHIFT    = 16;
     // Energy rise (R0-08c): the power of the last RISE_SHORT samples times
     // RISE_LONG/RISE_SHORT·2^RHO_SHIFT at least RHO_NUM times that of the RISE_LONG
-    // ending RISE_GAP before them; waived for RISE_WAIVER samples after an event.
+    // ending RISE_GAP before them; waived for the RISE_WAIVER - 1 samples after an event.
     localparam int RHO_NUM        = 1624;
     localparam int RHO_SHIFT      = 10;
     localparam int RISE_SHORT     = 64;

@@ -14,7 +14,9 @@
 // subtracts (stage 1); the reference window y(n−207) … y(n−80) is S(n−80) + S(n−144), the S
 // of earlier samples kept in a memory of 256 (lib/ram_1w2r.sv), read for sample n while it is
 // in stage 1 and registered in stage 3, each taken as 0 before its sample exists (a
-// saturating count, so the memory needs no reset). S < 64·2^(2D−1) = 2^(2D+5): P_W bits.
+// saturating count, so the memory needs no reset). With components in ±(2^(D−1) − 1) — what
+// dc_block gives, which never reaches −2^(D−1) — S < 64·2^(2D−1) = 2^(2D+5): P_W bits; a
+// driver of det_a alone must keep that (−4096 in both components for 64 samples is 2^31).
 //
 // The model adds a sample's terms from n = 16 on (x(k) exists) and subtracts the oldest from
 // n = 64 on (k ≥ AUTOCORR_LEN), and may fire from n = 63 on (a full window) when P1, P2 > 0; a

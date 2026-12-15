@@ -6213,8 +6213,8 @@ S(n−80) + S(n−144) (Y_BITS = 13: |y|² < 2^25, S < 2^31, exact). rise ⇔ S�
 RHO_NUM·(S(n−80) + S(n−144)). Constants: **θ² = 11840/2^16** (θ 0.425046) and **ρ =
 1624/2^10** (2.0029 dB), the nearest at or above the decision with **5 set bits** each — every
 set bit is an operand of the RTL's comparison, and the threshold's sum was the front's least
-timing margin (silicon_probe.md, 2026-11-30); the nearest (11837, 9 bits; 1623, 7 bits) would
-take the threshold from 12 operands to 18. 4.6·10⁻⁵ in θ and 0.003 dB in ρ are far below the
+timing margin (silicon_probe.md, 2026-11-30); the nearest at or above (11838, 8 bits; 1623,
+7 bits) would take the threshold from 12 operands to 16. 4.6·10⁻⁵ in θ and 0.003 dB in ρ are far below the
 grids measured on (0.005, 0.5 dB). The float model takes θ = 0.425 and ρ = 10^0.2.
 
 **Where.** Float: `rx_front` (`AUTOCORR_THRESHOLD`, `AUTOCORR_RUN`, `RISE_*`, `RxConfig::rise`,
@@ -6264,9 +6264,12 @@ compile.
 - **The front's gates, rerun** (every existing test of `g1_rx_front`, `g2_rx_front`, `g1_agc`,
   `g2_rx_decision`): what changed and why — `g2_rx_decision` runs with ρ 0 (it gates the
   decisions' schedule; its tone scenes need a detector that fires under a steady tone);
-  `decision_latency_only_delays_the_result` runs without the rise (its scenes put a second
-  packet 0–40 samples after the first) and no longer asserts that some later acquisition under
-  a tone keeps its sample (with run 8 every one moves with the latency); `dc_offset_needs_the_
+  `decision_latency_only_delays_the_result` keeps the rise: its close pairs (the second packet
+  0–40 samples after the first) now give one acquisition, both without the rise; every
+  acquisition still moves by exactly L (with the waiver ending at the result); under a tone,
+  with the rise no later acquisition moves (0 of 18: the acquisition ends the waiver and the
+  tone does not rise), without it every one moves with L (26 of 26 with run 8; with run 4
+  some did not), both asserted; `dc_offset_needs_the_
   blocker` unchanged.
 - **G3**: `det` 18 943 samples, `det_y` 26 500 (power steps over the rise's range; two
   segments chosen so that a waiver one sample shorter, and one longer, changes an event),
@@ -6276,13 +6279,16 @@ compile.
   zero energies, the tone placement for the latch's waits, the second of two frames 30
   samples apart 6 dB stronger).
 
-**Mutants** (restored with `cp` and `touch`). RTL, 11 run, 11 fail: the rise's shift, the mask
+**Mutants** (restored with `cp` and `touch`). RTL, 9 run, 9 fail: the rise's shift, the mask
 of S(n−80), the read address 79, the waiver not emptied by `clear`, the waiver one longer and
-one shorter, no waiver, S's subtraction always, a rise operand's bit. Model, 9 run, 9 fail:
-the reference window 16 samples late, no waiver after an event, the waiver left by an
-acquisition (float, integer), the ratio swapped, no rise in the integer and in the float
-receiver, no zero history (a first version of this mutant was equivalent: at the start the
-reference is 0 and the comparison holds anyway), and the ratio's numerator.
+one shorter, no waiver, S's subtraction always, a rise operand's bit. The pre-PR review ran 7
+more, all failing: the mask of S(n−144) removed, either mask a sample early or late, the
+S(n−144) read at 145, an event given priority over `clear` for the waiver (`decide`: so an
+event and an acquisition on one sample are in the vectors). Model, 8 run, 8 fail: the
+reference window 16 samples late, no waiver after an event, the waiver left by an acquisition
+(float, integer), the ratio swapped, no rise in the integer and in the float receiver, no
+zero history (a first version of this mutant was equivalent: at the start the reference is 0
+and the comparison holds anyway).
 
 Open: the PER reports that include the front (`rxper fixed` front cases, `rxagc`) are rerun on
 the build server after the merge and recorded.
