@@ -3,16 +3,19 @@
 //! times back to back; the receiver finds the train, estimates the CFO from it, sums the R
 //! copies coherently and decodes the sum with the model's float receiver.
 //!
-//! The receiver (float, a measurement, not a design):
-//! 1. detection and coarse timing: the STF's lag-16 autocorrelation summed over the R copies
-//!    (non-coherent across copies: |Σ_m y·y*| per copy, summed), normalised by the energy,
-//!    over a window of candidate starts; detected when the peak passes a threshold set from
-//!    noise alone for a false-alarm rate per window;
-//! 2. CFO in three steps, each inside the next one's range: lag 16 over the STFs (±625 kHz),
-//!    lag 64 over the LTFs (±156 kHz), lag P between copies (±10 / (P·Ts) / 2);
-//! 3. fine timing: the whole LTF's cross-correlation (160 samples), |·|² summed over the copies after the CFO;
-//! 4. the copies summed, the sum decoded (`decode_ppdu`).
-//! A genie receiver (true start and CFO) gives the combining's own loss.
+//! Three receivers (float, measurements, not designs):
+//! - `train`, the one measured: detection by the lag-P autocorrelation over the whole train
+//!   (|Σ y[j]·y*[j+P]| over Σ |y|², P the PPDU's length, slid in O(1) a step), threshold for a
+//!   false alarm of 1e-3 per search window from noise alone; the CFO from its phase, ambiguous by
+//!   1/(P·Ts); for each alias inside ±27.5 kHz the copies summed coherently at every candidate
+//!   start and the whole LTF's |xcorr|² taken on the sum; the start refined, the lag-P phase
+//!   taken again from it, and the alias chosen by the whole known preamble (STF and LTF) on the
+//!   summed copy (a whole alias step turns each copy by one full turn, so only the copy's own
+//!   preamble tells aliases apart); then the copies summed and the sum decoded (`decode_ppdu`);
+//! - `genie`: the true start and CFO, the copies summed and decoded: the combining alone;
+//! - `sync`: per-copy lag-16 detection and a three-step CFO; kept for the record, it has a PER
+//!   floor that grows with SNR in the Rician channel at R = 1 (its own timing, not the channel's:
+//!   `genie` has none), so the R = 1 baselines are `genie`.
 //!
 //! Usage: lowrate per <rate 6|12> <R> <octets> <channel awgn|rice> <snr0> <snr1> <step>
 //!          [frames] [sync|train|genie]
@@ -63,8 +66,18 @@ fn received(f: &[S], r: usize, snr: f64, rice: bool, rng: &mut Rng) -> (Vec<S>, 
     let x = if rice {
         let k = 10.0;
         let taps = vec![
-            Tap { delay_s: 0.0, power: 0.9, k_factor: k, los_doppler_hz: 0.0 },
-            Tap { delay_s: 50e-9, power: 0.1, k_factor: 0.0, los_doppler_hz: 0.0 },
+            Tap {
+                delay_s: 0.0,
+                power: 0.9,
+                k_factor: k,
+                los_doppler_hz: 0.0,
+            },
+            Tap {
+                delay_s: 50e-9,
+                power: 0.1,
+                k_factor: 0.0,
+                los_doppler_hz: 0.0,
+            },
         ];
         let m = Multipath::new(taps, Doppler::Bell { fd_hz: 240.0 }, x.len(), FS, rng);
         let mut y = m.apply(&x);
@@ -95,7 +108,11 @@ fn metric(y: &[S], n: usize, p: usize, r: usize) -> f64 {
         }
         num += c.0.hypot(c.1);
     }
-    if den > 0.0 { num / den } else { 0.0 }
+    if den > 0.0 {
+        num / den
+    } else {
+        0.0
+    }
 }
 
 fn peak(y: &[S], p: usize, r: usize) -> (usize, f64) {
@@ -151,7 +168,9 @@ fn sync(y: &[S], p: usize, r: usize, threshold: f64, ltf_ref: &[S]) -> Option<(u
     // the copies, in ±48 samples of the coarse start.
     let mut best = (n0, f64::MIN);
     for d in 0..97usize {
-        let Some(n) = (n0 + d).checked_sub(48) else { continue };
+        let Some(n) = (n0 + d).checked_sub(48) else {
+            continue;
+        };
         let mut e = 0.0;
         for k in 0..r {
             let b = n + k * p + 160;

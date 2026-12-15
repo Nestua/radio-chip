@@ -1,0 +1,234 @@
+# e022 item 7: lowrate outputs (crates/radio-tools/src/bin/lowrate.rs), local machine, 2026-12-15
+# R = 1 baselines (genie, 1000 frames, 0.5 dB steps)
+# lowrate per: R6 R 1 octets 32 P 1360 channel awgn receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR   1.00 dB  PER 0.3180  errors  318  missed    0  frames 1000
+  SNR   1.50 dB  PER 0.1530  errors  153  missed    0  frames 1000
+  SNR   2.00 dB  PER 0.0870  errors   87  missed    0  frames 1000
+  SNR   2.50 dB  PER 0.0390  errors   39  missed    0  frames 1000
+  SNR   3.00 dB  PER 0.0130  errors   13  missed    0  frames 1000
+  SNR   3.50 dB  PER 0.0070  errors    7  missed    0  frames 1000
+  SNR   4.00 dB  PER 0.0020  errors    2  missed    0  frames 1000
+  SNR   4.50 dB  PER 0.0010  errors    1  missed    0  frames 1000
+  SNR   5.00 dB  PER 0.0000  errors    0  missed    0  frames 1000
+# lowrate per: R12 R 1 octets 32 P 880 channel awgn receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR   4.00 dB  PER 0.2460  errors  246  missed    0  frames 1000
+  SNR   4.50 dB  PER 0.1300  errors  130  missed    0  frames 1000
+  SNR   5.00 dB  PER 0.0870  errors   87  missed    0  frames 1000
+  SNR   5.50 dB  PER 0.0380  errors   38  missed    0  frames 1000
+  SNR   6.00 dB  PER 0.0230  errors   23  missed    0  frames 1000
+  SNR   6.50 dB  PER 0.0050  errors    5  missed    0  frames 1000
+  SNR   7.00 dB  PER 0.0050  errors    5  missed    0  frames 1000
+  SNR   7.50 dB  PER 0.0020  errors    2  missed    0  frames 1000
+  SNR   8.00 dB  PER 0.0000  errors    0  missed    0  frames 1000
+# lowrate per: R6 R 1 octets 32 P 1360 channel rice K10 fd240 receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR   3.00 dB  PER 0.2100  errors  210  missed    0  frames 1000
+  SNR   3.50 dB  PER 0.1260  errors  126  missed    0  frames 1000
+  SNR   4.00 dB  PER 0.1020  errors  102  missed    0  frames 1000
+  SNR   4.50 dB  PER 0.0770  errors   77  missed    0  frames 1000
+  SNR   5.00 dB  PER 0.0420  errors   42  missed    0  frames 1000
+  SNR   5.50 dB  PER 0.0430  errors   43  missed    0  frames 1000
+  SNR   6.00 dB  PER 0.0260  errors   26  missed    0  frames 1000
+  SNR   6.50 dB  PER 0.0170  errors   17  missed    0  frames 1000
+  SNR   7.00 dB  PER 0.0140  errors   14  missed    0  frames 1000
+  SNR   7.50 dB  PER 0.0050  errors    5  missed    0  frames 1000
+  SNR   8.00 dB  PER 0.0030  errors    3  missed    0  frames 1000
+  SNR   8.50 dB  PER 0.0030  errors    3  missed    0  frames 1000
+  SNR   9.00 dB  PER 0.0040  errors    4  missed    0  frames 1000
+  SNR   9.50 dB  PER 0.0000  errors    0  missed    0  frames 1000
+  SNR  10.00 dB  PER 0.0000  errors    0  missed    0  frames 1000
+# lowrate per: R12 R 1 octets 32 P 880 channel rice K10 fd240 receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR   6.00 dB  PER 0.1830  errors  183  missed    0  frames 1000
+  SNR   6.50 dB  PER 0.1520  errors  152  missed    0  frames 1000
+  SNR   7.00 dB  PER 0.1160  errors  116  missed    0  frames 1000
+  SNR   7.50 dB  PER 0.0700  errors   70  missed    0  frames 1000
+  SNR   8.00 dB  PER 0.0430  errors   43  missed    0  frames 1000
+  SNR   8.50 dB  PER 0.0410  errors   41  missed    0  frames 1000
+  SNR   9.00 dB  PER 0.0210  errors   21  missed    0  frames 1000
+  SNR   9.50 dB  PER 0.0220  errors   22  missed    0  frames 1000
+  SNR  10.00 dB  PER 0.0120  errors   12  missed    0  frames 1000
+  SNR  10.50 dB  PER 0.0100  errors   10  missed    0  frames 1000
+  SNR  11.00 dB  PER 0.0090  errors    9  missed    0  frames 1000
+  SNR  11.50 dB  PER 0.0050  errors    5  missed    0  frames 1000
+  SNR  12.00 dB  PER 0.0020  errors    2  missed    0  frames 1000
+  SNR  12.50 dB  PER 0.0030  errors    3  missed    0  frames 1000
+  SNR  13.00 dB  PER 0.0010  errors    1  missed    0  frames 1000
+# repetition, train receiver (400 frames, 1 dB steps)
+# lowrate per: R6 R 4 octets 32 P 1360 channel awgn receiver train threshold 0.0438 (Pfa 1e-3 a window)
+  SNR  -7.00 dB  PER 0.9700  errors  388  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.7675  errors  307  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.3475  errors  139  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0500  errors   20  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.0125  errors    5  missed    0  frames 400
+  SNR  -2.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+  SNR  -1.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 8 octets 32 P 1360 channel awgn receiver train threshold 0.0302 (Pfa 1e-3 a window)
+  SNR -10.00 dB  PER 0.9800  errors  392  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.7525  errors  301  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.3350  errors  134  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0700  errors   28  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.0125  errors    5  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.0050  errors    2  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 16 octets 32 P 1360 channel awgn receiver train threshold 0.0190 (Pfa 1e-3 a window)
+  SNR -13.00 dB  PER 0.9925  errors  397  missed    0  frames 400
+  SNR -12.00 dB  PER 0.8750  errors  350  missed    0  frames 400
+  SNR -11.00 dB  PER 0.4575  errors  183  missed    0  frames 400
+  SNR -10.00 dB  PER 0.1325  errors   53  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.0175  errors    7  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 32 octets 32 P 1360 channel awgn receiver train threshold 0.0146 (Pfa 1e-3 a window)
+  SNR -16.00 dB  PER 0.9950  errors  398  missed    1  frames 400
+  SNR -15.00 dB  PER 0.9425  errors  377  missed    0  frames 400
+  SNR -14.00 dB  PER 0.7075  errors  283  missed    0  frames 400
+  SNR -13.00 dB  PER 0.4800  errors  192  missed    0  frames 400
+  SNR -12.00 dB  PER 0.1650  errors   66  missed    0  frames 400
+  SNR -11.00 dB  PER 0.0300  errors   12  missed    0  frames 400
+  SNR -10.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 4 octets 32 P 1360 channel rice K10 fd240 receiver train threshold 0.0438 (Pfa 1e-3 a window)
+  SNR  -7.00 dB  PER 0.8600  errors  344  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.7100  errors  284  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.5325  errors  213  missed    1  frames 400
+  SNR  -4.00 dB  PER 0.3550  errors  142  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.2425  errors   97  missed    0  frames 400
+  SNR  -2.00 dB  PER 0.0925  errors   37  missed    0  frames 400
+  SNR  -1.00 dB  PER 0.0650  errors   26  missed    0  frames 400
+  SNR   0.00 dB  PER 0.0200  errors    8  missed    0  frames 400
+  SNR   1.00 dB  PER 0.0100  errors    4  missed    0  frames 400
+  SNR   2.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+  SNR   3.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 8 octets 32 P 1360 channel rice K10 fd240 receiver train threshold 0.0302 (Pfa 1e-3 a window)
+  SNR -10.00 dB  PER 0.8875  errors  355  missed    3  frames 400
+  SNR  -9.00 dB  PER 0.7250  errors  290  missed    1  frames 400
+  SNR  -8.00 dB  PER 0.4975  errors  199  missed    1  frames 400
+  SNR  -7.00 dB  PER 0.3675  errors  147  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.1875  errors   75  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.1075  errors   43  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0400  errors   16  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.0200  errors    8  missed    0  frames 400
+  SNR  -2.00 dB  PER 0.0250  errors   10  missed    0  frames 400
+  SNR  -1.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+  SNR   0.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 16 octets 32 P 1360 channel rice K10 fd240 receiver train threshold 0.0190 (Pfa 1e-3 a window)
+  SNR -13.00 dB  PER 0.8975  errors  359  missed   11  frames 400
+  SNR -12.00 dB  PER 0.7900  errors  316  missed    3  frames 400
+  SNR -11.00 dB  PER 0.5900  errors  236  missed    2  frames 400
+  SNR -10.00 dB  PER 0.3950  errors  158  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.2475  errors   99  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.0850  errors   34  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0450  errors   18  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.0275  errors   11  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.0125  errors    5  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.0075  errors    3  missed    0  frames 400
+# lowrate per: R6 R 32 octets 32 P 1360 channel rice K10 fd240 receiver train threshold 0.0146 (Pfa 1e-3 a window)
+  SNR -16.00 dB  PER 0.9575  errors  383  missed   40  frames 400
+  SNR -15.00 dB  PER 0.8950  errors  358  missed   21  frames 400
+  SNR -14.00 dB  PER 0.7475  errors  299  missed   11  frames 400
+  SNR -13.00 dB  PER 0.5525  errors  221  missed    7  frames 400
+  SNR -12.00 dB  PER 0.3675  errors  147  missed    0  frames 400
+  SNR -11.00 dB  PER 0.2175  errors   87  missed    0  frames 400
+  SNR -10.00 dB  PER 0.0800  errors   32  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.0525  errors   21  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.0200  errors    8  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# repetition, genie receiver, Rician (400 frames)
+# lowrate per: R6 R 4 octets 32 P 1360 channel rice K10 fd240 receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR  -7.00 dB  PER 0.8725  errors  349  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.7350  errors  294  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.5425  errors  217  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.3850  errors  154  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.1825  errors   73  missed    0  frames 400
+  SNR  -2.00 dB  PER 0.1050  errors   42  missed    0  frames 400
+  SNR  -1.00 dB  PER 0.0500  errors   20  missed    0  frames 400
+  SNR   0.00 dB  PER 0.0150  errors    6  missed    0  frames 400
+  SNR   1.00 dB  PER 0.0075  errors    3  missed    0  frames 400
+  SNR   2.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+  SNR   3.00 dB  PER 0.0100  errors    4  missed    0  frames 400
+# lowrate per: R6 R 8 octets 32 P 1360 channel rice K10 fd240 receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR -10.00 dB  PER 0.8875  errors  355  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.7275  errors  291  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.5575  errors  223  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.3650  errors  146  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.2150  errors   86  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.1350  errors   54  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0450  errors   18  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.0200  errors    8  missed    0  frames 400
+  SNR  -2.00 dB  PER 0.0150  errors    6  missed    0  frames 400
+  SNR  -1.00 dB  PER 0.0075  errors    3  missed    0  frames 400
+  SNR   0.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+# lowrate per: R6 R 16 octets 32 P 1360 channel rice K10 fd240 receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR -13.00 dB  PER 0.8725  errors  349  missed    0  frames 400
+  SNR -12.00 dB  PER 0.6750  errors  270  missed    0  frames 400
+  SNR -11.00 dB  PER 0.5700  errors  228  missed    0  frames 400
+  SNR -10.00 dB  PER 0.3600  errors  144  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.1775  errors   71  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.1000  errors   40  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0400  errors   16  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.0150  errors    6  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.0075  errors    3  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0100  errors    4  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+# lowrate per: R6 R 32 octets 32 P 1360 channel rice K10 fd240 receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR -16.00 dB  PER 0.8775  errors  351  missed    0  frames 400
+  SNR -15.00 dB  PER 0.7825  errors  313  missed    0  frames 400
+  SNR -14.00 dB  PER 0.5500  errors  220  missed    0  frames 400
+  SNR -13.00 dB  PER 0.3650  errors  146  missed    0  frames 400
+  SNR -12.00 dB  PER 0.1775  errors   71  missed    0  frames 400
+  SNR -11.00 dB  PER 0.0600  errors   24  missed    0  frames 400
+  SNR -10.00 dB  PER 0.0350  errors   14  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.0200  errors    8  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.0050  errors    2  missed    0  frames 400
+# repetition, genie receiver, AWGN (400 frames; run before the train receiver, same combining)
+# lowrate per: R6 R 4 octets 32 P 1360 channel awgn receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR  -7.00 dB  PER 0.9675  errors  387  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.7525  errors  301  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.3475  errors  139  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0800  errors   32  missed    0  frames 400
+  SNR  -3.00 dB  PER 0.0150  errors    6  missed    0  frames 400
+  SNR  -2.00 dB  PER 0.0025  errors    1  missed    0  frames 400
+  SNR  -1.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 8 octets 32 P 1360 channel awgn receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR -10.00 dB  PER 0.9850  errors  394  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.7550  errors  302  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.3325  errors  133  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0925  errors   37  missed    0  frames 400
+  SNR  -6.00 dB  PER 0.0200  errors    8  missed    0  frames 400
+  SNR  -5.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+  SNR  -4.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 16 octets 32 P 1360 channel awgn receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR -13.00 dB  PER 0.9850  errors  394  missed    0  frames 400
+  SNR -12.00 dB  PER 0.7200  errors  288  missed    0  frames 400
+  SNR -11.00 dB  PER 0.3450  errors  138  missed    0  frames 400
+  SNR -10.00 dB  PER 0.0675  errors   27  missed    0  frames 400
+  SNR  -9.00 dB  PER 0.0150  errors    6  missed    0  frames 400
+  SNR  -8.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+  SNR  -7.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# lowrate per: R6 R 32 octets 32 P 1360 channel awgn receiver genie threshold 0.0000 (Pfa 1e-3 a window)
+  SNR -16.00 dB  PER 0.9625  errors  385  missed    0  frames 400
+  SNR -15.00 dB  PER 0.7200  errors  288  missed    0  frames 400
+  SNR -14.00 dB  PER 0.2575  errors  103  missed    0  frames 400
+  SNR -13.00 dB  PER 0.0625  errors   25  missed    0  frames 400
+  SNR -12.00 dB  PER 0.0175  errors    7  missed    0  frames 400
+  SNR -11.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+  SNR -10.00 dB  PER 0.0000  errors    0  missed    0  frames 400
+# detection and synchronisation, train receiver (400 trials, AWGN, CFO uniform in ±25 kHz)
+  CFO |error| median 109.3 Hz, > 1 kHz in 0
+detect R 16 SNR -12 dB: Pd 1.000 (400/400); timing exact 400, rms 0.00 samples; CFO rms 167.7 Hz
+  CFO |error| median 212.4 Hz, > 1 kHz in 20
+detect R 16 SNR -15 dB: Pd 0.975 (390/400); timing exact 367, rms 132.68 samples; CFO rms 5608.4 Hz
+  CFO |error| median 28.2 Hz, > 1 kHz in 0
+detect R 16 SNR -6 dB: Pd 1.000 (400/400); timing exact 400, rms 0.00 samples; CFO rms 42.7 Hz
+  CFO |error| median 56.2 Hz, > 1 kHz in 0
+detect R 16 SNR -9 dB: Pd 1.000 (400/400); timing exact 400, rms 0.00 samples; CFO rms 84.2 Hz
+  CFO |error| median 83.7 Hz, > 1 kHz in 0
+detect R 32 SNR -12 dB: Pd 1.000 (400/400); timing exact 400, rms 0.00 samples; CFO rms 123.2 Hz
+  CFO |error| median 167.4 Hz, > 1 kHz in 49
+detect R 32 SNR -15 dB: Pd 1.000 (400/400); timing exact 342, rms 156.06 samples; CFO rms 9282.7 Hz
+  CFO |error| median 20.1 Hz, > 1 kHz in 0
+detect R 32 SNR -6 dB: Pd 1.000 (400/400); timing exact 400, rms 0.00 samples; CFO rms 30.8 Hz
+  CFO |error| median 40.9 Hz, > 1 kHz in 0
+detect R 32 SNR -9 dB: Pd 1.000 (400/400); timing exact 400, rms 0.00 samples; CFO rms 61.5 Hz
