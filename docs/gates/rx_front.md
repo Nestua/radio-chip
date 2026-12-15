@@ -6292,3 +6292,16 @@ and the comparison holds anyway).
 
 Open: the PER reports that include the front (`rxper fixed` front cases, `rxagc`) are rerun on
 the build server after the merge and recorded.
+
+## 2026-12-15 · decision · the founder accepts the two additions (R0-08c)
+
+The founder (2026-12-15) accepted both additions as implemented:
+- the rise waived for an event's search window (264 samples), with an acquisition ending
+  the waiver;
+- the samples before the stream's start taken as 0.
+
+Rebased on `rx_top` (#166), the vectors regenerated with this detector:
+`make -C hw rx_top` gives **20 runs, 2 350 events, 17 ages, 386 041 held cycles,
+0 mismatches**. The ends are 16 decoded, 1 seed zero, 2 SIGNAL and 1 aborted. Against the
+earlier detector the counts differ by one decoded frame, which is now a SIGNAL failure:
+a different declaration on the 1 dB frame.
