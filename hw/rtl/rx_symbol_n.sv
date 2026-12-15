@@ -780,7 +780,7 @@ module rx_symbol_n
                 $error("rx_symbol_n: a data symbol's theta before its pilots");
                 $stop;
             end
-            if (chan_valid && (chan_shift > 5'd19 || chan_n == 5'd0 || chan_n > 5'd21)) begin
+            if (chan_valid && (chan_shift > 5'(19 + $clog2(NCH)) || chan_n == 5'd0 || chan_n > 5'd21)) begin
                 $error("rx_symbol_n: a shift or n outside the channel's formats");
                 $stop;
             end
