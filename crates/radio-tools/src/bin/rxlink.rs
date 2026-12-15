@@ -13,7 +13,9 @@
 //! place is known (the front over N chains is not built yet): this measures the data path.
 //! One gain for the link puts the chains' mean power at −12 dBFS of the 12-bit ADC; the float
 //! and the integer receiver decode the same samples, each tracker started from the clock
-//! offset.
+//! offset. The SNR is per chain: N chains collect N times the energy, so the gain over one
+//! chain is the array's 10·log₁₀N plus what diversity takes out of the fading. The loss is
+//! the data path's alone: the front's (rotator, DC removal, acquisition) is not in it.
 
 use std::process::ExitCode;
 
@@ -27,7 +29,9 @@ use radio_phy::rx_ofdm_fixed::{decode_ppdu_link, to_fixed, FixedOfdmConfig, Fixe
 type C = (f64, f64);
 
 const FS: f64 = 20e6;
-/// The ADC's full scale with ADR 0008's one fractional bit: 12 bits handed on as 13.
+/// The 12-bit ADC's full scale. The samples go to the integer receiver as the ADC gives them,
+/// in its 13-bit input word with one bit to spare (`in_bits` 13, `in_shift` 1), as the
+/// hand-off of ADR 0008 does; the float receiver gets the same integers.
 const FULL: f64 = 2048.0;
 
 fn threads() -> usize {
@@ -156,16 +160,24 @@ fn one(rate: Rate, groups: &[usize], snr: f64, seed: u64, number: u64) -> (bool,
 fn per(rate: Rate, groups: &[usize], snr: f64, frames: usize, seed: u64) -> (f64, f64) {
     let n = threads();
     let r = par(|t| {
-        let (mut a, mut b) = (0usize, 0usize);
+        let (mut a, mut b, mut c) = (0usize, 0usize, 0usize);
         for k in (t..frames).step_by(n) {
             let (fl, it) = one(rate, groups, snr, seed, k as u64);
             a += usize::from(!fl);
             b += usize::from(!it);
+            c += 1;
         }
-        (a, b)
+        (a, b, c)
     });
-    let (a, b) = r.iter().fold((0, 0), |s, v| (s.0 + v.0, s.1 + v.1));
-    (a as f64 / frames as f64, b as f64 / frames as f64)
+    // Over the frames actually run: a thread that panicked must not lower the PER.
+    let (a, b, c) = r
+        .iter()
+        .fold((0, 0, 0), |s, v| (s.0 + v.0, s.1 + v.1, s.2 + v.2));
+    if c != frames {
+        eprintln!("rxlink: {c} of {frames} frames run");
+    }
+    let c = c.max(1) as f64;
+    (a as f64 / c, b as f64 / c)
 }
 
 /// SNR at 10 % PER, interpolated in log PER.

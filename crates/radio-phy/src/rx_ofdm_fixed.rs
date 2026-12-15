@@ -1477,9 +1477,10 @@ pub fn symbol_soft_link(
 
 /// [`decode_ppdu_fixed`] over the N chains of a link on T transceivers (R0-17,
 /// [`symbol_soft_link`]): `zs[i]` chain i's stream, all sampled together (one window position,
-/// moved alike), `transceiver[i]` its transceiver. One chain is [`decode_ppdu_fixed`]. A
-/// grouping that does not fit the chains, and unusable widths, are reported as a truncated
-/// stream of no samples.
+/// moved alike), `transceiver[i]` its transceiver; the log's common phase is transceiver 0's.
+/// One chain is [`decode_ppdu_fixed`]. A grouping that does not fit the chains (another count,
+/// or a transceiver with no chain) and unusable widths are reported as a truncated stream of no
+/// samples; chains of different lengths are read as far as the shortest.
 pub fn decode_ppdu_link(
     zs: &[&[IQ]],
     transceiver: &[usize],
@@ -1489,7 +1490,11 @@ pub fn decode_ppdu_link(
     mut tracking: FixedTracking,
 ) -> Result<Decoded, RxOfdmError> {
     let unusable = RxOfdmError::Truncated { needed: 0, have: 0 };
-    if zs.is_empty() || zs.len() != transceiver.len() {
+    let n_tx = transceiver.iter().max().map_or(0, |&m| m + 1);
+    if zs.is_empty()
+        || zs.len() != transceiver.len()
+        || (0..n_tx).any(|t| !transceiver.contains(&t))
+    {
         return Err(unusable);
     }
     tables(fx).ok_or(unusable)?;

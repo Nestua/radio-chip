@@ -8,12 +8,12 @@
 
 #![allow(clippy::unwrap_used)]
 
-use radio_phy::channel::{mean_power, Rng, Sample};
+use radio_phy::channel::{mean_power, resample, Rng, Sample};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
 use radio_phy::rx_front_fixed::IQ;
 use radio_phy::rx_ofdm::{
-    decode_ppdu_from, decode_ppdu_transceivers, RxOfdmConfig, RxOfdmError, Tracking,
+    decode_ppdu_from, decode_ppdu_transceivers, Decoded, RxOfdmConfig, RxOfdmError, Tracking,
 };
 use radio_phy::rx_ofdm_fixed::{
     decode_ppdu_fixed, decode_ppdu_link, to_fixed, FixedOfdmConfig, FixedTracking,
@@ -89,20 +89,23 @@ fn one_chain_is_the_single_chain_receiver() {
 
 #[test]
 fn four_chains_bring_back_what_one_loses() {
-    // 24 Mb/s, 300 octets, a mean SNR of 10 dB per chain in three-tap Rayleigh fading, 4
-    // chains on 2 transceivers whose phases wander apart (0.02 rad a sample each, ≈ 0.18 rad
-    // a symbol; a constant phase would be absorbed by each chain's estimate): one chain (the
-    // first) loses many frames, the four lose few — the float and the integer receiver alike,
-    // each with a common phase per transceiver.
+    // 24 Mb/s, 1000 octets, a sample clock 300 ppm off (the window moves by about two samples
+    // over a frame, the trackers started from the offset), a mean SNR of 10 dB per chain in
+    // three-tap Rayleigh fading, 4 chains on 2 transceivers whose phases wander apart
+    // (0.02 rad a sample each, ≈ 0.18 rad a symbol; a constant phase would be absorbed by each
+    // chain's estimate): one chain (the first) loses many frames, the four few — the float and
+    // the integer receiver alike, each with a common phase per transceiver.
+    let ppm = 300.0;
     let cfg = RxOfdmConfig::default();
     let fx = FixedOfdmConfig::default();
     let groups = [0usize, 0, 1, 1];
     let mut rng = Rng::new(0x17_f000);
-    let frames = 200;
+    let frames = 300;
     let (mut one_f, mut four_f, mut one_i, mut four_i) = (0, 0, 0, 0);
+    let (mut moved_f, mut moved_i) = (0.0f64, 0.0f64);
     for _ in 0..frames {
-        let data = psdu(300, &mut rng);
-        let x = frame(&data, Rate::R24);
+        let data = psdu(1000, &mut rng);
+        let x = resample(&frame(&data, Rate::R24), ppm);
         let walks = [
             (std::f64::consts::TAU * rng.uniform(), rng.next_u64()),
             (std::f64::consts::TAU * rng.uniform(), rng.next_u64()),
@@ -125,40 +128,69 @@ fn four_chains_bring_back_what_one_loses() {
             .collect();
         let yr: Vec<&[Sample]> = ys.iter().map(|y| y.as_slice()).collect();
         let zr: Vec<&[IQ]> = zs.iter().map(|z| z.as_slice()).collect();
-        let ok = |r: Result<radio_phy::rx_ofdm::Decoded, _>| r.is_ok_and(|d| d.psdu == data);
-        one_f += usize::from(ok(decode_ppdu_from(&ys[0], 188, &cfg, Tracking::default())));
-        four_f += usize::from(ok(decode_ppdu_transceivers(
-            &yr,
-            &groups,
-            188,
-            &cfg,
-            Tracking::default(),
-        )));
-        one_i += usize::from(ok(decode_ppdu_fixed(
-            &zs[0],
-            188,
-            &cfg,
-            &fx,
-            FixedTracking::unknown(&fx),
-        )));
-        four_i += usize::from(ok(decode_ppdu_link(
-            &zr,
-            &groups,
-            188,
-            &cfg,
-            &fx,
-            FixedTracking::unknown(&fx),
-        )));
+        let tf = Tracking::from_clock_offset(ppm);
+        let ti = FixedTracking::from_clock_offset(ppm, &fx);
+        let ok = |r: &Result<Decoded, RxOfdmError>| r.as_ref().is_ok_and(|d| d.psdu == data);
+        let last = |r: &Result<Decoded, RxOfdmError>| {
+            r.as_ref()
+                .ok()
+                .and_then(|d| d.timing.last().copied())
+                .unwrap_or(0.0)
+                .abs()
+        };
+        one_f += usize::from(ok(&decode_ppdu_from(&ys[0], 188, &cfg, tf)));
+        let f = decode_ppdu_transceivers(&yr, &groups, 188, &cfg, tf);
+        four_f += usize::from(ok(&f));
+        moved_f = moved_f.max(last(&f));
+        one_i += usize::from(ok(&decode_ppdu_fixed(&zs[0], 188, &cfg, &fx, ti)));
+        let i = decode_ppdu_link(&zr, &groups, 188, &cfg, &fx, ti);
+        four_i += usize::from(ok(&i));
+        moved_i = moved_i.max(last(&i));
     }
-    println!("frames received of {frames}: float one {one_f}, four {four_f}; integer one {one_i}, four {four_i}");
+    println!(
+        "frames received of {frames}: float one {one_f}, four {four_f}; integer one {one_i}, four {four_i}; drift at the last symbol up to {moved_f:.2} / {moved_i:.2} samples"
+    );
+    assert!(
+        moved_f > 1.5 && moved_i > 1.5,
+        "the windows did not move: {moved_f} {moved_i}"
+    );
     assert!(
         one_f < frames * 8 / 10,
         "one chain should lose frames here: {one_f}"
     );
-    assert!(four_f >= frames * 98 / 100, "four chains: {four_f}");
     assert!(
-        four_i >= frames * 98 / 100,
+        one_i < frames * 8 / 10,
+        "one chain should lose frames here: {one_i}"
+    );
+    assert!(four_f >= frames * 95 / 100, "four chains: {four_f}");
+    assert!(
+        four_i >= frames * 95 / 100,
         "four chains, integer: {four_i}"
+    );
+}
+
+#[test]
+fn the_shortest_chain_bounds_the_stream() {
+    // A real frame on two chains, the second cut in the middle of DATA: the error is the one
+    // a single stream of that length gives.
+    let cfg = RxOfdmConfig::default();
+    let fx = FixedOfdmConfig::default();
+    let mut rng = Rng::new(0x17_e200);
+    let x = frame(&psdu(500, &mut rng), Rate::R12);
+    let z = to_fixed(&x, 2048.0, 12);
+    let cut = x.len() / 2;
+    let one = decode_ppdu_from(&x[..cut], 188, &cfg, Tracking::default());
+    assert!(matches!(one, Err(RxOfdmError::Truncated { have, .. }) if have == cut));
+    assert_eq!(
+        decode_ppdu_transceivers(&[&x, &x[..cut]], &[0, 1], 188, &cfg, Tracking::default()),
+        one
+    );
+    let t = FixedTracking::unknown(&fx);
+    let one = decode_ppdu_fixed(&z[..cut], 188, &cfg, &fx, t);
+    assert!(matches!(one, Err(RxOfdmError::Truncated { have, .. }) if have == cut));
+    assert_eq!(
+        decode_ppdu_link(&[&z[..cut], &z], &[0, 1], 188, &cfg, &fx, t),
+        one
     );
 }
 
@@ -183,30 +215,22 @@ fn groupings_that_do_not_fit_are_refused() {
     let t = FixedTracking::unknown(&fx);
     assert_eq!(decode_ppdu_link(&[&z], &[0, 0], start, &cfg, &fx, t), none);
     assert_eq!(decode_ppdu_link(&[], &[], start, &cfg, &fx, t), none);
+    // A transceiver with no chain.
+    let two = [&x[..], &x[..]];
+    assert_eq!(
+        decode_ppdu_transceivers(&two, &[0, 2], start, &cfg, Tracking::default()),
+        none
+    );
+    assert_eq!(
+        decode_ppdu_transceivers(&[&x], &[1], start, &cfg, Tracking::default()),
+        none
+    );
+    assert_eq!(
+        decode_ppdu_link(&[&z, &z], &[0, 2], start, &cfg, &fx, t),
+        none
+    );
+    assert_eq!(decode_ppdu_link(&[&z], &[1], start, &cfg, &fx, t), none);
     // The same frame decodes when the grouping fits.
     assert!(decode_ppdu_transceivers(&[&x], &[0], start, &cfg, Tracking::default()).is_ok());
     assert!(decode_ppdu_link(&[&z], &[0], start, &cfg, &fx, t).is_ok());
-}
-
-#[test]
-fn chains_of_different_lengths_are_refused() {
-    let cfg = RxOfdmConfig::default();
-    let fx = FixedOfdmConfig::default();
-    let y = vec![(0.0, 0.0); 400];
-    let z = vec![(0i64, 0i64); 400];
-    assert!(
-        decode_ppdu_transceivers(&[&y, &y[..300]], &[0, 1], 188, &cfg, Tracking::default())
-            .is_err()
-    );
-    assert!(decode_ppdu_transceivers(&[&y], &[0, 0], 188, &cfg, Tracking::default()).is_err());
-    assert!(decode_ppdu_link(
-        &[&z, &z[..300]],
-        &[0, 1],
-        188,
-        &cfg,
-        &fx,
-        FixedTracking::unknown(&fx)
-    )
-    .is_err());
-    assert!(decode_ppdu_link(&[], &[], 188, &cfg, &fx, FixedTracking::unknown(&fx)).is_err());
 }

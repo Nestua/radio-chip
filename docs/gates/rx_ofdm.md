@@ -1888,3 +1888,41 @@ mutants (D_o for D_i, the variance without D_o·D_i, the first transceiver's pro
 (`decode_ppdu` with N windows a symbol, the next step); it is measured there in PER against
 the float receiver at 1, 2, 4, 8 chains, with the count of saturated sums (G0's open point on
 U + log₂T bits before the sum). Then G3 block by block (`rx_channel`, `rx_symbol`, `rx_track`).
+
+## 2026-12-15 · gate · R0-17: the whole receivers over N streams (`decode_ppdu_transceivers`, `decode_ppdu_link`)
+
+Command: `cargo test --release -p radio-phy --test g1_rx_decode_chains -- --nocapture` (rustc
+1.100.0): 4 passed. Models: `rx_ofdm::decode_ppdu_transceivers` (float, over
+`equalise_transceivers`) and `rx_ofdm_fixed::decode_ppdu_link` (integer, over
+`estimate_link_fixed` and `symbol_soft_link`): each chain's estimate from its own long
+training symbols, every symbol's windows taken at the one moved start, SIGNAL and DATA
+combined, the log's common phase transceiver 0's. Test written first, failed to compile.
+
+What the references are: the single-chain receivers (G1 against the standard's printed
+waveform, G2, G3) as the case of one chain — agreement of our own code, G3-like, not G1; and
+the transmitter's PSDU with a diversity check, functional. The independent references of
+the combining itself are the G1s above (MRC's gain, Proakis' curve).
+
+- **One chain is the single-chain receiver**: 6, 24 and 54 Mb/s at 8 and 25 dB through
+  Rayleigh fading: `Decoded` or the error equal to `decode_ppdu_from`'s and, at the default
+  words with the windowed traceback, to `decode_ppdu_fixed`'s.
+- **Four chains bring back what one loses**: 24 Mb/s, 1000 octets, the sample clock 300 ppm
+  off (the trackers started from it; the window moved by up to 2.05 samples by the last
+  symbol), 10 dB a chain in three-tap Rayleigh fading, 4 chains on 2 transceivers whose phases
+  wander apart (0.02 rad a sample each), 300 frames: one chain received 57 (float) and 57
+  (integer), four received 297 and 297 (bounds: one < 80 %, four ≥ 95 %).
+- **The shortest chain bounds the stream**: a frame on two chains, one cut in the middle of
+  DATA: the error is the one a single stream of that length gives, float and integer.
+- **Refused before reading** (a truncated stream of no samples): another count of chains than
+  of transceiver indices, no chain, a transceiver with no chain.
+
+**Mutants** (restored with `cp` and `touch`): 13 run, 13 fail — the other chains' windows at
+the nominal place (the window's moves ignored, float and integer; it survived the first
+version of the test, which had no clock offset: found by the pre-PR review), one transceiver
+for all (float and integer: four chains fall to 120 of 200 at the earlier settings), every
+window from the first chain (both), the whole-block traceback for the windowed one,
+`have` from the longest chain (both), the grouping's count check and its gap check removed
+(both).
+
+The PER of both receivers over 1, 2, 4 and 8 chains with the default words (`rxlink`) is
+measured on the build server and recorded next.

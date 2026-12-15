@@ -919,7 +919,9 @@ pub fn decode_ppdu_from(
 /// position, moved alike), `transceiver[i]` its transceiver. Each chain's channel from its
 /// own long training symbols; SIGNAL and every DATA symbol combined over the chains; the
 /// log's common phase is transceiver 0's. One chain is [`decode_ppdu_from`]. A grouping that
-/// does not fit the chains is reported as a truncated stream of no samples.
+/// does not fit the chains (another count, or a transceiver with no chain) is reported as a
+/// truncated stream of no samples; chains of different lengths are read as far as the
+/// shortest.
 pub fn decode_ppdu_transceivers(
     ys: &[&[Sample]],
     transceiver: &[usize],
@@ -928,7 +930,11 @@ pub fn decode_ppdu_transceivers(
     mut tracking: Tracking,
 ) -> Result<Decoded, RxOfdmError> {
     let bad = RxOfdmError::Truncated { needed: 0, have: 0 };
-    if ys.is_empty() || ys.len() != transceiver.len() {
+    let n_tx = transceiver.iter().max().map_or(0, |&m| m + 1);
+    if ys.is_empty()
+        || ys.len() != transceiver.len()
+        || (0..n_tx).any(|t| !transceiver.contains(&t))
+    {
         return Err(bad);
     }
     // The shortest chain bounds what can be read.
