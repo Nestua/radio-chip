@@ -355,3 +355,74 @@ added where it is subtracted (69 272, 4285). In `nco_table`: cos and sin exchang
 parameter, a width) and were rerun in forms that compile.
 
 **Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.
+
+## 2026-12-15 · G0 · the symbol block over N chains on T transceivers (ADR 0013, decision 4's second gate)
+
+**The model** (`symbol_soft_link`):
+- u_t(k) = Σ_{i∈t} Z_i(k)·Hs_i*(k) at full width, then the link's shift (half to even) and
+  U = 16 bits;
+- the pilots p_t of each transceiver, their signs removed;
+- the tracker from all T sets of pilots, giving one θ for the link;
+- φ_t = the angle of the pilots p_t rotated by −c·θ and summed;
+- each data point Σ_t rot(u_t(k), −(φ_t + k·θ)), each term at U bits, the sum saturated to
+  U bits;
+- then the demapper, the scale and the clip as for one chain.
+
+One chain is `symbol_soft_fixed` to the bit.
+
+**The split** (ADR 0013 decisions 1, 2):
+- **The slice** (per chain): its two Z slots (64 words each, as today) and the product
+  Z_i·Hs_i* at full width. The full width is 2 × (16 + 18) + 1 = 35 bits a part (re, im). The
+  product is formed as today's, one bin a clock, the pilots first, and handed to the back
+  half without its shift.
+- **The back half, products.** For each transceiver: Σ over its chains, which is
+  35 + ⌈log2 N⌉ bits, using a masked `sum_alone` per transceiver as in `rx_channel_n`. Then
+  the shift and saturation, one rounding unit per transceiver.
+- **u_t is written in place** into the Z slot of the transceiver's first chain (its leader).
+  That chain's Z at the bin has been read for the product, as today's single store does. No
+  store is added: T ≤ N, so each transceiver has a leader, and the other chains' slots are
+  simply free after the products pass.
+- **The pilots.** pil_valid carries T sets of four, one transceiver a clock, T beats. This is
+  the new interface to `rx_track`, whose G0 comes with the third gate.
+- **The rotation, in turn.** For each t: its pilots read from its leader, rotated by −c·θ,
+  summed, one CORDIC request; φ_t comes back. That is T requests of 18 edges each on the
+  shared iterative CORDIC, in transceiver order.
+- **The soft pass.** For each data subcarrier, the T leaders' words are read in the same clock
+  (one store a leader), then the rotator works through them in turn. That costs T clocks a
+  subcarrier, accumulated wide (U + 3 bits) and saturated to U before the demapper.
+  soft_valid comes one a T clocks.
+
+**Clocks a symbol** (ADR 0010's 215–280 for one chain; symbol air time 640):
+215–280 + 18·(T − 1) + 48·(T − 1).
+
+| T | clocks a symbol | Real time (640)? |
+|---|---|---|
+| 4 | 413–478 | holds |
+| 6 | 545–610 | holds |
+| 7 | 611–676 | fails at the worst case |
+
+So the block holds real time to **T = 6**. NTX is a build parameter ≤ 6, asserted. The
+prototype's link is at most four two-channel transceivers (ADR 0009, line 249). More than six
+would need a second rotator.
+
+**A correction to ADR 0013's table.** The table gives the verdict on SIGNAL ≈ +54 clocks at
+T = 4, counting the T − 1 angles only. With one rotator in turn, SIGNAL's 48 soft values also
+take 48·(T − 1) more clocks before the decoder has them.
+- The extra latency is therefore 66·(T − 1): **≈ +198 clocks, +1.2 µs at T = 4**, not
+  +0.3 µs.
+- Option C cost +2.4 µs, so A remains the better choice on this count. The margin to the
+  SIFS deadline (about 9 µs left, ADR 0010) shrinks to about 7.8 µs.
+- A rotator per transceiver would bring the latency back to about +0.3 µs. Its area is
+  estimated at 0.05 mm² each, not through the flow. That is a choice for the founder
+  (memory: Q11); this G0 is written for one rotator.
+
+**Gate plan** (G3, as `rx_channel_n`):
+- `rvec rx_symbol_n`: packets over N = 2, 4, 8 chains, T ≤ min(N, 6), from
+  `symbol_soft_link`. Each symbol carries the windows' bins, the link (from `link_from_bins`),
+  each transceiver's pilots, θ given to the block as today's bench gives it, φ_t, and the soft
+  values.
+- The bench is built for NCH = 2, 4, 8. It checks pil_valid's T beats, every φ_t and the soft
+  values, and their edges against the formula above.
+- One chain: today's `make -C hw rx_symbol` unchanged.
+- Mutants on the transceiver masks, the leader's write, the turn order and the wide
+  accumulation.
