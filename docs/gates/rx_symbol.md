@@ -426,3 +426,23 @@ take 48·(T − 1) more clocks before the decoder has them.
 - One chain: today's `make -C hw rx_symbol` unchanged.
 - Mutants on the transceiver masks, the leader's write, the turn order and the wide
   accumulation.
+
+## 2026-12-15 · model · the symbol block's model over a link with θ given
+
+`symbol_soft_link` (which runs the tracker inside) is now built on two public functions that
+take each chain's bins and θ from outside, as the block does and as `symbol_pilots` and
+`symbol_from_bins` do for one chain:
+- `link_symbol_pilots(zs, link, polarity, fx)` gives each transceiver's four pilots, T sets;
+- `link_symbol_from_bins(zs, link, polarity, modulation, θ, cfg, fx)` gives the soft values on
+  air and each φ_t.
+
+**Evidence** (`crates/radio-phy/tests/g2_rx_link.rs`,
+`link_symbol_from_bins_is_the_symbol_blocks_model`):
+- One chain is the single chain's pair to the bit, over 40 random symbols with every modulation
+  and polarity index up to 39.
+- Two transceivers' pilots are each their own chain's at the link's shift.
+- A wrong chain count is refused.
+- The existing link tests (`one_chain_is_the_single_chain_path`, the wide-word and clock-offset
+  runs, `bad_links_are_refused`) pass unchanged on the refactored `symbol_soft_link`.
+
+Command: `cargo test -p radio-phy --test g2_rx_link`.

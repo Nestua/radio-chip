@@ -1370,6 +1370,146 @@ fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConst
     finish_constants(no, ni, spread, fx)
 }
 
+/// u_t(c) = Σ_{i∈t} Z_i·Hs_i* at full width, then the link's shift and U bits (R0-17).
+fn link_product(
+    zs: &[[IQ; FFT_SIZE]],
+    link: &FixedLink,
+    tx: usize,
+    c: i8,
+    fx: &FixedOfdmConfig,
+) -> IQ {
+    let b = fft_bin(c);
+    let (mut re, mut im) = (0i128, 0i128);
+    for ((z, hs), _) in zs
+        .iter()
+        .zip(&link.hs)
+        .zip(&link.transceiver)
+        .filter(|(_, &x)| x == tx)
+    {
+        let (zr, zi) = (i128::from(z[b].0), i128::from(z[b].1));
+        let (hr, hi) = (i128::from(hs[b].0), i128::from(hs[b].1));
+        re += zr * hr + zi * hi;
+        im += zi * hr - zr * hi;
+    }
+    (
+        sat(rsh_even(re, link.shift), fx.prod_bits),
+        sat(rsh_even(im, link.shift), fx.prod_bits),
+    )
+}
+
+/// Each transceiver's pilots: u_t at −21, −7, 7, 21 with the transmitted signs removed.
+fn link_pilots(
+    zs: &[[IQ; FFT_SIZE]],
+    link: &FixedLink,
+    polarity_index: usize,
+    fx: &FixedOfdmConfig,
+) -> Vec<[IQ; 4]> {
+    let polarity = i64::from(pilot_polarity(polarity_index));
+    (0..link.transceivers())
+        .map(|tx| {
+            let mut p = [(0i64, 0i64); 4];
+            for ((slot, &c), &base) in p.iter_mut().zip(&PILOT_SUBCARRIERS).zip(&PILOT_BASE) {
+                let s = polarity * i64::from(base);
+                let v = link_product(zs, link, tx, c, fx);
+                *slot = (s * v.0, s * v.1);
+            }
+            p
+        })
+        .collect()
+}
+
+/// The soft pass over a link with the tracker's θ given: φ_t from each transceiver's pilots,
+/// each data point Σ_t u_t·e^(−j(φ_t + k·θ)) saturated to U bits, the soft values on air.
+#[allow(clippy::too_many_arguments)]
+fn link_soft(
+    zs: &[[IQ; FFT_SIZE]],
+    link: &FixedLink,
+    polarity_index: usize,
+    modulation: Modulation,
+    theta: i64,
+    cfg: &RxOfdmConfig,
+    fx: &FixedOfdmConfig,
+    t: &Tables,
+) -> (Vec<i32>, Vec<i64>) {
+    let n_tx = link.transceivers();
+    let mut phis = vec![0i64; n_tx];
+    let theta = if cfg.pilot_tracking && cfg.timing_tracking {
+        theta
+    } else {
+        0
+    };
+    if cfg.pilot_tracking {
+        let ps = link_pilots(zs, link, polarity_index, fx);
+        for (phi, p) in phis.iter_mut().zip(&ps) {
+            *phi = common_phase(p, theta, fx, t);
+        }
+    }
+    let on_air = soft_pass_with(
+        |c| {
+            let (mut re, mut im) = (0i128, 0i128);
+            for (tx, &phi) in phis.iter().enumerate() {
+                let v = rotate(
+                    link_product(zs, link, tx, c, fx),
+                    -(phi + i64::from(c) * theta),
+                    fx,
+                    t,
+                );
+                re += i128::from(v.0);
+                im += i128::from(v.1);
+            }
+            (sat(re, fx.prod_bits), sat(im, fx.prod_bits))
+        },
+        &link.gain,
+        link.gain_sum,
+        modulation,
+        cfg,
+        fx,
+    );
+    (on_air, phis)
+}
+
+/// Checks a link's symbol inputs: one bin set a chain, every chain on a transceiver the link
+/// has, a shift some link has.
+fn link_symbol_ok(n: usize, link: &FixedLink, fx: &FixedOfdmConfig) -> bool {
+    fx.is_valid()
+        && n == link.hs.len()
+        && link.transceiver.len() == link.hs.len()
+        && link.transceiver.iter().all(|&t| t < link.transceivers())
+        && link.shift <= 2 * fx.fft_bits + 6
+}
+
+/// Each transceiver's pilots of one symbol over a link, from each chain's 64 bins (bin
+/// order): what the symbol block over N chains hands the tracker, T sets of four, U + 1 bits
+/// (`docs/gates/rx_symbol.md`, G0 2026-12-15). One chain is [`symbol_pilots`]. `None` as
+/// [`symbol_soft_link`].
+pub fn link_symbol_pilots(
+    zs: &[[IQ; FFT_SIZE]],
+    link: &FixedLink,
+    polarity_index: usize,
+    fx: &FixedOfdmConfig,
+) -> Option<Vec<[IQ; 4]>> {
+    link_symbol_ok(zs.len(), link, fx).then(|| link_pilots(zs, link, polarity_index, fx))
+}
+
+/// One symbol over a link from each chain's 64 bins (bin order) and the tracker's slope θ:
+/// the soft values in **on-air order** and each transceiver's φ_t — [`symbol_soft_link`] after
+/// its transforms and its tracker step, what the symbol block over N chains computes. One
+/// chain is [`symbol_from_bins`]. `None` as [`symbol_soft_link`].
+#[allow(clippy::too_many_arguments)]
+pub fn link_symbol_from_bins(
+    zs: &[[IQ; FFT_SIZE]],
+    link: &FixedLink,
+    polarity_index: usize,
+    modulation: Modulation,
+    theta: i64,
+    cfg: &RxOfdmConfig,
+    fx: &FixedOfdmConfig,
+) -> Option<(Vec<i32>, Vec<i64>)> {
+    let t = tables(fx)?;
+    link_symbol_ok(zs.len(), link, fx)
+        .then(|| link_soft(zs, link, polarity_index, modulation, theta, cfg, fx, &t))
+}
+
 /// One symbol over a link's N chains (`windows[i]` chain i's 64-sample FFT window, the tracker
 /// having moved them all alike): the soft values in coded order, as [`symbol_soft_fixed`],
 /// and each transceiver's common phase φ_t. Per transceiver
@@ -1401,73 +1541,20 @@ pub fn symbol_soft_link(
         .iter()
         .map(|w| window_fft(w, fx, &t))
         .collect::<Option<Vec<_>>>()?;
-    let n_tx = link.transceivers();
-    // u_t(c) = Σ_{i∈t} Z_i·Hs_i* after the link's shift, U bits.
-    let product_t = |tx: usize, c: i8| -> IQ {
-        let b = fft_bin(c);
-        let (mut re, mut im) = (0i128, 0i128);
-        for ((z, hs), _) in zs
-            .iter()
-            .zip(&link.hs)
-            .zip(&link.transceiver)
-            .filter(|(_, &x)| x == tx)
-        {
-            let (zr, zi) = (i128::from(z[b].0), i128::from(z[b].1));
-            let (hr, hi) = (i128::from(hs[b].0), i128::from(hs[b].1));
-            re += zr * hr + zi * hi;
-            im += zi * hr - zr * hi;
-        }
-        (
-            sat(rsh_even(re, link.shift), fx.prod_bits),
-            sat(rsh_even(im, link.shift), fx.prod_bits),
-        )
-    };
     let mut theta = 0i64;
-    let mut phis = vec![0i64; n_tx];
-    if cfg.pilot_tracking {
-        let polarity = i64::from(pilot_polarity(polarity_index));
-        let ps: Vec<[IQ; 4]> = (0..n_tx)
-            .map(|tx| {
-                let mut p = [(0i64, 0i64); 4];
-                for ((slot, &c), &base) in p.iter_mut().zip(&PILOT_SUBCARRIERS).zip(&PILOT_BASE) {
-                    let s = polarity * i64::from(base);
-                    let v = product_t(tx, c);
-                    *slot = (s * v.0, s * v.1);
-                }
-                p
-            })
-            .collect();
-        if cfg.timing_tracking {
-            track_fixed(
-                &ps,
-                &link_tracker_constants(link, fx),
-                polarity_index,
-                tracking,
-                fx,
-                &t,
-            );
-            theta = tracking.theta;
-        }
-        for (phi, p) in phis.iter_mut().zip(&ps) {
-            *phi = common_phase(p, theta, fx, &t);
-        }
+    if cfg.pilot_tracking && cfg.timing_tracking {
+        let ps = link_pilots(&zs, link, polarity_index, fx);
+        track_fixed(
+            &ps,
+            &link_tracker_constants(link, fx),
+            polarity_index,
+            tracking,
+            fx,
+            &t,
+        );
+        theta = tracking.theta;
     }
-    let on_air = soft_pass_with(
-        |c| {
-            let (mut re, mut im) = (0i128, 0i128);
-            for (tx, &phi) in phis.iter().enumerate() {
-                let v = rotate(product_t(tx, c), -(phi + i64::from(c) * theta), fx, &t);
-                re += i128::from(v.0);
-                im += i128::from(v.1);
-            }
-            (sat(re, fx.prod_bits), sat(im, fx.prod_bits))
-        },
-        &link.gain,
-        link.gain_sum,
-        modulation,
-        cfg,
-        fx,
-    );
+    let (on_air, phis) = link_soft(&zs, link, polarity_index, modulation, theta, cfg, fx, &t);
     // The window follows the slope left in it, as the single-chain path's.
     if cfg.pilot_tracking && cfg.timing_tracking {
         tracking.move_window(fx);
