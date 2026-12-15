@@ -384,3 +384,188 @@ pub fn package(out: &mut impl Write) -> io::Result<()> {
         list(&k_lo),
     )
 }
+
+/// Both long training symbols' bins of a channel of one to eight taps at amplitude 2^level,
+/// with noise 0 to 30 dB below it (as `channel_case`, before the estimate).
+fn ltf_bins(rng: &mut Rng, level: i32, fx: &FixedOfdmConfig) -> ([IQ; N], [IQ; N]) {
+    let hi = (1i64 << (fx.fft_bits - 1)) - 1;
+    let mut l = [0i64; N];
+    for (k, &v) in (-26i8..=26).zip(long_training_sequence().iter()) {
+        l[fft_bin(k)] = i64::from(v);
+    }
+    let amp = 2f64.powi(level) * (0.5 + rng.uniform());
+    let taps: Vec<(f64, f64)> = (0..1 + (rng.next_u64() % 8) as usize)
+        .map(|_| (rng.gaussian(), rng.gaussian()))
+        .collect();
+    let noise = amp * 10f64.powf(-rng.uniform() * 1.5);
+    let mut t = [[(0i64, 0i64); N]; 2];
+    for (b, &lb) in l.iter().enumerate() {
+        let k = if b < 32 { b as f64 } else { b as f64 - 64.0 };
+        let (mut hr, mut hi_) = (0.0, 0.0);
+        for (n, &(tr, ti)) in taps.iter().enumerate() {
+            let ph = -2.0 * std::f64::consts::PI * k * n as f64 / 64.0;
+            hr += tr * ph.cos() - ti * ph.sin();
+            hi_ += tr * ph.sin() + ti * ph.cos();
+        }
+        for w in &mut t {
+            let q = |v: f64| (v.round() as i64).clamp(-hi - 1, hi);
+            w[b] = (
+                q(amp * lb as f64 * hr + noise * rng.gaussian()),
+                q(amp * lb as f64 * hi_ + noise * rng.gaussian()),
+            );
+        }
+    }
+    (t[0], t[1])
+}
+
+/// The transceiver maps for `n` chains with T ≤ min(n, 6) (the block's limit, G0 2026-12-15):
+/// one transceiver, pairs, alternating, each its own (n ≤ 6), and random maps with every
+/// transceiver used.
+fn link_maps(n: usize, rng: &mut Rng) -> Vec<Vec<usize>> {
+    let tmax = n.min(6);
+    let mut m = vec![
+        vec![0; n],
+        (0..n).map(|i| i / 2).collect(),
+        (0..n).map(|i| i % 2).collect(),
+    ];
+    if n <= 6 {
+        m.push((0..n).collect());
+    }
+    for _ in 0..3 {
+        let t = 1 + (rng.next_u64() % tmax as u64) as usize;
+        let mut v: Vec<usize> = (0..n)
+            .map(|i| {
+                if i < t {
+                    i
+                } else {
+                    (rng.next_u64() % t as u64) as usize
+                }
+            })
+            .collect();
+        for i in (1..n).rev() {
+            v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
+        }
+        m.push(v);
+    }
+    m
+}
+
+/// `rvec rx_symbol_n`: the symbol block over N chains on T transceivers (ADR 0013 decision 4,
+/// `docs/gates/rx_symbol.md` G0 2026-12-15), from `link_from_bins`, `link_symbol_pilots` and
+/// `link_symbol_from_bins`. Two kinds of line. A packet: `P <N> <T> <map N> <shift> <n>
+/// <q BPSK> <q QPSK> <q 16-QAM> <q 64-QAM> <data modulation 0..3> <symbols> <N × Hs 64 re,im>
+/// <g 64>`; then for each symbol (0 SIGNAL in BPSK, then data, polarity index = its number):
+/// `S <θ> <N × Z 64 re,im> <T × pilots 4 re,im> <T × φ> <soft values, 48·N_BPSC, on air>`.
+pub fn vectors_n(out: &mut impl Write) -> io::Result<()> {
+    use radio_phy::rx_ofdm_fixed::{link_from_bins, link_symbol_from_bins, link_symbol_pilots};
+    let fx = FixedOfdmConfig::default();
+    let cfg = RxOfdmConfig::default();
+    let bad = || io::Error::other("unusable link");
+    writeln!(
+        out,
+        "# rvec rx_symbol_n — generated, do not edit. Regenerate: make -C hw vectors\n\
+         # radio_phy::rx_ofdm_fixed::{{link_from_bins, link_symbol_pilots, link_symbol_from_bins}}, \
+         FixedOfdmConfig::default(), RxOfdmConfig::default() (soft {} / clip {}).\n\
+         # P <N> <T> <map N> <shift> <n> <q bpsk> <q qpsk> <q 16qam> <q 64qam> <data mod> <symbols> \
+         <N x Hs 64 re,im> <g 64>\n\
+         # S <theta> <N x Z 64 re,im> <T x pilots 4 re,im> <T x phi> <soft 48*N_BPSC>",
+        cfg.soft_max, cfg.clip
+    )?;
+    let mut rng = Rng::new(0x5e3b_00e8);
+    let lo = -(1i64 << 15);
+    for n in [2usize, 4, 8] {
+        for (pi, map) in link_maps(n, &mut rng).into_iter().enumerate() {
+            for case in 0..6usize {
+                // Chains at levels apart; case 4 random symbol bins; case 5 the rails.
+                let rails = case == 5;
+                let (t1, t2): (Vec<[IQ; N]>, Vec<[IQ; N]>) = (0..n)
+                    .map(|_| {
+                        if rails {
+                            ([(lo, lo); N], [(lo, lo); N])
+                        } else {
+                            let level = 4 + (rng.next_u64() % 11) as i32;
+                            ltf_bins(&mut rng, level, &fx)
+                        }
+                    })
+                    .unzip();
+                let link = link_from_bins(&t1, &t2, &map, &fx).ok_or_else(bad)?;
+                if link.gain_sum <= 0 {
+                    continue;
+                }
+                let data_mod = MODS[(pi + case) % 4];
+                let symbols = if pi == 0 && case == 0 {
+                    131
+                } else {
+                    1 + (rng.next_u64() % 3) as usize
+                };
+                let mut q = Vec::new();
+                let mut nb = 0;
+                for m in MODS {
+                    let (v, k) = soft_scale(link.gain_sum, m, &cfg, &fx);
+                    q.push(v.to_string());
+                    nb = k;
+                }
+                let mut line = format!("P {} {}", n, link.transceivers());
+                for t in &map {
+                    line += &format!(" {t}");
+                }
+                line += &format!(
+                    " {} {} {} {} {}",
+                    link.shift,
+                    nb,
+                    q.join(" "),
+                    mod_code(data_mod),
+                    symbols
+                );
+                for h in &link.hs {
+                    line += &format!(" {}", pairs(h));
+                }
+                for g in &link.gain {
+                    line += &format!(" {g}");
+                }
+                writeln!(out, "{line}")?;
+                for s in 0..symbols {
+                    let m = if s == 0 { Modulation::Bpsk } else { data_mod };
+                    let theta = rand_in(&mut rng, 23);
+                    let zs: Vec<[IQ; N]> = (0..n)
+                        .map(|i| {
+                            if rails {
+                                [(lo, -lo - 1); N]
+                            } else if case == 4 {
+                                random_bins(&mut rng)
+                            } else {
+                                let ch = FixedChannel {
+                                    hs: link.hs[i],
+                                    shift: link.shift,
+                                    gain: link.gain,
+                                    gain_sum: link.gain_sum,
+                                };
+                                let lvl = 2f64.powf(4.0 + rng.uniform() * 11.0);
+                                let noise = lvl * 0.05 * rng.uniform();
+                                symbol_bins(&mut rng, &ch, lvl, noise)
+                            }
+                        })
+                        .collect();
+                    let ps = link_symbol_pilots(&zs, &link, s, &fx).ok_or_else(bad)?;
+                    let (soft, phis) = link_symbol_from_bins(&zs, &link, s, m, theta, &cfg, &fx)
+                        .ok_or_else(bad)?;
+                    let mut line = format!("S {theta}");
+                    for z in &zs {
+                        line += &format!(" {}", pairs(z));
+                    }
+                    for p in &ps {
+                        line += &format!(" {}", pairs(p));
+                    }
+                    for f in &phis {
+                        line += &format!(" {f}");
+                    }
+                    for v in &soft {
+                        line += &format!(" {v}");
+                    }
+                    writeln!(out, "{line}")?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
