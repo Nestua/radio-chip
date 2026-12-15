@@ -67,7 +67,7 @@ TOP_dc_estimate := dc_estimate
 TOP_handoff_forced := handoff_alone
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
-SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_a.sv
+SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv
 SRC_det_y     := $(SRC_det_ge)
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
@@ -91,7 +91,8 @@ SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/ltf_corr.sv
 SRC_cordic_arb := $(GEN_RTL) rtl/cordic_iter.sv rtl/cordic_arb.sv
 SRC_cordic_iter := $(GEN_RTL) rtl/cordic_iter.sv
 SRC_nco       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/nco.sv
-SRC_det       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/dc_block.sv rtl/det_a.sv tb/det_chain.sv
+SRC_det       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
+                 rtl/det_a.sv tb/det_chain.sv
 SRC_latch     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
                  rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv tb/latch_chain.sv
 SRC_search    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \

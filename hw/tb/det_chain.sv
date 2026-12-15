@@ -16,6 +16,7 @@ module det_chain
     output logic signed [Y_BITS-1:0]      y_im,
     output logic                          d_valid,
     output logic                          fire,
+    output logic                          rise,
     output logic                          event_o
 );
     dc_block u_dc (
@@ -26,7 +27,7 @@ module det_chain
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(1'b0),
         .c_valid(), .c_re(), .c_im(),           // the latch's (gate: make -C hw latch)
-        .out_valid(d_valid), .fire, .event_o
+        .out_valid(d_valid), .fire, .rise, .event_o
     );
     /* verilator lint_on PINCONNECTEMPTY */
 endmodule
