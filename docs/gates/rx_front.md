@@ -6127,3 +6127,56 @@ On the measurements of 2026-12-14 (`rxfront tune`, `rise`, `riseagc`) the founde
 check of 2 dB** (power of the last 64 samples against 128 samples ending 16 before them).
 Next under R0-08c: the rise check and the new constants in the model (`rx_front`), G1/G3
 vectors, then `det_a.sv` and the rise block in RTL.
+
+## 2026-12-15 · G3 · R0-08d: the receiver whole (`rx_top`: front, hand-off, data path)
+
+The open item of 2026-11-23, "the decoder's side of the stream": the three blocks joined at
+their pins with nothing between them, `hw/rtl/rx_top.sv`. The ADC's 12-bit samples go in.
+Out come the MAC's events (rx_data's) and `hold` for the gain control (rx_handoff's). The
+joins:
+- rx_data's `in_ready` is rx_handoff's `out_ready`. It is a register in rx_data, so the
+  loop has no combinational path (the second half of the open item: it already was one);
+- rx_data's verdict goes to rx_handoff, which takes it on the next edge;
+- rx_handoff's `adc_count` and `end_stamp` feed rx_data's age.
+No new logic.
+
+**Reference:** the closed loop the two schedules already form in the model:
+`run_handoff` with `RxDataSchedule` as its reader, as `g2_rx_data_schedule` runs it. Its
+events and their cycles, and `run_handoff`'s hold after each tick, are written by `rvec rx_top`
+(`crates/radio-tools/src/rx_top_vec.rs`). This is a G3 against the model; the pieces' own
+G1/G2/G3 are in their journals.
+
+**Gate:** `make -C hw rx_top` (`hw/tb/tb_rx_top.cpp`, W = 12, R = 8, the hand-off bench's
+idle pattern):
+- every `rx_start`, octet and `rx_end` in its cycle with its fields, and no other cycle
+  showing one, to well past the last event;
+- `rx_age_valid` and `rx_age` exactly with the ends;
+- `hold` in every cycle.
+
+Result: **20 runs, 83 136 samples, 702 464 cycles, 388 197 of them held, 2 376 events,
+18 ages, 0 mismatches**. The runs:
+- one frame at each of the 8 rates (30 dB, −22 to +20 ppm);
+- a frame sent with a seed of 0;
+- two frames a SIFS apart;
+- four 6 Mb/s frames at 1 to −2 dB, one of which fails SIGNAL (parity);
+- a frame 20 dB stronger inside a long one's data (the first aborted, the second decoded);
+- a 1200-octet frame at 30 ppm;
+- 6 Mb/s frames hit in their data by clipping bursts of 4 to 24 samples.
+
+Ends: 17 decoded, 1 seed zero, 1 SIGNAL, 1 aborted.
+
+**Mutants** of the joins (built with `-Wno-fatal`, since `-Wall` alone already rejects a
+dropped port as unused): 10 run, 9 fail.
+- Fail: the verdict never delivered; the hand-off ignoring the reader's ready; the count and
+  the stamp swapped; `sig_patient`, `sig_symbols` and `sig_tag` lost; the CFO word not handed
+  on; `ratio` not passed; the mark's kind lost.
+- Two passed in the first round:
+  - `sig_patient` lost: the clipping scenes and the `hold` check were added for it;
+  - the CFO word not handed on: the 30 ppm frame was added for it.
+- **Equivalent at the pins:** `sig_fail` lost. A failed verdict carries 0 data symbols, so
+  the hand-off's end of the frame by its length falls where its stop would. The only
+  difference is the stamp, and no decoded end reads it.
+
+**Open:** the joined receiver through timing and the open ASIC flow (area against ADR 0008's
+2.5 mm²); `det_a` serial after R0-08c (PR #157), which regenerates these vectors.
+

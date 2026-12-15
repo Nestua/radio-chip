@@ -14,6 +14,7 @@ mod rx_deint_vec;
 mod rx_octets_vec;
 mod rx_signal_vec;
 mod rx_symbol_vec;
+mod rx_top_vec;
 mod rx_track_vec;
 
 use std::io::{self, Write};
@@ -1288,7 +1289,7 @@ impl SearchCover {
 }
 
 /// The receiver configuration of a search segment: GI − B = `w` positions in the energy sum.
-fn search_config(w: usize) -> RxConfig {
+pub(crate) fn search_config(w: usize) -> RxConfig {
     let mut cfg = RxConfig::new(20e6);
     cfg.backoff_ns = (GI_LEN - w) as f64 * 50.0;
     cfg
@@ -1609,7 +1610,7 @@ fn short_frame() -> io::Result<Vec<(f64, f64)>> {
 
 /// The idle clocks the RTL testbenches put before sample n beyond R − 1: one after every
 /// fifth sample and two after every thirteenth (`tb_decide.cpp`, `feed`).
-fn tb_idle(n: usize) -> usize {
+pub(crate) fn tb_idle(n: usize) -> usize {
     match n.checked_sub(1) {
         Some(k) => usize::from(k % 5 == 4) + 2 * usize::from(k % 13 == 12),
         None => 0,
@@ -3579,7 +3580,7 @@ fn handoff_scene(
 
 /// `x` with `count` samples from `from` on a rail: I on the upper, Q on the lower, I on the
 /// lower and Q on the upper in turn.
-fn handoff_rails(x: &[(i16, i16)], from: usize, count: usize) -> Vec<(i16, i16)> {
+pub(crate) fn handoff_rails(x: &[(i16, i16)], from: usize, count: usize) -> Vec<(i16, i16)> {
     let mut out = x.to_vec();
     for (i, v) in out[from..from + count].iter_mut().enumerate() {
         *v = match i % 4 {
@@ -4428,6 +4429,7 @@ fn main() -> ExitCode {
         "rx_signal" => rx_signal_vec::vectors(&mut out),
         "rx_octets" => rx_octets_vec::vectors(&mut out),
         "rx_data" => rx_data_vec::write(&mut out),
+        "rx_top" => rx_top_vec::write(&mut out),
         "rx-track-pkg" => rx_track_vec::package(&mut out),
         _ => {
             eprintln!(

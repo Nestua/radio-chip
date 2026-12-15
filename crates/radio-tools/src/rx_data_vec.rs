@@ -47,7 +47,7 @@ const RATES: [Rate; 8] = [
     Rate::R54,
 ];
 
-fn rate_code(r: Rate) -> usize {
+pub(crate) fn rate_code(r: Rate) -> usize {
     RATES.iter().position(|&x| x == r).unwrap_or(0)
 }
 
@@ -63,7 +63,13 @@ fn frame(psdu: &[u8], rate: Rate, seed: u8) -> io::Result<Vec<(f64, f64)>> {
 
 /// One frame (rate, octets, SNR in dB, clock offset in ppm) after 400 samples of silence, at
 /// −15 dBFS, through the ADC.
-fn adc(rate: Rate, octets: usize, snr: f64, ppm: f64, seed: u64) -> io::Result<Vec<(i16, i16)>> {
+pub(crate) fn adc(
+    rate: Rate,
+    octets: usize,
+    snr: f64,
+    ppm: f64,
+    seed: u64,
+) -> io::Result<Vec<(i16, i16)>> {
     let mut rng = Rng::new(seed);
     let psdu: Vec<u8> = (0..octets).map(|_| (rng.next_u64() & 0xff) as u8).collect();
     let f = frame(&psdu, rate, 1 + (rng.next_u64() % 127) as u8)?;
@@ -80,7 +86,7 @@ fn adc(rate: Rate, octets: usize, snr: f64, ppm: f64, seed: u64) -> io::Result<V
 
 /// A frame sent with a seed of 0 (SERVICE and the PSDU clear: the receiver finds no seed),
 /// after 400 samples of silence, at −15 dBFS and 30 dB, through the ADC.
-fn adc_seed_zero(rate: Rate, octets: usize, seed: u64) -> io::Result<Vec<(i16, i16)>> {
+pub(crate) fn adc_seed_zero(rate: Rate, octets: usize, seed: u64) -> io::Result<Vec<(i16, i16)>> {
     let cfg = IfftConfig::tx_default();
     let scale = 1.0 / f64::from(1u32 << cfg.data.frac_bits());
     let mut rng = Rng::new(seed);
@@ -173,7 +179,7 @@ fn hex(v: i64, bits: u32) -> String {
     format!("{:x}", (v as u64) & ((1u64 << bits) - 1))
 }
 
-fn kind(e: HandoffEnd) -> usize {
+pub(crate) fn kind(e: HandoffEnd) -> usize {
     match e {
         HandoffEnd::Packet => 0,
         HandoffEnd::Stopped => 1,
@@ -182,7 +188,7 @@ fn kind(e: HandoffEnd) -> usize {
     }
 }
 
-fn why(e: RxOfdmError) -> usize {
+pub(crate) fn why(e: RxOfdmError) -> usize {
     match e {
         RxOfdmError::SignalParity => 1,
         RxOfdmError::SignalRate(_) => 2,
