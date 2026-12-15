@@ -324,3 +324,66 @@ fn bad_links_are_refused() {
     )
     .is_none());
 }
+
+/// The symbol block's model over a link with θ given (R0-17, for `rvec rx_symbol_n`): one chain
+/// is the single chain's `symbol_pilots` and `symbol_from_bins` to the bit; over two
+/// transceivers each one's pilots are its own chain's. `symbol_soft_link` is built on the same
+/// functions, and its tests above hold.
+#[test]
+fn link_symbol_from_bins_is_the_symbol_blocks_model() {
+    use radio_phy::rx_ofdm_fixed::{
+        channel_from_bins, link_from_bins, link_symbol_from_bins, link_symbol_pilots,
+        symbol_from_bins, symbol_pilots,
+    };
+    let fx = FixedOfdmConfig::default();
+    let cfg = RxOfdmConfig::default();
+    let mut rng = Rng::new(0x51a7);
+    let bins = |rng: &mut Rng, bits: u32| {
+        let mut z = [(0i64, 0i64); 64];
+        for v in z.iter_mut() {
+            let r = |rng: &mut Rng| (rng.next_u64() % (1 << bits)) as i64 - (1 << (bits - 1));
+            *v = (r(rng), r(rng));
+        }
+        z
+    };
+    for case in 0..40 {
+        let (t1, t2, z) = (bins(&mut rng, 14), bins(&mut rng, 14), bins(&mut rng, 16));
+        let ch = channel_from_bins(&t1, &t2, &fx).expect("channel");
+        let link = link_from_bins(&[t1], &[t2], &[0], &fx).expect("link");
+        let m = [
+            Modulation::Bpsk,
+            Modulation::Qpsk,
+            Modulation::Qam16,
+            Modulation::Qam64,
+        ][case % 4];
+        let theta = (rng.next_u64() % (1 << 23)) as i64 - (1 << 22);
+        let s = case % 130;
+        assert_eq!(
+            link_symbol_pilots(&[z], &link, s, &fx),
+            symbol_pilots(&z, &ch, s, &fx).map(|p| vec![p])
+        );
+        let (soft, phi) = symbol_from_bins(&z, &ch, s, m, theta, &cfg, &fx).expect("one");
+        assert_eq!(
+            link_symbol_from_bins(&[z], &link, s, m, theta, &cfg, &fx),
+            Some((soft, vec![phi]))
+        );
+    }
+    // Two chains on two transceivers: the pilots are each transceiver's own chain's.
+    let (a1, a2, b1, b2) = (
+        bins(&mut rng, 14),
+        bins(&mut rng, 14),
+        bins(&mut rng, 14),
+        bins(&mut rng, 14),
+    );
+    let (za, zb) = (bins(&mut rng, 16), bins(&mut rng, 16));
+    let link = link_from_bins(&[a1, b1], &[a2, b2], &[0, 1], &fx).expect("link");
+    let ps = link_symbol_pilots(&[za, zb], &link, 3, &fx).expect("pilots");
+    let alone = |t1, t2, z| {
+        let mut ch = channel_from_bins(&t1, &t2, &fx).expect("channel");
+        ch.shift = link.shift;
+        symbol_pilots(&z, &ch, 3, &fx).expect("pilots")
+    };
+    assert_eq!(ps, vec![alone(a1, a2, za), alone(b1, b2, zb)]);
+    // A chain count other than the link's is refused.
+    assert_eq!(link_symbol_pilots(&[za], &link, 3, &fx), None);
+}
