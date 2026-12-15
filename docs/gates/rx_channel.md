@@ -273,3 +273,76 @@ bits; the register takes the low 34 as before (G0: at most 2^32).
 mismatches); `u_sq_im` likewise (90 049).
 
 **Not shown here:** what it does to timing; the probe's runs go to `silicon_probe.md`.
+
+## 2026-12-15 · G0 + G3 · the channel block over 1 to 8 chains (ADR 0013, decision 4's first gate)
+
+**G0, the split** (ADR 0013 decisions 1–3). The block was cut along its pipeline, not redrawn:
+- `rx_chan_slice.sv`, one a chain: L·bin, the store of Hs_i (accumulating T1 + T2 as before),
+  the store's adds, the two squares and |Hs_i|² at full width (34 bits), stages 0 to 4. Data
+  only. The tags (valid, pass, index) and the store's ports come from the controller, alike for
+  every slice, so the slices run in lockstep.
+- `rx_channel_n.sv` (NCH chains, NTX transceivers): today's controller, the sum
+  g = Σ_i |Hs_i|² at stage 4 (`sum_alone`, FULL_BITS + ⌈log2 NCH⌉ = 34, 35, 36, 37 bits; one
+  chain passes its own through with no adder), the largest and the one shift of the link,
+  rounding half to even and saturating to 15 bits, the store of g, Σg, and the quotients.
+- New: each transceiver's four pilot gains (`pilot_g`). Σ_{i∈t} |Hs_i|² at each pilot, rounded at the
+  link's shift and saturated like g, one stage-5 register a transceiver (`link_from_bins`'s
+  `pilot_gains`). For one transceiver they are g at the pilots.
+- The quotients take g at the pilots. That is the link's tracker for one transceiver
+  (`link_tracker_constants` = `tracker_constants` of the summed pilot gains). For more than
+  one, the constants belong to `rx_track` (decision 4's third gate). The block's quotients 1 to 3
+  then differ from the model's; BPSK's and every data scale (from Σg) do not.
+- `rx_channel.sv` keeps today's ports as a wrapper of `rx_channel_n` with NCH = NTX = 1
+  (decision 3): no user changed, the vectors unchanged.
+- Timing: the slices add no edge. The chain sum is combinational at stage 4, in front of the
+  rounding, as the single chain's square sum was. Whether it closes at 160 MHz for 8 chains is
+  the probe's question, not yet asked (`tools/syn` lists the two new files).
+
+**G3.**
+- One chain: `make -C hw rx_channel` against the unchanged `vectors/rx_channel.txt`. Result:
+  338 packets × 3 passes, 8 293 quotients, 4 056 requests, 215 drops, 809 457 edges,
+  0 mismatches. That is the same counts as before the split.
+- Chains: `make -C hw rx_channel_n`, new.
+  - The vectors are `rvec rx_channel_n` (`link_from_bins`, `link_tracker_constants`,
+    `soft_scale`): 112 packets each for N = 2, 4, 8 and T from 1 to N. The transceiver maps
+    are one transceiver, each chain its own, halves, alternating and random. The chains come
+    from the single chain's corners, channels and random bins, plus the rails on every chain
+    (the sum's top bit), silence on all but one chain, and the rounding corner on every chain.
+  - The bench is `tb/tb_rx_channel_n.cpp`, harness `tb/channel_chain_n.sv`, built for
+    NCH = 2, 4, 8.
+  - It checks chan_valid exactly 63 edges after T2's last used bin; shift, Σg, its bit length
+    and every transceiver's pilot gains; BPSK's scale at its edge, and with one transceiver the
+    coefficients and the variance at theirs; every modulation's scale on request at its edge;
+    and each chain's Hs and g read back on the 52 used bins.
+  - Three passes: back to back for the exact timing, back to back, and random gaps and orders.
+    The third pass drops one packet in five (in T1, T2 or the second pass, with random inputs
+    during the drop) and replays it.
+  - Result: NCH 2: 392 quotients, 2 352 pilot gains, 11 648 store words, 0 mismatches.
+    NCH 4: 560, 2 688, 11 648, 0 mismatches. NCH 8: 392, 4 032, 11 648, 0 mismatches.
+- The bench's first run at NCH 4 stopped on the store's collision check. The bench, not the
+  block, was at fault: it left the bin's index unchanged during a drop, so the drop's T2 read
+  hit the word being written back. It now randomises the index and the window bit, as
+  `tb_rx_channel.cpp` does.
+
+**Mutants** (`scratchpad/mut_chn.py`, one edit each, both gates, restored with a fresh mtime).
+All 12 fail `rx_channel_n`:
+- a chain left out of the sum;
+- the sum's width not grown;
+- the pilots summed over all chains;
+- chain 0 left out of its transceiver;
+- the pilots truncated, not rounded;
+- the pilots in reverse order;
+- every slice reading chain 0's re;
+- the slices' squares crossed;
+- |Hs|² without im²;
+- T2's add in the second pass too;
+- L(k) not applied to im;
+- rounding half up instead of to even.
+
+The first eight pass `rx_channel`, as they must: one chain cannot see them. The last four fail
+both gates.
+
+**Open.**
+- The tracker's constants for T > 1 belong to `rx_track` (next gate).
+- The slices' clock gating (ADR 0013 decision 1) arrives with the `lib/` wrapper.
+- The probe of 8 chains through the open flow has not been run.

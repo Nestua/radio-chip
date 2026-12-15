@@ -16,7 +16,7 @@ VERILATOR ?= verilator
 VFLAGS    := --cc --exe --build -Wall --x-assign unique --x-initial unique lint.vlt
 RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
-VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_symbol rx_track rx_deint rx_signal rx_octets rx_data rx_top
+VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_channel_n rx_symbol rx_track rx_deint rx_signal rx_octets rx_data rx_top
 # Vectors with no block of their own name: the CORDIC's, replayed by `cordic_iter` and
 # `cordic_arb` (the pipelined block they were made for went with ADR 0012).
 VEC_ONLY  := cordic
@@ -43,6 +43,7 @@ TOP_conv_encoder := conv_encoder
 TOP_viterbi   := viterbi
 TOP_fft64     := fft64
 TOP_rx_channel := channel_chain
+TOP_rx_channel_n := channel_chain_n
 TOP_rx_symbol := symbol_chain
 TOP_rx_track := track_chain
 TOP_rx_deint := rx_deint
@@ -74,7 +75,8 @@ SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
 SRC_viterbi   := rtl/viterbi.sv
 SRC_fft64     := $(GEN_FFT) $(ALONE) rtl/fft64.sv
-SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_channel.sv tb/channel_chain.sv
+SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv tb/channel_chain.sv
+SRC_rx_channel_n := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv tb/channel_chain_n.sv
 SRC_rx_symbol := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) rtl/round_sat.sv rtl/lib/ram_1w1r.sv rtl/cordic_iter.sv \
                  $(ALONE) rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_symbol.sv tb/symbol_chain.sv
 SRC_rx_track  := $(GEN_RTL) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/cordic_iter.sv rtl/cordic_share.sv \
@@ -83,7 +85,7 @@ SRC_rx_deint  := $(GEN_SYM) rtl/lib/ram_1w1r.sv rtl/rx_deint.sv
 SRC_rx_signal := rtl/viterbi.sv rtl/conv_encoder.sv rtl/rx_signal.sv tb/signal_chain.sv
 SRC_rx_octets := rtl/rx_octets.sv
 SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/round_sat.sv rtl/lib/ram_1w1r.sv \
-                 $(ALONE) rtl/fft64.sv rtl/div_serial.sv rtl/div_share.sv rtl/rx_channel.sv rtl/cordic_iter.sv \
+                 $(ALONE) rtl/fft64.sv rtl/div_serial.sv rtl/div_share.sv rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv rtl/cordic_iter.sv \
                  rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_symbol.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
                  rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
@@ -189,6 +191,15 @@ rx_channel: vectors/rx_channel.txt
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/rx_channel --top-module channel_chain \
 		$(SRC_rx_channel) tb/tb_rx_channel.cpp -o sim_rx_channel
 	./obj_dir/rx_channel/sim_rx_channel vectors/rx_channel.txt +verilator+rand+reset+2
+
+# Over 2, 4 and 8 chains (ADR 0013 decision 4): one build a chain count, each replays its lines.
+rx_channel_n: vectors/rx_channel_n.txt
+	for n in 2 4 8; do \
+		rm -rf obj_dir/rx_channel_n/$$n && mkdir -p obj_dir/rx_channel_n/$$n && \
+		$(VERILATOR) $(VFLAGS) -GNCH=$$n -CFLAGS -DNCH=$$n --Mdir obj_dir/rx_channel_n/$$n \
+			--top-module channel_chain_n $(SRC_rx_channel_n) tb/tb_rx_channel_n.cpp -o sim && \
+		./obj_dir/rx_channel_n/$$n/sim vectors/rx_channel_n.txt +verilator+rand+reset+2 || exit 1; \
+	done
 
 # The symbol block (products, pilots, common phase, soft pass) with its CORDIC: every pilot,
 # phase and soft value against the model, their edges, held bins, late scales, aborts.

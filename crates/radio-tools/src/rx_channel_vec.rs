@@ -338,3 +338,140 @@ pub fn package(out: &mut impl Write) -> io::Result<()> {
             .join(", ")
     )
 }
+
+/// A link's case: each chain's T1 and T2 bins, and each chain's transceiver.
+type LinkCase = (Vec<Case>, Vec<usize>);
+
+/// The transceiver maps tried for `n` chains: all on one, each on its own, two halves,
+/// alternating, and three random maps with every transceiver used.
+fn maps(n: usize, rng: &mut Rng) -> Vec<Vec<usize>> {
+    let mut m = vec![
+        vec![0; n],
+        (0..n).collect(),
+        (0..n).map(|i| i * 2 / n).collect(),
+    ];
+    m.push((0..n).map(|i| i % 2).collect());
+    for _ in 0..3 {
+        let t = 1 + (rng.next_u64() % n as u64) as usize;
+        // Every transceiver gets a chain: the first t chains take 0..t, shuffled with the rest.
+        let mut v: Vec<usize> = (0..n)
+            .map(|i| {
+                if i < t {
+                    i
+                } else {
+                    (rng.next_u64() % t as u64) as usize
+                }
+            })
+            .collect();
+        for i in (1..n).rev() {
+            v.swap(i, (rng.next_u64() % (i as u64 + 1)) as usize);
+        }
+        m.push(v);
+    }
+    m
+}
+
+/// The link cases for `n` chains: every map on chains drawn from the single-chain cases
+/// (corners, channels, random), the rails on every chain (the sum's top bit), silence on all
+/// but one chain, the gain's rounding corner on every chain (a sum of n equal corners is one).
+fn link_cases(n: usize, rng: &mut Rng, hi: i64) -> Vec<LinkCase> {
+    let lo = -hi - 1;
+    let mut pool = corner_cases(hi);
+    pool.extend(channel_cases(rng, 2, hi));
+    pool.extend(random_cases(rng, 20, hi));
+    let mut out = Vec::new();
+    let pick = |rng: &mut Rng| pool[(rng.next_u64() % pool.len() as u64) as usize];
+    for map in maps(n, rng) {
+        for _ in 0..12 {
+            out.push(((0..n).map(|_| pick(rng)).collect(), map.clone()));
+        }
+        out.push((vec![([(lo, lo); N], [(lo, lo); N]); n], map.clone()));
+        let zero = ([(0i64, 0i64); N], [(0i64, 0i64); N]);
+        let mut quiet = vec![zero; n];
+        quiet[n - 1] = pick(rng);
+        out.push((quiet, map.clone()));
+    }
+    let flat = [(1000i64, -700i64); N];
+    for m in 16u32..=33 {
+        if let Some((re, im)) = rounding_corner(m, 2 * hi) {
+            let (mut a, mut b) = (flat, flat);
+            if re <= hi && im <= hi {
+                a[1] = (re, im);
+                b[1] = (0, 0);
+            } else {
+                a[1] = (re / 2, im / 2);
+                b[1] = (re - re / 2, im - im / 2);
+            }
+            out.push((vec![(a, b); n], vec![0; n]));
+        }
+    }
+    out
+}
+
+/// `rvec rx_channel_n`: the channel block over N chains (ADR 0013 decision 4), from
+/// `link_from_bins`, `link_tracker_constants` and `soft_scale`. One line a packet:
+/// `<N> <T> <transceiver of each chain> <each chain's T1 64 re,im and T2 64 re,im> <shift> <n>
+/// <Σg> <q bpsk> <q qpsk> <q 16qam> <q 64qam> <outer> <inner> <variance> <each chain's Hs 64
+/// re,im> <g 64> <each transceiver's pilot gains, 4>`, bins in bin order; N = 2, 4, 8.
+pub fn vectors_n(out: &mut impl Write) -> io::Result<()> {
+    use radio_phy::rx_ofdm_fixed::{link_from_bins, link_tracker_constants};
+    let fx = FixedOfdmConfig::default();
+    let cfg = RxOfdmConfig::default();
+    let bad = || io::Error::other("unusable widths or map");
+    let hi = (1i64 << (fx.fft_bits - 1)) - 1;
+    writeln!(
+        out,
+        "# rvec rx_channel_n — generated, do not edit. Regenerate: make -C hw vectors\n\
+         # radio_phy::rx_ofdm_fixed::{{link_from_bins, link_tracker_constants, soft_scale}}, \
+         FixedOfdmConfig::default(), RxOfdmConfig::default() (soft {} / clip {}).\n\
+         # <N> <T> <map N> <N × (T1 64 re,im, T2 64 re,im)> <shift> <n> <gsum> <q bpsk> <q qpsk> \
+         <q 16qam> <q 64qam> <outer> <inner> <variance> <N × Hs 64 re,im> <g 64> <T × pilot gains 4>",
+        cfg.soft_max, cfg.clip
+    )?;
+    let mut rng = Rng::new(0xc4a7_00e8);
+    for n in [2usize, 4, 8] {
+        for (chains, map) in link_cases(n, &mut rng, hi) {
+            let t1: Vec<[IQ; N]> = chains.iter().map(|c| c.0).collect();
+            let t2: Vec<[IQ; N]> = chains.iter().map(|c| c.1).collect();
+            let link = link_from_bins(&t1, &t2, &map, &fx).ok_or_else(bad)?;
+            let c = link_tracker_constants(&link, &fx);
+            let mut q = Vec::new();
+            let mut nn = 0;
+            for m in MODS {
+                let (v, k) = soft_scale(link.gain_sum, m, &cfg, &fx);
+                q.push(v.to_string());
+                nn = k;
+            }
+            let mut line = format!("{} {}", n, link.transceivers());
+            for t in &map {
+                line += &format!(" {t}");
+            }
+            for (a, b) in &chains {
+                line += &format!(" {} {}", pairs(a), pairs(b));
+            }
+            line += &format!(
+                " {} {} {} {} {} {} {}",
+                link.shift,
+                nn,
+                link.gain_sum,
+                q.join(" "),
+                c.outer,
+                c.inner,
+                c.variance
+            );
+            for h in &link.hs {
+                line += &format!(" {}", pairs(h));
+            }
+            for g in &link.gain {
+                line += &format!(" {g}");
+            }
+            for p in &link.pilot_gains {
+                for g in p {
+                    line += &format!(" {g}");
+                }
+            }
+            writeln!(out, "{line}")?;
+        }
+    }
+    Ok(())
+}
