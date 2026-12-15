@@ -1,6 +1,6 @@
 # ADR 0013 — The data path over one to eight chains: a slice per chain up to the products, one back half
 
-Status: **proposed** (Claude, 2026-12-15), for the founder's decision · settles the item
+Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · settles the item
 "More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
 shared; combining" in ADR 0010's Open list · amends nothing decided.
 
@@ -10,7 +10,7 @@ The receiver must combine one to eight antennas (ADR 0009). The arithmetic is de
 modelled (`rx_ofdm_fixed`, G2 in `docs/gates/rx_ofdm.md`, 2026-12-15: ≤ 0.09 dB lost in
 PER over 1 to 8 chains). What is open is how much of the hardware is copied per antenna.
 
-- **Proposed:** each antenna gets its own copy of the front of the data path — the FFT, the
+- **Decided:** each antenna gets its own copy of the front of the data path — the FFT, the
   channel estimate's memory and the product Z·H* — and one shared back half does the
   combining, the phase tracking, the demapper and the decoder.
 - **Why:** sharing one FFT between antennas is cheaper in area, but from three antennas on
@@ -42,7 +42,7 @@ decision of 2026-12-14 on one shared reference clock), so N streams arrive in lo
 
 ## The options, counted
 
-| | A: a slice per chain (proposed) | B: one data path, chains in turn | C: one FFT per two chains |
+| | A: a slice per chain (accepted) | B: one data path, chains in turn | C: one FFT per two chains |
 |---|---|---|---|
 | per symbol | 215–280 + 18·(T−1) + 52·(T−1) clocks (the back half's CORDIC and rotator shared over T) | 96·N + 52·N + ≈ 100 | 2·148 + ≈ 100 + the back half's T terms |
 | real time (640) at N = 8, T = 4 | ≈ 425 to 490: **holds** | ≈ 1280: **fails** (holds to N = 3) | ≈ 600: holds, no margin |
@@ -58,7 +58,7 @@ B is what one would build for two antennas and nothing more; it fails the pool o
 C saves about a quarter of A's slices and costs 2.4 µs of the 9 µs left before the SIFS
 deadline, which the radio's delay and turn-around, unknown until R1, may need.
 
-## Decision (proposed)
+## Decision
 
 1. **A slice per chain** (`rx_slice`, a new top of existing blocks): the window reader over
    its own stream (the link's window position, so all slices move together), `fft64`, the
