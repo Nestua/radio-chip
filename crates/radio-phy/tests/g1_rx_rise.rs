@@ -55,12 +55,12 @@ fn rise_db(y: &[C], n: usize) -> f64 {
 /// samples where either side of it is within `eps` of its threshold (rounding may decide).
 fn reference(y: &[C], m: &[f64], eps: f64) -> (Vec<usize>, Vec<usize>) {
     let (mut run, mut ev, mut near) = (0, Vec::new(), Vec::new());
-    for n in 0..y.len() {
+    for (n, &mn) in m.iter().enumerate().take(y.len()) {
         let r = rise_db(y, n);
-        if (m[n] - 0.425).abs() < eps || (r - 2.0).abs() < eps {
+        if (mn - 0.425).abs() < eps || (r - 2.0).abs() < eps {
             near.push(n);
         }
-        if m[n] >= 0.425 && r >= 2.0 {
+        if mn >= 0.425 && r >= 2.0 {
             run += 1;
             if run >= 8 {
                 ev.push(n);
