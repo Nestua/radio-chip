@@ -4558,6 +4558,7 @@ fn main() -> ExitCode {
         "rx_channel_n" => rx_channel_vec::vectors_n(&mut out),
         "rx-channel-pkg" => rx_channel_vec::package(&mut out),
         "rx_symbol" => rx_symbol_vec::vectors(&mut out),
+        "rx_symbol_n" => rx_symbol_vec::vectors_n(&mut out),
         "rx-symbol-pkg" => rx_symbol_vec::package(&mut out),
         "rx_track" => rx_track_vec::vectors(&mut out),
         "rx_deint" => rx_deint_vec::vectors(&mut out),
@@ -4568,7 +4569,7 @@ fn main() -> ExitCode {
         "rx-track-pkg" => rx_track_vec::package(&mut out),
         _ => {
             eprintln!(
-                "usage: rvec <block>\nblocks: scrambler, conv_encoder, viterbi, round_sat, ltf_corr, cordic, nco, det, det_y, latch, search, search_alone, decide, decide_t1, front, dc_estimate, handoff, fft64, rx_channel, rx_channel_n, rx_symbol, rx_track, rx_deint, rx_signal, rx_octets, rx_data, rx-front-rom, fft64-rom, rx-channel-pkg, rx-symbol-pkg, rx-track-pkg, ofdm-symbols, ppdu-frames"
+                "usage: rvec <block>\nblocks: scrambler, conv_encoder, viterbi, round_sat, ltf_corr, cordic, nco, det, det_y, latch, search, search_alone, decide, decide_t1, front, dc_estimate, handoff, fft64, rx_channel, rx_channel_n, rx_symbol, rx_symbol_n, rx_track, rx_deint, rx_signal, rx_octets, rx_data, rx-front-rom, fft64-rom, rx-channel-pkg, rx-symbol-pkg, rx-track-pkg, ofdm-symbols, ppdu-frames"
             );
             return ExitCode::from(2);
         }

@@ -102,7 +102,10 @@ struct Gate {
         dut.eval();
         const bool hre = dut.hs_re, gre = dut.g_re;
         const int ha = dut.hs_raddr, ga = dut.g_raddr;
-        if ((hre || gre) && (!chan_seen || store == nullptr)) error("store read before the channel");
+        // Not while reset is held: the state is random until the first edge takes it (a read
+        // then has no effect).
+        if (dut.rst_n && (hre || gre) && (!chan_seen || store == nullptr))
+            error("store read before the channel");
         if (hre && !used(ha)) error("Hs read off the used bins", ha);
         if (gre && !used(ga)) error("g read off the used bins", ga);
         dut.clk = 1;

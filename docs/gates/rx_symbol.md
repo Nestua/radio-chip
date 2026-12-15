@@ -446,3 +446,92 @@ take each chain's bins and θ from outside, as the block does and as `symbol_pil
   runs, `bad_links_are_refused`) pass unchanged on the refactored `symbol_soft_link`.
 
 Command: `cargo test -p radio-phy --test g2_rx_link`.
+
+## 2026-12-15 · G3 · the symbol block over N chains: `rx_sym_slice` and `rx_symbol_n`
+
+**Built as the G0 above** (one rotator, pending the founder's Q11):
+- `hw/rtl/rx_sym_slice.sv`, one per chain: its two slots and Z_i·Hs_i* at full width (35 bits a
+  part), in lockstep.
+- `hw/rtl/rx_symbol_n.sv` (NCH ≤ 8, NTX ≤ min(NCH, 6)), the back half:
+  - each transceiver's masked `sum_alone`, then its shift and U bits;
+  - u_t written into its leader's slot (the leader is its first chain, from `xcvr`);
+  - pil_valid in T beats with `pil_t`;
+  - 4·T pilot reads, then T CORDIC requests in turn, with `phi_tx`;
+  - the soft pass reads a subcarrier's T leaders one a clock and sums the rotated words wide
+    (U + 3 bits, `sum_alone`), saturated to U.
+  - With NTX = 1 the sum is not built (`g_one`): the word goes straight to the demapper.
+- `hw/rtl/rx_symbol.sv` is now the wrapper with NCH = NTX = 1 and its old ports.
+
+**Clocks a symbol, as built** (the bench checks each term):
+- All 4·T pilot reads come first, then the requests, so transceiver 0's request is 4·(T − 1)
+  edges later than at T = 1. The G0 had them overlapping the angles.
+- Each further request costs 19 edges: it is posted on the previous φ's edge, taken an edge
+  later, and its φ comes 18 after that. The G0 counted 18.
+- The soft pass costs 48·(T − 1) more.
+
+The extra is therefore 71·(T − 1) clocks. At T = 6 that is 570–635 clocks, under 640 but with
+5 to spare: real time holds to T = 6. SIGNAL's extra latency at T = 4 is 213 clocks, +1.3 µs,
+not the G0's +1.2 µs.
+
+**One more bound.** The shift assertion is 19 + ⌈log₂ NCH⌉, not 19. The link's sum of the
+chains' |Hs|² is up to 3 bits wider: the vectors reach a shift of 22 at 8 chains.
+`narrow_u` takes FW = 35 + ⌈log₂ NCH⌉ bits.
+
+**The bench**, `hw/tb/tb_rx_symbol_n.cpp` with `hw/tb/symbol_chain_n.sv`, built for
+NCH = 2, 4, 8:
+- the surroundings of `tb_rx_symbol.cpp`, with every chain's bins in one clock and each
+  chain's Hs store;
+- every pilot beat, φ_t and soft value checked against `link_symbol_pilots` and
+  `link_symbol_from_bins`;
+- every edge checked against the latencies in its header (the formula above).
+
+`rvec rx_symbol_n` writes 120 packets and 640 symbols: maps with T = 1 to 6, chains at levels
+apart, random bins, the rails, and one packet of 131 symbols.
+
+**The one-chain bench changed in one line.** Its "store read before the channel" check no
+longer runs while reset is held. With random initial state (`+verilator+rand+reset+2`), the
+new hierarchy's first edge showed a read that the reset then discarded. Every other check is
+as before.
+
+**Evidence** (`make -C hw rx_symbol rx_symbol_n`):
+
+| Gate | Result |
+|---|---|
+| rx_symbol (one chain) | 127 packets × 2 passes, 231 completed, 821 symbols, 873 pilots, 849 phases, 40462 soft subcarriers, 326661 edges, 0 mismatches. The same counts as the block before the split, run on its parent commit. |
+| rx_symbol_n, NCH 2 | 42 packets × 4 passes, 154 completed, 835 symbols, 1009 pilot beats, 979 phases, 40612 soft subcarriers, 373880 edges, 0 mismatches |
+| rx_symbol_n, NCH 4 | 42 packets × 4 passes, 150 completed, 584 symbols, 1170 pilot beats, 1112 phases, 28449 soft subcarriers, 190031 edges, 0 mismatches |
+| rx_symbol_n, NCH 8 | 36 packets × 4 passes, 128 completed, 648 symbols, 1134 pilot beats, 1067 phases, 31267 soft subcarriers, 199794 edges, 0 mismatches |
+| rx_data, rx_top (through the wrapper) | 0 mismatches |
+
+Each run includes aborts by drop and by reset, replays, held bins, late scales, SIGNAL θs
+before the pilots, and held CORDIC requests.
+
+**Mutants** (each `rx_symbol_n.sv` change run on `make -C hw rx_symbol_n` and on
+`make -C hw rx_symbol`; restored with `cp` and a new mtime). All 8 fail at NCH 2 and all 8
+pass at one chain, as they must, since each changes only what more than one transceiver
+uses:
+
+| Mutant | Mismatches at NCH 2 |
+|---|---|
+| mask: chain 0 in every transceiver's sum | 4259 |
+| leader's write: transceiver 0's u_t to every leader | 6938 |
+| leader's read: the rotation reads transceiver 0's leader | 7764 |
+| turn order: every word rotated by φ_0 | 6782 |
+| CORDIC in turn: request t + 1 sent with sum t | 5850 |
+| wide accumulation in U bits, wrapping | 795 |
+| the accumulation restarts on every word | 4034 |
+| pilot beats: beat t carries t − 1's pilots | 468 |
+
+**Synthesis inputs.**
+- The file lists in `tools/syn/ihp_sg13g2/{blocks.sh, rx_data_sram.mk, rx_handoff_data.mk}`
+  take the new files. `blocks.sh`'s `rx_channel` line had been left without `rx_chan_slice.sv`
+  and `rx_channel_n.sv` by #169; it is fixed here.
+- The macro placement scripts' instance paths follow the new hierarchy, for the symbol's slots
+  and for the channel's Hs and g stores (also stale since #169).
+- The probe was not rerun. At one chain the new hierarchy adds only kept wires (`sum_alone`
+  with one operand).
+
+**Open:**
+- `rx_track` with T pilot sets and `link_tracker_constants` (the third gate of ADR 0013
+  decision 4).
+- The founder's Q11: one rotator or one per transceiver.
