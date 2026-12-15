@@ -1,0 +1,64 @@
+# frame K 2122 (asked 2189, rate cost 0.135 dB) C 4378 rate 1/2: N_CW 3 L 1944 N_avbits 4378 N_shrt 794 N_punc 660 N_rep 0; sum-product flooding, 20 iterations
+  Es/N0  -2.50 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.25 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.00 dB  FER 0.9558  errors   108  frames     113
+  Es/N0  -1.75 dB  FER 0.6687  errors   107  frames     160
+  Es/N0  -1.50 dB  FER 0.3490  errors   104  frames     298
+  Es/N0  -1.25 dB  FER 0.1035  errors   101  frames     976
+  Es/N0  -1.00 dB  FER 0.0215  errors   100  frames    4644
+  Es/N0  -0.75 dB  FER 0.0078  errors    39  frames    5009
+  Es/N0  -0.50 dB  FER 0.0010  errors     5  frames    5009
+# frame K 4704 (asked 4704, rate cost 0.000 dB) C 9408 rate 1/2: N_CW 5 L 1944 N_avbits 9408 N_shrt 156 N_punc 156 N_rep 0; sum-product flooding, 20 iterations
+  Es/N0  -2.50 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.25 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.00 dB  FER 0.9909  errors   109  frames     110
+  Es/N0  -1.75 dB  FER 0.7698  errors   107  frames     139
+  Es/N0  -1.50 dB  FER 0.2764  errors   102  frames     369
+  Es/N0  -1.25 dB  FER 0.0351  errors   101  frames    2874
+  Es/N0  -1.00 dB  FER 0.0052  errors    26  frames    5009
+  Es/N0  -0.75 dB  FER 0.0004  errors     2  frames    5009
+# frame K 6044 (asked 6084, rate cost 0.029 dB) C 12168 rate 1/2: N_CW 7 L 1944 N_avbits 12168 N_shrt 760 N_punc 680 N_rep 0; sum-product flooding, 20 iterations
+  Es/N0  -2.50 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.25 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.00 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -1.75 dB  FER 0.8934  errors   109  frames     122
+  Es/N0  -1.50 dB  FER 0.4836  errors   103  frames     213
+  Es/N0  -1.25 dB  FER 0.1025  errors   100  frames     976
+  Es/N0  -1.00 dB  FER 0.0162  errors    81  frames    5009
+  Es/N0  -0.75 dB  FER 0.0024  errors    12  frames    5009
+# frame K 9848 (asked 9848, rate cost 0.000 dB) C 13134 rate 3/4: N_CW 7 L 1944 N_avbits 13132 N_shrt 358 N_punc 118 N_rep 0; sum-product flooding, 20 iterations
+  Es/N0   0.50 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   0.75 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   1.00 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   1.25 dB  FER 0.7622  errors   109  frames     143
+  Es/N0   1.50 dB  FER 0.1804  errors   101  frames     560
+  Es/N0   1.75 dB  FER 0.0245  errors   100  frames    4087
+  Es/N0   2.00 dB  FER 0.0036  errors    18  frames    5009
+  Es/N0   2.25 dB  FER 0.0002  errors     1  frames    5009
+# frame K 10746 (asked 10746, rate cost 0.000 dB) C 14328 rate 3/4: N_CW 8 L 1944 N_avbits 14328 N_shrt 918 N_punc 306 N_rep 0; sum-product flooding, 20 iterations
+  Es/N0   0.50 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   0.75 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   1.00 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   1.25 dB  FER 0.8154  errors   106  frames     130
+  Es/N0   1.50 dB  FER 0.3239  errors   103  frames     318
+  Es/N0   1.75 dB  FER 0.0370  errors   100  frames    2705
+  Es/N0   2.00 dB  FER 0.0036  errors    18  frames    5009
+  Es/N0   2.25 dB  FER 0.0016  errors     8  frames    5009
+# frame K 21168 (asked 21168, rate cost 0.000 dB) C 28224 rate 3/4: N_CW 15 L 1944 N_avbits 28224 N_shrt 702 N_punc 234 N_rep 0; sum-product flooding, 20 iterations
+  Es/N0   0.50 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   0.75 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   1.00 dB  FER 1.0000  errors   109  frames     109
+  Es/N0   1.25 dB  FER 0.9646  errors   109  frames     113
+  Es/N0   1.50 dB  FER 0.3783  errors   101  frames     267
+  Es/N0   1.75 dB  FER 0.0346  errors   100  frames    2887
+  Es/N0   2.00 dB  FER 0.0028  errors    14  frames    5009
+# frame K 2965 (asked 3042, rate cost 0.111 dB) C 6084 rate 1/2: N_CW 4 L 1944 N_avbits 6084 N_shrt 923 N_punc 769 N_rep 0; sum-product flooding, 20 iterations
+  Es/N0  -2.50 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.25 dB  FER 1.0000  errors   109  frames     109
+  Es/N0  -2.00 dB  FER 0.9732  errors   109  frames     112
+  Es/N0  -1.75 dB  FER 0.7810  errors   107  frames     137
+  Es/N0  -1.50 dB  FER 0.3846  errors   105  frames     273
+  Es/N0  -1.25 dB  FER 0.0869  errors   102  frames    1174
+  Es/N0  -1.00 dB  FER 0.0251  errors   100  frames    3979
+  Es/N0  -0.75 dB  FER 0.0036  errors    18  frames    5009
+  Es/N0  -0.50 dB  FER 0.0016  errors     8  frames    5009

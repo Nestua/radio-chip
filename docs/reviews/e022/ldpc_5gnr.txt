@@ -1,0 +1,37 @@
+# 5G NR: n10-p3 qpsk-1/2: K 2189 in 1 x (2189, 4378), C 4378; LDPC5GDecoder 20 it
+  Es/N0  -2.50 dB  FER 0.9950  errors   199  frames     200
+  Es/N0  -2.25 dB  FER 0.9300  errors   186  frames     200
+  Es/N0  -2.00 dB  FER 0.4833  errors   145  frames     300
+  Es/N0  -1.75 dB  FER 0.0831  errors   108  frames    1300
+  Es/N0  -1.50 dB  FER 0.0036  errors    18  frames    5000
+  Es/N0  -1.25 dB  FER 0.0002  errors     1  frames    5000
+# 5G NR: he10 qpsk-1/2: K 3042 in 1 x (3042, 6084), C 6084; LDPC5GDecoder 20 it
+  Es/N0  -2.50 dB  FER 1.0000  errors   100  frames     100
+  Es/N0  -2.25 dB  FER 0.9700  errors   194  frames     200
+  Es/N0  -2.00 dB  FER 0.5650  errors   113  frames     200
+  Es/N0  -1.75 dB  FER 0.0680  errors   102  frames    1500
+  Es/N0  -1.50 dB  FER 0.0016  errors     8  frames    5000
+# 5G NR: a20 qpsk-1/2: K 4704 in 1 x (4704, 9408), C 9408; LDPC5GDecoder 20 it
+  Es/N0  -2.50 dB  FER 1.0000  errors   100  frames     100
+  Es/N0  -2.25 dB  FER 0.9750  errors   195  frames     200
+  Es/N0  -2.00 dB  FER 0.3833  errors   115  frames     300
+  Es/N0  -1.75 dB  FER 0.0130  errors    65  frames    5000
+  Es/N0  -1.50 dB  FER 0.0002  errors     1  frames    5000
+# 5G NR: n10-p3 64qam-3/4: K 9848 in 2 x (4924, 6566), C 13134; LDPC5GDecoder 20 it
+  Es/N0   0.50 dB  FER 1.0000  errors   100  frames     100
+  Es/N0   0.75 dB  FER 1.0000  errors   100  frames     100
+  Es/N0   1.00 dB  FER 0.7950  errors   159  frames     200
+  Es/N0   1.25 dB  FER 0.0736  errors   103  frames    1400
+  Es/N0   1.50 dB  FER 0.0002  errors     1  frames    5000
+# 5G NR: n10-p2 64qam-3/4: K 10746 in 2 x (5373, 7164), C 14328; LDPC5GDecoder 20 it
+  Es/N0   0.50 dB  FER 1.0000  errors   100  frames     100
+  Es/N0   0.75 dB  FER 1.0000  errors   100  frames     100
+  Es/N0   1.00 dB  FER 0.7900  errors   158  frames     200
+  Es/N0   1.25 dB  FER 0.0606  errors   103  frames    1700
+  Es/N0   1.50 dB  FER 0.0002  errors     1  frames    5000
+# 5G NR: a20 64qam-3/4: K 21168 in 3 x (7056, 9408), C 28224; LDPC5GDecoder 20 it
+  Es/N0   0.50 dB  FER 1.0000  errors   100  frames     100
+  Es/N0   0.75 dB  FER 1.0000  errors   100  frames     100
+  Es/N0   1.00 dB  FER 0.8800  errors   176  frames     200
+  Es/N0   1.25 dB  FER 0.0558  errors   106  frames    1900
+  Es/N0   1.50 dB  FER 0.0002  errors     1  frames    5000
