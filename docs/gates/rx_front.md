@@ -6184,41 +6184,105 @@ dropped port as unused): 10 run, 9 fail.
 
 The founder's decision of 2026-12-14 (above) in the model and the RTL. The rule is the one
 measured by `rxfront rise`/`riseagc` (`joint_events`, `energy_rise_db`), on detector A's own
-input y (the DC blocker's output):
+input y (the DC blocker's output), with two additions the implementation found it needs:
 
 - **fire_A(n)**: the metric |C|/√(P₁P₂) ≥ θ over the window of L = 48 (unchanged).
 - **rise(n)**: the mean power of y(n−63) … y(n) at least ρ times that of the 128 samples ending
-  16 before them, y(n−207) … y(n−80); false until n ≥ 207 (both windows full); true when the
-  long window's power is 0.
-- **The run counter counts samples with fire_A and rise both**; an event at DET_RUN = 8, the
-  counter restarting after each event, on a sample without both, and on the acquisition's
-  clear — as today with fire_A alone.
+  16 before them, y(n−207) … y(n−80); true when that window's power is 0. **The samples
+  before the stream's first are taken as 0** (the measurement had noise from the first sample,
+  so it did not decide): a packet right after the receiver starts rises from silence; with
+  "false until both windows are full" every packet in the first 10 µs was lost
+  (`dc_blocker_start_up_settles_and_packets_near_the_stream_start_are_acquired`).
+- **The run counter counts samples with fire_A and (rise or the waiver)**; an event at
+  DET_RUN = 8, the counter restarting after each event, on a sample that does not count, and
+  on the acquisition's clear.
+- **The waiver** (`RISE_WAIVER` = SEARCH_OFFSET + SEARCH_LEN = 264): after an event the rise is
+  not asked for 263 samples, the search window the event opens or moves; the acquisition's
+  clear ends it. Without it, a strong packet behind the AGC failed: its first samples, before
+  the gain settles, are clipped and land in the reference window 80 samples later, the rise
+  then fails for up to 208 samples, the events that keep the search open stop, and the search
+  closed on the maximum a symbol early (`g1_agc`, 2 of 40 frames at 45 dB, 5 of 40 at 60 dB;
+  the same with θ 0.575 and run 4 plus the rise, so the rise alone). A first version waived
+  the rise while the LTF search was open; it is the same for an open search but asks the
+  detector for the search's state, a path back from the end of the front's pipeline, so the
+  waiver is the detector's own. Noise gives an event about once a second, so the measured
+  false-alarm rate stays the rule's.
 
-**Integer form** (`rx_front_fixed`, the RTL): S(n) = Σ |y|² over the 64, L(n) = Σ |y|² over the
-128 (Y_BITS = 13: |y|² < 2^25, S < 2^31, L < 2^32, exact). rise ⇔ 2^RHO_SHIFT·2·S ≥ RHO_NUM·L
-with RHO_NUM/2^RHO_SHIFT = 1623/1024 = 1.58496 (10^0.2 = 1.58489; 2.0002 dB; nearest at 10
-bits). θ² = THETA_NUM/2^16 = 11837/65536 = 0.180618 (θ = 0.424992; 0.425² = 0.180625, nearest).
-The float model takes θ = 0.425 and ρ = 10^0.2; G2 states where they may differ (a sample on
-the boundary).
+**Integer form** (`rx_front_fixed`, the RTL): S(n) = Σ |y|² over the 64, the reference
+S(n−80) + S(n−144) (Y_BITS = 13: |y|² < 2^25, S < 2^31, exact). rise ⇔ S·2^(RHO_SHIFT+1) ≥
+RHO_NUM·(S(n−80) + S(n−144)). Constants: **θ² = 11840/2^16** (θ 0.425046) and **ρ =
+1624/2^10** (2.0029 dB), the nearest at or above the decision with **5 set bits** each — every
+set bit is an operand of the RTL's comparison, and the threshold's sum was the front's least
+timing margin (silicon_probe.md, 2026-11-30); the nearest (11837, 9 bits; 1623, 7 bits) would
+take the threshold from 12 operands to 18. 4.6·10⁻⁵ in θ and 0.003 dB in ρ are far below the
+grids measured on (0.005, 0.5 dB). The float model takes θ = 0.425 and ρ = 10^0.2.
 
-**Where.** Float: `rx_front` (`AUTOCORR_THRESHOLD`, `AUTOCORR_RUN`, the rise beside the
-autocorrelation state). Integer: `DetFixed` and the run counter of `detector_trace_fixed` /
-`RxFrontFixed::push` step 1; `FixedRxConfig` gains `rho_num`, `rho_shift` (the doc's "θ² ≥
-0.575²" bound goes). RTL: a block `rise.sv` beside `det_a` in `rx_front.sv`: |y|² a sample, one
-power history of 208 (a `lib/` memory wrapper: three reads — n−64 leaving S, n−80 entering L,
-n−208 leaving L), the two running sums, the compare; `det_a`'s counter takes fire_A ∧ rise.
-Constants through `rx_front_rom_pkg` (`rvec`).
+**Where.** Float: `rx_front` (`AUTOCORR_THRESHOLD`, `AUTOCORR_RUN`, `RISE_*`, `RxConfig::rise`,
+`RiseState`, the waiver in `events` and `RxFront::push`). Integer: `DetFixed` (S, its history,
+the rise), the counter and waiver of `detector_a_trace_fixed` / `RxFrontFixed::push` step 1;
+`FixedRxConfig` gains `rho_num`, `rho_shift` (0: no check). RTL: in `det_a` (not a block of its
+own): S from the two terms P₂ adds and P₁ drops (stage 1), its memory of 256 (`ram_1w2r`, read
+in stage 1 for S(n−80) and S(n−144), masked to 0 before they exist), the comparison in stage
+4 (`sumge_alone`, one operand against ten), the waiver a down-counter that `clear` empties;
+a new output `rise`. Constants through `rx_front_rom_pkg` (`rvec`).
 
-**What moves.** Detection about 11 samples earlier on average (`rxfront rise`), so the
-acquisition's timing and every pinned front vector and hash change; the downstream PER
-reports are rerun (`rxper fixed`, `rxagc`) and recorded.
+**What it costs**, beyond the measured gain:
+- **A second packet at the power of the first within ≈ 10 µs is not detected** (it does not
+  rise): RIFS (2 µs, obsolete since 802.11-2016) is lost; after a 2.4 GHz SIFS (10 µs, 200
+  samples) the reference window holds a few samples of the first and the second rises
+  (`a_second_packet_needs_its_own_rise_or_a_gap`: RIFS 0 of 20, SIFS 20 of 20).
+- **A tone no longer holds the search open** before a packet: under a spur of the noise's
+  power at 4 dB SNR the float receiver acquired 386 of 400 with θ 0.425/run 8 and no rise,
+  368 with the rise and no waiver; with the waiver the gates' bound (≥ 360 placed) holds.
 
 **Gates.**
-- G1: the float model's events equal `rxfront`'s measured rule on the same samples (noise and
-  frames), and Pd/false alarms at the measured points (Pd 0.997 at 2 dB AWGN, events in noise
-  within the budget at margin 2) — the measurement is ours, so the independent reference stays
-  detection of the standard's Annex I.1 frame (`g1_annex_i1`), which must still pass.
-- G2: the integer detector's events equal the float's except on samples whose metric or rise
-  is within a rounding of the threshold; count them.
-- G3: `make -C hw det det_y det_ge latch front` bit-exact on regenerated vectors, plus a new
-  `make -C hw rise`; a mutant each.
+- G1: the float model's events equal the measured rule (with the waiver) written out from its
+  definition; the Annex I.1 frame (`g1_annex_i1`) is still detected.
+- G2: the integer detector's events equal the float's except in a stretch with a sample on
+  the edge; count them.
+- G3: `make -C hw` bit-exact on regenerated vectors; `det_y` with power steps and the waiver's
+  edges; a mutant each.
+
+## 2026-12-15 · gate · R0-08c: detector A with the rise and the waiver — G1, G2, G3
+
+Commands (rustc 1.100.0, Verilator 5.054): `cargo test --release --workspace` all pass;
+`cargo test --release -p radio-phy --test g1_rx_rise -- --nocapture` 6 passed; `make -C hw
+vectors` then `make -C hw` exit 0, every gate 0 mismatches. Test written first, failed to
+compile.
+
+- **G1** (`g1_rx_rise`): the default is the decision (θ 0.425, run 8, windows 64/16/128, ρ
+  10^0.2; integer 11840/2^16, 1624/2^10); on six streams of 24 packets at 0–6 dB with CFO, the
+  float model's events equal the rule written out (direct sums, the ratio in dB, the waiver):
+  1524 events, no sample on an edge; a steady short-training period at the noise's power
+  never fires, without the check it fires all along, a 3 dB step fires within 64 samples; RIFS
+  and SIFS as above; an acquisition under a steady tone ends the waiver: no search reopens
+  after it in 10 of 10 frames, float and integer acquiring at the same sample.
+- **G2**: detector A alone on the same 13-bit samples: 1524 events, 40 differ, every one in a
+  stretch with a sample within 10⁻³ of θ or 0.01 dB of ρ (an edge moves the counter's phase
+  for the rest of its stretch); bound 5 %. `rx_front_fixed::tests`: the rise against its
+  definition at full scale (sums to half their bounds, both sides, silence, ρ 0 off).
+- **The front's gates, rerun** (every existing test of `g1_rx_front`, `g2_rx_front`, `g1_agc`,
+  `g2_rx_decision`): what changed and why — `g2_rx_decision` runs with ρ 0 (it gates the
+  decisions' schedule; its tone scenes need a detector that fires under a steady tone);
+  `decision_latency_only_delays_the_result` runs without the rise (its scenes put a second
+  packet 0–40 samples after the first) and no longer asserts that some later acquisition under
+  a tone keeps its sample (with run 8 every one moves with the latency); `dc_offset_needs_the_
+  blocker` unchanged.
+- **G3**: `det` 18 943 samples, `det_y` 26 500 (power steps over the rise's range; two
+  segments chosen so that a waiver one sample shorter, and one longer, changes an event),
+  `det_ge` with THETA_NUM 11840 (equalities built from 11840 = 2^6·185), the latch, search,
+  decide, front and handoff chains: 0 mismatches. Scenes of `rvec` re-placed for the new
+  detector (the tone that opens a search at an acquisition, the burst lengths for ties and
+  zero energies, the tone placement for the latch's waits, the second of two frames 30
+  samples apart 6 dB stronger).
+
+**Mutants** (restored with `cp` and `touch`). RTL, 11 run, 11 fail: the rise's shift, the mask
+of S(n−80), the read address 79, the waiver not emptied by `clear`, the waiver one longer and
+one shorter, no waiver, S's subtraction always, a rise operand's bit. Model, 9 run, 9 fail:
+the reference window 16 samples late, no waiver after an event, the waiver left by an
+acquisition (float, integer), the ratio swapped, no rise in the integer and in the float
+receiver, no zero history (a first version of this mutant was equivalent: at the start the
+reference is 0 and the comparison holds anyway), and the ratio's numerator.
+
+Open: the PER reports that include the front (`rxper fixed` front cases, `rxagc`) are rerun on
+the build server after the merge and recorded.

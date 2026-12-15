@@ -276,3 +276,53 @@ fn a_second_packet_needs_its_own_rise_or_a_gap() {
     assert_eq!(rifs, 0);
     assert!(rifs_off >= 19 && sifs >= 19);
 }
+
+#[test]
+fn an_acquisition_ends_the_waiver() {
+    // A frame 3 dB over a steady tone of its own power: the frame rises, is acquired, and the
+    // acquisition ends the waiver; the tone alone keeps firing but does not rise, so no search
+    // opens after it — in the float and the integer receiver alike. (Without the rise check,
+    // or with the waiver left running, the tone reopens a search at once.)
+    use radio_phy::channel::add_tone;
+    use radio_phy::rx_front::RxFront;
+    use radio_phy::rx_front_fixed::{to_adc, RxFrontFixed, ADC_FULL_SCALE};
+    let mut rng = Rng::new(0x08c_e005);
+    let (mut acquired, mut reopened_f, mut reopened_i) = (0, 0, 0);
+    for _ in 0..10 {
+        let f = frame(&mut rng);
+        let p = mean_power(&f);
+        let mut x = vec![(0.0, 0.0); 600];
+        x.extend_from_slice(&f);
+        x.extend(vec![(0.0, 0.0); 2500]);
+        let x = add_tone(&x, p, 1.3e6, 20e6, 2.0 * PI * rng.uniform());
+        let x = awgn(&x, 25.0, p, &mut rng);
+        let adc = to_adc(&x, f64::from(ADC_FULL_SCALE) * 0.1 / (2.0 * p).sqrt());
+        let xf: Vec<C> = adc
+            .iter()
+            .map(|v| (f64::from(v.0), f64::from(v.1)))
+            .collect();
+        let mut rf = RxFront::new(RxConfig::new(20e6));
+        let mut ri = RxFrontFixed::new(RxConfig::new(20e6), FixedRxConfig::default());
+        let (mut af, mut ai) = (None, None);
+        for (n, (s, a)) in xf.iter().zip(&adc).enumerate() {
+            if rf.push(*s).is_some() {
+                af = Some(n);
+            }
+            if ri.push(*a).is_some() {
+                ai = Some(n);
+            }
+            // From well after the acquisition (its last search closed) to the end.
+            if af.is_some_and(|d| n > d) {
+                reopened_f += usize::from(rf.searching());
+            }
+            if ai.is_some_and(|d| n > d) {
+                reopened_i += usize::from(ri.searching());
+            }
+        }
+        assert_eq!(af, ai, "float and integer acquire at the same sample");
+        acquired += usize::from(af.is_some());
+    }
+    println!("{acquired} of 10 acquired; samples searching after: float {reopened_f}, integer {reopened_i}");
+    assert!(acquired >= 9);
+    assert_eq!((reopened_f, reopened_i), (0, 0));
+}
