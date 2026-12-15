@@ -1926,3 +1926,42 @@ window from the first chain (both), the whole-block traceback for the windowed o
 
 The PER of both receivers over 1, 2, 4 and 8 chains with the default words (`rxlink`) is
 measured on the build server and recorded next.
+
+## 2026-12-15 · G2 · R0-17: the default words over N chains lose nothing measurable in PER (`rxlink`)
+
+Command: `cargo run --release -p radio-tools --bin rxlink -- 400` (main ba3a28e, on the build
+server, 400 frames a point, about 3 h) → `reports/rx_link.txt`. 1000-octet frames, static
+TGn D drawn per chain, a link-wide clock offset uniform in ±40 ppm (the trackers started from
+it, the window known: `fft_start` 188), the phase of each transceiver walking 0.002 rad a
+sample, AWGN per chain against the frame's power; one gain for the link to −12 dBFS, a
+12-bit ADC; the float receiver (`decode_ppdu_transceivers`) and the integer one
+(`decode_ppdu_link`, the default words) decode the same samples, frame for frame.
+
+**10 % PER, per-chain SNR in dB, float / integer (loss, + is a loss):**
+
+| Link | 6 Mb/s | 24 Mb/s | 54 Mb/s |
+|---|---|---|---|
+| 1 chain | 8.06 / 8.06 (+0.00) | 16.97 / 16.97 (+0.00) | 26.59 / 26.62 (+0.03) |
+| 2 on 1 transceiver | 3.73 / 3.74 (+0.01) | 11.63 / 11.63 (+0.00) | 20.55 / 20.56 (+0.01) |
+| 2 on 2 | 5.45 / 5.41 (−0.04) | 11.76 / 11.76 (+0.00) | 20.80 / 20.82 (+0.02) |
+| 4 on 2 | 1.47 / 1.47 (+0.00) | 7.64 / 7.63 (−0.01) | 15.90 / 15.99 (+0.09) |
+| 8 on 4 | −0.89 / −0.89 (+0.00) | 4.79 / 4.80 (+0.01) | 12.20 / 12.26 (+0.06) |
+
+The worst cell is +0.09 dB (4 chains on 2 transceivers, 54 Mb/s), inside the 0.2 dB budget
+of the data path (2026-12-15 above). Both receivers see the same frames, so the loss is a
+paired figure, much tighter than either curve; 400 frames do not resolve a cell below about
+0.1 dB.
+
+What the figures say beyond the loss:
+
+- **The SNR is per chain**: N chains gather N times the energy, so the gain over one chain is
+  the array's 10·log₁₀N plus the diversity's. At 6 Mb/s two chains on one transceiver gain
+  4.3 dB over one, eight on four 9.0 dB.
+- **Two chains on two transceivers are 1.7 dB worse than on one at 6 Mb/s** (0.1 to 0.3 dB at
+  24 and 54): with the founder's common phase per transceiver (2026-12-14) each transceiver's
+  phase comes from its own chain's pilots alone, half the pilots of the one-transceiver case,
+  at low SNR the phase estimate is the weaker. This is the price of independent phase walks
+  that one shared phase could not follow (+11.55 dB, G1 2026-12-14); it falls as the SNR
+  rises.
+- **Not in it**: the front (rotator, DC removal, acquisition) — the window is known — and the
+  saturation counts the integer path reports. Not a whole-receiver loss.
