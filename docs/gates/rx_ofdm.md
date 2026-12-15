@@ -1947,8 +1947,8 @@ sample, AWGN per chain against the frame's power; one gain for the link to −12
 | 4 on 2 | 1.47 / 1.47 (+0.00) | 7.64 / 7.63 (−0.01) | 15.90 / 15.99 (+0.09) |
 | 8 on 4 | −0.89 / −0.89 (+0.00) | 4.79 / 4.80 (+0.01) | 12.20 / 12.26 (+0.06) |
 
-The worst cell is +0.09 dB (4 chains on 2 transceivers, 54 Mb/s), inside the 0.2 dB budget
-of the data path (2026-12-15 above). Both receivers see the same frames, so the loss is a
+The worst cell is +0.09 dB (4 chains on 2 transceivers, 54 Mb/s), inside the data path's
+0.2 dB budget (the single-chain entry above). Both receivers see the same frames, so the loss is a
 paired figure, much tighter than either curve; 400 frames do not resolve a cell below about
 0.1 dB.
 
@@ -1958,10 +1958,10 @@ What the figures say beyond the loss:
   the array's 10·log₁₀N plus the diversity's. At 6 Mb/s two chains on one transceiver gain
   4.3 dB over one, eight on four 9.0 dB.
 - **Two chains on two transceivers are 1.7 dB worse than on one at 6 Mb/s** (0.1 to 0.3 dB at
-  24 and 54): with the founder's common phase per transceiver (2026-12-14) each transceiver's
-  phase comes from its own chain's pilots alone, half the pilots of the one-transceiver case,
-  at low SNR the phase estimate is the weaker. This is the price of independent phase walks
-  that one shared phase could not follow (+11.55 dB, G1 2026-12-14); it falls as the SNR
-  rises.
+  24 and 54). The likely reason, not yet isolated: with the founder's common phase per
+  transceiver (2026-12-14) each transceiver's phase comes from its own chain's pilots alone,
+  half the pilot energy of the one-transceiver case, and at low SNR that estimate is the
+  weaker. It is the price of following independent phase walks, which one shared phase
+  cannot (+11.55 dB, G1 2026-12-14), and it shrinks as the SNR rises.
 - **Not in it**: the front (rotator, DC removal, acquisition) — the window is known — and the
   saturation counts the integer path reports. Not a whole-receiver loss.
