@@ -679,6 +679,18 @@ pub struct DetectorATrace {
 /// a window). The components of y are taken as [`Y_BITS`]-bit values; the caller keeps
 /// them in range. Empty for an invalid configuration.
 pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> Vec<DetectorATrace> {
+    detector_a_trace_waiver(y, cfg, fx, RISE_WAIVER)
+}
+
+/// [`detector_a_trace_fixed`] with the rise waived for `waiver` samples after an event in
+/// place of `rx_front::RISE_WAIVER`: for choosing gate vectors on which the waiver's length
+/// decides an event (`rvec det_y`). Empty for an invalid configuration.
+pub fn detector_a_trace_waiver(
+    y: &[IQ],
+    cfg: &RxConfig,
+    fx: &FixedRxConfig,
+    waiver: usize,
+) -> Vec<DetectorATrace> {
     if !fx.is_valid() {
         return Vec::new();
     }
@@ -696,7 +708,7 @@ pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> V
                 if count >= run {
                     event = true;
                     count = 0;
-                    waive_until = n + RISE_WAIVER;
+                    waive_until = n + waiver;
                 }
             } else {
                 count = 0;

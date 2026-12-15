@@ -33,14 +33,14 @@ use radio_phy::ppdu::{build_ppdu, frame_hash, Rate};
 use radio_phy::rx_decision::{run_schedule, DecisionTiming};
 use radio_phy::rx_front::{
     backoff_samples, RxConfig, AUTOCORR_LEN, COARSE_LEN, DECISION_LATENCY, FINE_GUARD, FINE_LEN,
-    GI2_LEN, GI_LEN, HISTORY, LATCH_LAG, LTF_SYMBOL_LEN, PAIR_LEN, RISE_GAP, RISE_LONG,
-    RISE_SHORT, RISE_WAIVER, SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
+    GI2_LEN, GI_LEN, HISTORY, LATCH_LAG, LTF_SYMBOL_LEN, PAIR_LEN, RISE_GAP, RISE_LONG, RISE_SHORT,
+    RISE_WAIVER, SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
 };
 use radio_phy::rx_front_fixed::{
-    cordic_angle, cordic_table, detector_a_trace_fixed, detector_trace_fixed, latest_start,
-    ltf_corr, ltf_taps, nco_mix, nco_table, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat,
-    HandoffConfig, HandoffEnd, RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict,
-    ADC_FULL_SCALE, IQ, Y_BITS,
+    cordic_angle, cordic_table, detector_a_trace_fixed, detector_a_trace_waiver,
+    detector_trace_fixed, latest_start, ltf_corr, ltf_taps, nco_mix, nco_table, to_adc,
+    FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, HandoffEnd, RxFrontFixed,
+    RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, Y_BITS,
 };
 use radio_phy::rx_handoff::{dc_offset_of_sums, run_handoff, HandoffReader, HandoffTiming};
 use radio_phy::rx_ofdm_fixed::{fft64_twiddles, fft64_window_fixed, FixedOfdmConfig};
@@ -992,6 +992,45 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
         })
         .collect();
     add(det_y_segment(out, "power_steps", &steps, false)?);
+    // The waiver's edges: bursts of a period open it, between them the period at a steady
+    // level under noise that holds the metric near the threshold, so that short runs of fires
+    // come and go with no rise; for each edge a seed on which a waiver one sample shorter
+    // (and one for which one sample longer) changes an event.
+    let rx = RxConfig::new(20e6);
+    let waiver_scene = |k: u64| -> Vec<(i64, i64)> {
+        let mut r = XorShift32(0xDE7_1000 + k as u32);
+        let mut coin = || i64::from(r.next_bit()) * 2 - 1;
+        let period: Vec<(i64, i64)> = (0..16).map(|_| (600 * coin(), 600 * coin())).collect();
+        (0..4000)
+            .map(|n| {
+                let (a, b) = period[n % 16];
+                let g = if n % 800 >= 300 && n % 800 < 400 {
+                    3
+                } else {
+                    1
+                };
+                // |y| ≤ 3·600 + 6·300 < 4096: inside the 13 bits.
+                let mut jitter = || (0..6).map(|_| coin()).sum::<i64>() * 300;
+                (g * a + jitter(), g * b + jitter())
+            })
+            .collect()
+    };
+    let events_with = |y: &[(i64, i64)], w: usize| -> Vec<bool> {
+        detector_a_trace_waiver(y, &rx, &fx, w)
+            .iter()
+            .map(|t| t.event)
+            .collect()
+    };
+    for (label, other) in [
+        ("waiver_shorter_edge", RISE_WAIVER - 1),
+        ("waiver_longer_edge", RISE_WAIVER + 1),
+    ] {
+        let y = (0..4000u64)
+            .map(&waiver_scene)
+            .find(|y| events_with(y, RISE_WAIVER) != events_with(y, other))
+            .ok_or_else(|| io::Error::other(format!("det_y: no seed for {label}")))?;
+        add(det_y_segment(out, label, &y, false)?);
+    }
     if total[0] < 1000
         || total[1] < 1000
         || total[2] < 1000
@@ -3649,7 +3688,11 @@ fn handoff_scene_stepped(
     let mut x = vec![(0.0, 0.0); lead];
     let mut p = 1.0;
     for (k, &n) in octets.iter().enumerate() {
-        let a = if k == 0 { 1.0 } else { 10f64.powf(step_db / 20.0) };
+        let a = if k == 0 {
+            1.0
+        } else {
+            10f64.powf(step_db / 20.0)
+        };
         let f: Vec<(f64, f64)> = build_ppdu(&vec![0xa7; n], Rate::R6, 0x5d, &cfg)
             .map_err(io::Error::other)?
             .iter()
