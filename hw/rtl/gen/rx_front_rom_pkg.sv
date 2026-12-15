@@ -9,7 +9,7 @@ package rx_front_rom_pkg;
     localparam int TAP_BITS  = 8;
     localparam int CORR_BITS = 20;
     localparam int Y_BITS    = 13;
-    localparam int CORDIC_IN_BITS = 34;
+    localparam int CORDIC_IN_BITS = 37;
     localparam int CORDIC_ITERS   = 16;
     localparam int CORDIC_BITS    = 18;
     localparam int ANGLE_BITS     = 16;

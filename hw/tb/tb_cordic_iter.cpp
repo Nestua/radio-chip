@@ -21,7 +21,7 @@
 
 namespace {
 
-constexpr int kInBits = 34;
+constexpr int kInBits = 37;
 constexpr int kAngleBits = 16;
 constexpr long kLatency = 17;
 

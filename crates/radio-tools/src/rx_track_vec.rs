@@ -16,7 +16,7 @@ const P: u32 = 22;
 /// The last symbol index of any frame (SIGNAL 0, DATA k at k + 1; 1366 data symbols at most).
 const LAST_SYMBOL: usize = 1366;
 /// The CORDIC's input width (`rx_front_rom_pkg::CORDIC_IN_BITS`).
-const CORDIC_IN_BITS: u32 = 34;
+const CORDIC_IN_BITS: u32 = 37;
 /// The fit's quotient bits and the registers that follow from them (G0,
 /// `tests/g0_rx_track.rs`, `the_fit_never_saturates`).
 const FIT_QBITS: u32 = 26;
