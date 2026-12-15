@@ -691,6 +691,49 @@ Not computed: the divergence factor (the convex ground spreads the reflected ray
 its amplitude at long range) — when the flight path of R0-15 needs the 10 km end, `two_ray`
 takes the spherical geometry and the divergence factor then.
 
+## 2026-12-15 · G1 · R0-07d: the two rays joined to the taps along a flight
+
+The G0's remaining join: the two rays summed into the first tap's line of sight at each
+position along a flight. `air_ground::Flight` (a straight flight at constant velocity: horizontal
+distance and height at t = 0, radial and vertical speed) and `flight_los_gains`, one gain a
+sample: g(t) = (d(0)/d(t))·e^(−j2πf(d(t) − d(0))/c)·(1 + ρ(t)), ρ `two_ray`'s reflected ray at
+the position of t; normalised to the direct ray at t = 0, so the start's large-scale loss stays
+`path_loss_db`'s. `Multipath::with_los` puts it on the first tap's line of sight in place of
+e^(j2π·f_LOS·t) (the random phase θ and the √(K/(K+1)) share kept; `Multipath::new` unchanged).
+The Doppler is not a parameter any more: it is the phase rate of the moving geometry.
+
+Command: `cargo test -p radio-phy --test g1_air_ground` (16 tests, 5 new), on `r0-07d-flight`.
+References we did not write, transcribed in the test:
+- **The free-space ray** (Goldsmith §3.2.1, Rappaport §5.2): phase rate f_D = −(f/c)·(v · û),
+  û the unit vector from the ground antenna to the drone, and amplitude 1/d. Over a
+  reflection-free ground (air itself, ε_r = 1, σ = 0: Γ = 0): four flights at 5.8 GHz, outbound,
+  inbound, climbing, descending; the phase rate over 50 samples at 20 kHz at the start, the
+  middle and the end, within 10⁻³ of f_D (measured at the window's middle); the amplitude
+  d(0)/d(t) within 10⁻¹² on a climbing flight, g(0) = 1.
+- **The two-ray nulls** (Goldsmith §2.4): over a perfectly conducting ground (σ = 10¹² S/m)
+  with horizontal polarisation (Γ = −1), the nulls fall where the excess path is a whole
+  number of wavelengths, d_n ≈ 2·h_G·h_D/(n·λ). h_G 3 m, h_D 30 m, 2.4 GHz, outbound from 400
+  to 1600 m at 20 m/s: three nulls, at 480, 720 and 1440 m within 1 %, and the factor's peak
+  (the two rays in phase) 2 within 1 %.
+- **Refusals**: a flight that reaches the mast (d = 0) or descends to the ground antenna's
+  height inside the run, and a carrier of 0, are errors.
+- **The join**: with K infinite on tap 0 (`taps_with`), tap 0's gain is √P·e^(jθ)·g[n] to
+  10⁻¹²; with K = 20 dB and a static scattered part, gain(n) − gain(0) is
+  √(K/(K+1))·(g[n] − g[0]) in magnitude to 10⁻¹²; a path shorter than the run holds its last
+  gain.
+
+**Mutants** (`cp` and `touch` to restore): 12 run, 12 fail — the Doppler's sign, the 1/d
+dropped and inverted, the reflected ray subtracted, the radial and the vertical speed ignored,
+the time scale, the reflection frozen at the start, the path's end unchecked, the path ignored
+by `with_los`, the first gain held instead of the last, the line of sight's √(K/(K+1)) share
+dropped. The last two passed the first round; the hold and finite-K checks were added for them.
+
+**Still not done.** The flight is straight and at constant velocity (a turn or a hover is a
+later `Flight`, when a report needs one); the large-scale loss and the LOS probability are not
+updated along it (over a frame's seconds they move by tenths of a dB); the curved Earth at
+10 km (the note above: 22–24° of reflected phase) and K(θ) (the founder's decision below:
+a parameter) as before.
+
 ## 2026-12-14 · decision · the founder on the air-to-ground K-factor (R0-07d)
 
 The founder (2026-12-14): **TR 36.777's constant K (20 dB LOS, 10 dB NLOS) stays the default;

@@ -512,3 +512,217 @@ fn flat_earth_against_the_curved_earth() {
         }
     }
 }
+
+// ---- Along a flight path (R0-07d's join of the two rays to the taps) ----
+//
+// References: the free-space ray's phase −2π·f·d(t)/c and amplitude 1/d(t), whose rate is the
+// Doppler shift f_D = −(f/c)·(v · unit vector from the ground antenna to the drone) (Goldsmith
+// §3.2.1, Rappaport §5.2); and the two-ray pattern's nulls over a perfectly conducting ground
+// with horizontal polarisation (Γ = −1), where the excess path is a whole number of wavelengths,
+// 2·h_G·h_D/d_n ≈ n·λ (Goldsmith §2.4), i.e. d_n ≈ 2·h_G·h_D/(n·λ). The reflection-free ground
+// is air itself (ε_r = 1, σ = 0: Γ = 0 at every angle).
+
+use radio_phy::air_ground::{flight_los_gains, Flight};
+
+const AIR: Ground = Ground {
+    eps_r: 1.0,
+    sigma_s_per_m: 0.0,
+};
+const PEC: Ground = Ground {
+    eps_r: 1.0,
+    sigma_s_per_m: 1.0e12,
+};
+
+fn arg(a: (f64, f64)) -> f64 {
+    a.1.atan2(a.0)
+}
+
+fn mag(a: (f64, f64)) -> f64 {
+    a.0.hypot(a.1)
+}
+
+/// Mean phase rate (Hz) of a gain sequence between samples a and b, unwrapped.
+fn phase_rate_hz(g: &[(f64, f64)], a: usize, b: usize, fs: f64) -> f64 {
+    let mut acc = 0.0;
+    for n in a..b {
+        let p = (
+            g[n + 1].0 * g[n].0 + g[n + 1].1 * g[n].1,
+            g[n + 1].1 * g[n].0 - g[n + 1].0 * g[n].1,
+        );
+        acc += arg(p);
+    }
+    acc / (2.0 * PI * (b - a) as f64 / fs)
+}
+
+#[test]
+fn flight_doppler_follows_the_radial_speed() {
+    // Outbound and climbing, no reflection: the phase rate at each instant is the Doppler of the
+    // velocity projected on the line of sight.
+    let (fc, fs, hg): (f64, f64, f64) = (5.8e9, 20_000.0, 3.0);
+    for &(d0, h0, vr, vz) in &[
+        (500.0f64, 100.0f64, 20.0f64, 0.0f64),
+        (500.0, 100.0, -15.0, 0.0),
+        (300.0, 50.0, 10.0, 5.0),
+        (1000.0, 120.0, 0.0, -4.0),
+    ] {
+        let f = Flight {
+            d_2d_m: d0,
+            h_d_m: h0,
+            v_radial_mps: vr,
+            v_vertical_mps: vz,
+        };
+        let g = flight_los_gains(f, hg, fc, AIR, Polarisation::Vertical, 40_000, fs).unwrap();
+        for &n in &[0usize, 20_000, 39_000] {
+            let t = (n as f64 + 25.0) / fs;
+            let (d, h) = (d0 + vr * t, h0 + vz * t);
+            let d3 = (d * d + (h - hg).powi(2)).sqrt();
+            let want = -(fc / C) * (vr * d + vz * (h - hg)) / d3;
+            let got = phase_rate_hz(&g, n, n + 50, fs);
+            assert!(
+                (got - want).abs() < 1e-3 * want.abs().max(1.0),
+                "{d0} {h0} {vr} {vz} n {n}: {got} Hz, want {want}"
+            );
+        }
+    }
+}
+
+#[test]
+fn flight_amplitude_is_free_space_relative_to_the_start() {
+    let (fc, fs, hg): (f64, f64, f64) = (2.4e9, 100.0, 3.0);
+    let f = Flight {
+        d_2d_m: 200.0,
+        h_d_m: 60.0,
+        v_radial_mps: 20.0,
+        v_vertical_mps: 2.0,
+    };
+    let g = flight_los_gains(f, hg, fc, AIR, Polarisation::Horizontal, 3000, fs).unwrap();
+    let d3 = |t: f64| ((200.0 + 20.0 * t).powi(2) + (57.0 + 2.0 * t).powi(2)).sqrt();
+    for n in [0usize, 1000, 2999] {
+        let want = d3(0.0) / d3(n as f64 / fs);
+        assert!(
+            (mag(g[n]) - want).abs() < 1e-12,
+            "n {n}: {} want {want}",
+            mag(g[n])
+        );
+    }
+    assert!((g[0].0 - 1.0).abs() < 1e-12 && g[0].1.abs() < 1e-12);
+}
+
+#[test]
+fn flight_two_ray_nulls_where_the_excess_path_is_whole_wavelengths() {
+    // h_G 3 m, h_D 30 m, 2.4 GHz: d_n = 2·3·30/(n·0.125) = 1440/n m. Outbound from 400 to 1600 m
+    // at 20 m/s; the nulls of |g|·d/d0 (the two-ray factor) at n = 1, 2, 3.
+    let (fc, fs, hg, hd): (f64, f64, f64, f64) = (2.4e9, 1000.0, 3.0, 30.0);
+    let lam = C / fc;
+    let f = Flight {
+        d_2d_m: 400.0,
+        h_d_m: hd,
+        v_radial_mps: 20.0,
+        v_vertical_mps: 0.0,
+    };
+    let len = 60_000;
+    let g = flight_los_gains(f, hg, fc, PEC, Polarisation::Horizontal, len, fs).unwrap();
+    let d0 = (400.0f64.powi(2) + (hd - hg).powi(2)).sqrt();
+    let factor: Vec<f64> = (0..len)
+        .map(|n| {
+            let d = 400.0 + 20.0 * n as f64 / fs;
+            mag(g[n]) * (d * d + (hd - hg).powi(2)).sqrt() / d0
+        })
+        .collect();
+    let mut nulls = vec![];
+    for n in 1..len - 1 {
+        if factor[n] < factor[n - 1] && factor[n] <= factor[n + 1] && factor[n] < 0.1 {
+            nulls.push(400.0 + 20.0 * n as f64 / fs);
+        }
+    }
+    let want: Vec<f64> = (1..=3)
+        .rev()
+        .map(|k| 2.0 * hg * hd / (k as f64 * lam))
+        .collect();
+    assert_eq!(nulls.len(), 3, "nulls at {nulls:?}, want {want:?}");
+    for (got, w) in nulls.iter().zip(&want) {
+        assert!((got - w).abs() < 0.01 * w, "null at {got} m, want {w}");
+    }
+    // Between nulls the two rays add: the factor reaches 2 (6 dB) within 1 %.
+    let peak = factor.iter().cloned().fold(0.0, f64::max);
+    assert!((peak - 2.0).abs() < 0.02, "peak {peak}");
+}
+
+#[test]
+fn flight_refuses_a_path_through_the_ground_or_the_mast() {
+    let base = Flight {
+        d_2d_m: 100.0,
+        h_d_m: 50.0,
+        v_radial_mps: -20.0,
+        v_vertical_mps: 0.0,
+    };
+    // Inbound for 10 s at 20 m/s: reaches the mast (d = 0) at 5 s.
+    assert!(flight_los_gains(base, 3.0, 2.4e9, AIR, Polarisation::Vertical, 1000, 100.0).is_err());
+    let down = Flight {
+        v_radial_mps: 0.0,
+        v_vertical_mps: -10.0,
+        ..base
+    };
+    assert!(flight_los_gains(down, 3.0, 2.4e9, AIR, Polarisation::Vertical, 1000, 100.0).is_err());
+    assert!(flight_los_gains(base, 3.0, 2.4e9, AIR, Polarisation::Vertical, 100, 100.0).is_ok());
+    assert!(flight_los_gains(base, 3.0, 0.0, AIR, Polarisation::Vertical, 100, 100.0).is_err());
+}
+
+#[test]
+fn multipath_carries_the_flight_on_its_line_of_sight_tap() {
+    // The taps with K infinite on tap 0 and the flight's gains on its line of sight: tap 0's
+    // gain is the flight's, up to one constant phase.
+    let (fc, fs) = (5.8e9, 20e6);
+    let f = Flight {
+        d_2d_m: 800.0,
+        h_d_m: 100.0,
+        v_radial_mps: 25.0,
+        v_vertical_mps: 0.0,
+    };
+    let los = flight_los_gains(f, 3.0, fc, PEC, Polarisation::Vertical, 4000, fs).unwrap();
+    let t = taps_with(20.0, 10e-9, 0.0).unwrap();
+    let mut rng = Rng::new(7);
+    let m = Multipath::with_los(t, &los, Doppler::Static, 4000, fs, &mut rng);
+    let p0 = taps_with(20.0, 10e-9, 0.0).unwrap()[0].power.sqrt();
+    let rot = {
+        let g = m.gain(0, 0);
+        (
+            (g.0 * los[0].0 + g.1 * los[0].1),
+            (g.1 * los[0].0 - g.0 * los[0].1),
+        )
+    };
+    let rot = (rot.0 / mag(rot), rot.1 / mag(rot));
+    for n in [0usize, 1999, 3999] {
+        let w = (
+            p0 * (los[n].0 * rot.0 - los[n].1 * rot.1),
+            p0 * (los[n].0 * rot.1 + los[n].1 * rot.0),
+        );
+        let g = m.gain(0, n);
+        assert!(
+            (g.0 - w.0).abs() < 1e-12 && (g.1 - w.1).abs() < 1e-12,
+            "n {n}"
+        );
+    }
+    // A shorter path holds its last gain.
+    let mut rng = Rng::new(7);
+    let t = taps_with(20.0, 10e-9, 0.0).unwrap();
+    let short = Multipath::with_los(t, &los[..2000], Doppler::Static, 4000, fs, &mut rng);
+    assert_eq!(short.gain(0, 3999), m.gain(0, 1999));
+    // With a finite K (20 dB) the path carries the line of sight's share √(K/(K+1)): with a
+    // static scattered part, gain(n) − gain(0) = √P·√(K/(K+1))·e^(jθ)·(los[n] − los[0]).
+    let k = 100.0;
+    let tap = radio_phy::channel::Tap {
+        delay_s: 0.0,
+        power: 1.0,
+        k_factor: k,
+        los_doppler_hz: 0.0,
+    };
+    let mut rng = Rng::new(9);
+    let m = Multipath::with_los(vec![tap], &los, Doppler::Static, 4000, fs, &mut rng);
+    for n in [1999usize, 3999] {
+        let (a, b) = (m.gain(0, n), m.gain(0, 0));
+        let got = mag((a.0 - b.0, a.1 - b.1));
+        let want = (k / (k + 1.0)).sqrt() * mag((los[n].0 - los[0].0, los[n].1 - los[0].1));
+        assert!((got - want).abs() < 1e-12, "n {n}: {got} want {want}");
+    }
+}
