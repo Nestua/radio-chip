@@ -770,6 +770,26 @@ impl FixedTracking {
         track_fixed(std::slice::from_ref(p), c, i, self, fx, &t);
         Some(self.theta)
     }
+
+    /// [`Self::step`] over a link's T transceivers (R0-17): `p[t]` transceiver t's pilots
+    /// ([`link_symbol_pilots`]), each pair product summed over the transceivers before its
+    /// angle, `c` the link's constants ([`link_tracker_constants`]). What the tracker block over
+    /// T pilot sets computes (`docs/gates/rx_track.md`, G0 2026-12-15). One set is
+    /// [`Self::step`]. `None` for unusable widths or no pilots.
+    pub fn step_link(
+        &mut self,
+        p: &[[IQ; 4]],
+        c: &TrackerConstants,
+        i: usize,
+        fx: &FixedOfdmConfig,
+    ) -> Option<i64> {
+        let t = tables(fx)?;
+        if p.is_empty() {
+            return None;
+        }
+        track_fixed(p, c, i, self, fx, &t);
+        Some(self.theta)
+    }
 }
 
 /// `v` wrapped to a `bits`-wide two's-complement word.

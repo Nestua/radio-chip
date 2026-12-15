@@ -293,6 +293,63 @@ pub fn vectors(out: &mut impl Write) -> io::Result<()> {
     Ok(())
 }
 
+/// `rvec rx_track_n`: the tracker over T = 2 … 6 pilot sets (R0-17, `docs/gates/rx_track.md`
+/// G0 2026-12-15), from `FixedTracking::step_link` with the packet's constants given (the
+/// channel block's quotients for T > 1 are gate 3b). The packets are `rvec rx_track`'s kinds;
+/// each transceiver's pilots drawn alone (its own common phase, its own noise), the wild ones
+/// at the rails so that the pair sums reach 37 bits. `P <T> <cfo word> <ratio> <outer> <inner>
+/// <variance> <symbols>`, then per symbol `S <T × pilots -21 -7 7 21, re im> <theta> <delta>
+/// <shift>`.
+pub fn vectors_n(out: &mut impl Write) -> io::Result<()> {
+    let fx = FixedOfdmConfig::default();
+    writeln!(
+        out,
+        "# rvec rx_track_n — generated, do not edit. Regenerate: make -C hw vectors\n\
+         # radio_phy::rx_ofdm_fixed::FixedTracking::{{from_cfo_word, unknown, step_link, move_window}}, \
+         FixedOfdmConfig::default().\n\
+         # P <T> <cfo word> <ratio> <outer> <inner> <variance> <symbols>\n\
+         # S <T x pilots -21 -7 7 21, re im> <theta> <delta> <shift> (SIGNAL first: its theta is the start's)"
+    )?;
+    let mut rng = Rng::new(0x7_2ac6);
+    let mut all = packets(&mut rng, &fx);
+    // Fewer and shorter than rvec rx_track's: each is run for T = 2 … 6 in turn.
+    all.retain(|pk| pk.symbols <= 400);
+    for (k, pk) in all.iter().enumerate().filter(|(k, _)| k % 2 == 0) {
+        let n_tx = 2 + k / 2 % 5;
+        writeln!(
+            out,
+            "P {} {} {} {} {} {} {}",
+            n_tx, pk.cfo, pk.ratio, pk.c.outer, pk.c.inner, pk.c.variance, pk.symbols
+        )?;
+        let mut tr = if pk.ratio == 0 {
+            FixedTracking::unknown(&fx)
+        } else {
+            FixedTracking::from_cfo_word(pk.cfo, pk.ratio, &fx)
+        };
+        for i in 0..pk.symbols {
+            let tau = 7.0 + 5.0 * i as f64;
+            let slope = pk.rate * tau / 1024.0 + (tr.shift as f64) * 65536.0;
+            let p: Vec<[IQ; 4]> = (0..n_tx).map(|_| pilots(&mut rng, pk, slope)).collect();
+            let theta = tr.step_link(&p, &pk.c, i, &fx).ok_or_else(bad)?;
+            tr.move_window(&fx);
+            let ps: Vec<String> = p
+                .iter()
+                .flatten()
+                .map(|v| format!("{} {}", v.0, v.1))
+                .collect();
+            writeln!(
+                out,
+                "S {} {} {} {}",
+                ps.join(" "),
+                theta,
+                tr.delta,
+                tr.shift
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// `rx_track_pkg`: the prior's two weights and the widths G0 fixed.
 pub fn package(out: &mut impl Write) -> io::Result<()> {
     let fx = FixedOfdmConfig::default();
