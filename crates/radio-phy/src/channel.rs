@@ -1161,10 +1161,38 @@ impl Multipath {
         sample_rate_hz: f64,
         rng: &mut Rng,
     ) -> Self {
+        Self::build(taps, None, doppler, len, sample_rate_hz, rng)
+    }
+
+    /// As [`Multipath::new`], with the first tap's line of sight following `los` (one gain per
+    /// sample, the last held past its end) in place of e^(j2π·f_LOS·t): R0-07d's two rays along
+    /// a flight, [`crate::air_ground::flight_los_gains`]. The random phase θ still multiplies
+    /// it; the first tap's `los_doppler_hz` is then unused.
+    pub fn with_los(
+        taps: Vec<Tap>,
+        los: &[Sample],
+        doppler: Doppler,
+        len: usize,
+        sample_rate_hz: f64,
+        rng: &mut Rng,
+    ) -> Self {
+        Self::build(taps, Some(los), doppler, len, sample_rate_hz, rng)
+    }
+
+    fn build(
+        taps: Vec<Tap>,
+        los0: Option<&[Sample]>,
+        doppler: Doppler,
+        len: usize,
+        sample_rate_hz: f64,
+        rng: &mut Rng,
+    ) -> Self {
         let len = len.max(1);
         let gains = taps
             .iter()
-            .map(|t| {
+            .enumerate()
+            .map(|(i, t)| {
+                let path = if i == 0 { los0 } else { None };
                 let k = t.k_factor.max(0.0);
                 // K infinite is the line of sight alone (R0-07d's first tap); K/(K+1) would be NaN.
                 let (los_amp, nlos_amp) = if k.is_infinite() {
@@ -1179,10 +1207,13 @@ impl Multipath {
                     .iter()
                     .enumerate()
                     .map(|(n, s)| {
-                        let los = rotate(
-                            (los_amp, 0.0),
-                            theta + 2.0 * PI * t.los_doppler_hz * n as f64 / sample_rate_hz,
-                        );
+                        let los = match path.and_then(|p| p.get(n).or(p.last())) {
+                            Some(&g) => rotate((los_amp * g.0, los_amp * g.1), theta),
+                            None => rotate(
+                                (los_amp, 0.0),
+                                theta + 2.0 * PI * t.los_doppler_hz * n as f64 / sample_rate_hz,
+                            ),
+                        };
                         (
                             amp * (los.0 + nlos_amp * s.0),
                             amp * (los.1 + nlos_amp * s.1),

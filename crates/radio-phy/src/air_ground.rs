@@ -250,6 +250,80 @@ pub fn two_ray(
     }
 }
 
+/// A straight flight at constant velocity, relative to the ground antenna: at t = 0 the drone
+/// is `d_2d_m` away horizontally at height `h_d_m`, and moves `v_radial_mps` away from the
+/// antenna (negative: towards it) and `v_vertical_mps` up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flight {
+    /// Horizontal distance at t = 0, m.
+    pub d_2d_m: f64,
+    /// Drone height at t = 0, m.
+    pub h_d_m: f64,
+    /// Horizontal speed away from the ground antenna, m/s.
+    pub v_radial_mps: f64,
+    /// Vertical speed, m/s.
+    pub v_vertical_mps: f64,
+}
+
+/// The line of sight along a flight (the G0 of 2026-12-14: the two rays summed into the first
+/// tap's line of sight at each position), one gain per sample at `fs_hz`:
+/// g(t) = (d(0)/d(t)) · e^(−j2π f (d(t) − d(0))/c) · (1 + ρ(t)), with d the direct path and ρ
+/// [`two_ray`]'s reflected ray at the position of time t. Normalised to the direct ray at
+/// t = 0 (the large-scale loss of the start is [`path_loss_db`]'s); its phase rate is the
+/// Doppler shift of the velocity on the line of sight. For [`crate::channel::Multipath::with_los`].
+/// Refuses a carrier, sample rate or ground antenna height that is not positive and finite,
+/// and a flight whose horizontal distance or height leaves (0, ∞) or whose height falls under
+/// the ground antenna's during the `len` samples.
+pub fn flight_los_gains(
+    f: Flight,
+    h_g_m: f64,
+    fc_hz: f64,
+    g: Ground,
+    p: Polarisation,
+    len: usize,
+    fs_hz: f64,
+) -> Result<Vec<Sample>, OutOfRange> {
+    for (what, v) in [
+        ("carrier", fc_hz),
+        ("sample rate", fs_hz),
+        ("ground antenna height", h_g_m),
+    ] {
+        if !(v.is_finite() && v > 0.0) {
+            return Err(OutOfRange { what, value: v });
+        }
+    }
+    let end = len.saturating_sub(1) as f64 / fs_hz;
+    for (what, x0, v) in [
+        ("horizontal distance", f.d_2d_m, f.v_radial_mps),
+        ("drone height", f.h_d_m - h_g_m, f.v_vertical_mps),
+    ] {
+        // Both ends inside, so the straight line is (the motion is linear).
+        let x1 = x0 + v * end;
+        if !(x0.is_finite() && v.is_finite() && x0 > 0.0 && x1 > 0.0) {
+            return Err(OutOfRange {
+                what,
+                value: x0.min(x1),
+            });
+        }
+    }
+    let direct = |d: f64, h: f64| (d * d + (h - h_g_m).powi(2)).sqrt();
+    let r0 = direct(f.d_2d_m, f.h_d_m);
+    Ok((0..len)
+        .map(|n| {
+            let t = n as f64 / fs_hz;
+            let (d, h) = (
+                f.d_2d_m + f.v_radial_mps * t,
+                f.h_d_m + f.v_vertical_mps * t,
+            );
+            let r = direct(d, h);
+            let rho = two_ray(h_g_m, h, d, fc_hz, g, p).reflected;
+            let ph = -2.0 * PI * fc_hz * (r - r0) / C_MPS;
+            let a = r0 / r;
+            cmul((a * ph.cos(), a * ph.sin()), (1.0 + rho.0, rho.1))
+        })
+        .collect())
+}
+
 /// Power of the two rays together relative to the direct ray alone, in dB: |1 + reflected|².
 pub fn two_ray_gain_db(t: &TwoRay) -> f64 {
     let (re, im) = (1.0 + t.reflected.0, t.reflected.1);
