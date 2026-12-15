@@ -17,7 +17,8 @@ use crate::ppdu::{data_symbols, Rate, MAX_PSDU_LEN};
 use crate::rx_front::{
     backoff_samples, long_training_symbol, Pending, Ring, RxConfig, AUTOCORR_LEN,
     COARSE_END_BEFORE_T1, COARSE_LEN, FINE_GUARD, FINE_LEN, GI2_LEN, GI_LEN, HISTORY, LATCH_LAG,
-    LTF_SYMBOL_LEN, MAX_DECISION_LATENCY, PAIR_LEN, SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
+    LTF_SYMBOL_LEN, MAX_DECISION_LATENCY, PAIR_LEN, RISE_GAP, RISE_LONG, RISE_SHORT, SEARCH_LEN,
+    SEARCH_OFFSET, STF_PERIOD,
 };
 use crate::rx_ofdm::{Signal, SignalCheck};
 use std::f64::consts::PI;
@@ -39,10 +40,17 @@ pub struct FixedRxConfig {
     pub dc_frac: u32,
     /// Bits D of the samples entering detector A and the provisional latch.
     pub det_bits: u32,
-    /// Detector threshold θ² as `theta_num / 2^theta_shift` (must be ≥ 0.575²).
+    /// Detector threshold θ² as `theta_num / 2^theta_shift` (`rx_front::AUTOCORR_THRESHOLD`
+    /// squared, the nearest at 16 bits).
     pub theta_num: i64,
     /// See [`FixedRxConfig::theta_num`].
     pub theta_shift: u32,
+    /// Detector A's energy rise as `rho_num / 2^rho_shift` (`rx_front::RISE_RATIO`, the
+    /// nearest at 10 bits); 0: no rise check. The fixed model reads this, not
+    /// `RxConfig::rise`: set both for a paired run.
+    pub rho_num: i64,
+    /// See [`FixedRxConfig::rho_num`].
+    pub rho_shift: u32,
     /// CORDIC micro-rotations N.
     pub cordic_iters: u32,
     /// Width W_c the CORDIC input is block-normalised to.
@@ -75,8 +83,10 @@ impl Default for FixedRxConfig {
         Self {
             dc_frac: 10,
             det_bits: 13,
-            theta_num: 21668,
+            theta_num: 11837,
             theta_shift: 16,
+            rho_num: 1623,
+            rho_shift: 10,
             cordic_iters: 16,
             cordic_bits: 18,
             angle_bits: 16,
@@ -112,6 +122,8 @@ impl FixedRxConfig {
             && (1..=30).contains(&self.dc_frac)
             && (0..=64).contains(&self.coarse_weight_64)
             && self.theta_shift <= 16
+            && (0..1 << 16).contains(&self.rho_num)
+            && self.rho_shift <= 16
     }
 }
 
@@ -518,7 +530,16 @@ struct DetFixed {
     c: IQ,
     p1: i64,
     p2: i64,
+    /// |x|² of the last [`RISE_SPAN`] inputs, and the rise's two sums over them.
+    pow: Ring<i64>,
+    short: i64,
+    long: i64,
+    /// Whether the last input met the energy rise.
+    rise: bool,
 }
+
+/// Samples the energy rise spans: its recent window, the gap, its reference window.
+const RISE_SPAN: usize = RISE_SHORT + RISE_GAP + RISE_LONG;
 
 impl DetFixed {
     fn new() -> Self {
@@ -528,13 +549,42 @@ impl DetFixed {
             c: (0, 0),
             p1: 0,
             p2: 0,
+            pow: Ring::new(RISE_SPAN + 1, 0),
+            short: 0,
+            long: 0,
+            rise: false,
         }
     }
 
-    /// Whether the metric is at or above the threshold at this sample.
+    /// The energy rise at sample n (exact sums: |x|² < 2^(2D−1) ≤ 2^25, the recent sum
+    /// < 2^31, the reference < 2^32): short·LONG·2^s ≥ num·long·SHORT, i.e. the recent mean
+    /// power at least num/2^s times the reference's, the inputs before the first taken as 0;
+    /// true on a silent reference.
+    fn rise_step(&mut self, n: usize, s: IQ, fx: &FixedRxConfig) {
+        let e = s.0 * s.0 + s.1 * s.1;
+        self.pow.put(n, e);
+        self.short += e;
+        if n >= RISE_SHORT {
+            self.short -= self.pow.get(n - RISE_SHORT);
+        }
+        if n >= RISE_SHORT + RISE_GAP {
+            self.long += self.pow.get(n - RISE_SHORT - RISE_GAP);
+        }
+        if n >= RISE_SPAN {
+            self.long -= self.pow.get(n - RISE_SPAN);
+        }
+        self.rise = fx.rho_num == 0
+            || self.long == 0
+            || (i128::from(self.short) * RISE_LONG as i128) << fx.rho_shift
+                >= i128::from(fx.rho_num) * i128::from(self.long) * RISE_SHORT as i128;
+    }
+
+    /// Whether the metric is at or above the threshold at this sample; [`DetFixed::rise`]
+    /// says whether the energy rise is met.
     fn push(&mut self, s: IQ, fx: &FixedRxConfig) -> bool {
         let (d, len, n) = (STF_PERIOD, AUTOCORR_LEN, self.n);
         self.hist.put(n, s);
+        self.rise_step(n, s, fx);
         self.n += 1;
         if n < d {
             return false;
@@ -555,7 +605,7 @@ impl DetFixed {
         if k + 1 < len || self.p1 <= 0 || self.p2 <= 0 {
             return false;
         }
-        // Exact: |C|, P₁, P₂ < 48·2·4096² < 2^32, so 2^16·|C|² < 2^81 and 21668·P₁·P₂ < 2^79
+        // Exact: |C|, P₁, P₂ < 48·2·4096² < 2^32, so 2^16·|C|² < 2^81 and θ_num·P₁·P₂ < 2^80
         // fit i128.
         // (A common normalising shift sized on max(P₁, P₂) zeroed the smaller sum at a power
         // onset and fired on it — pre-PR review; an RTL may normalise each term separately only
@@ -572,7 +622,10 @@ pub struct DetectorTrace {
     pub y: IQ,
     /// Detector A's metric at or above the threshold at this sample.
     pub fire: bool,
-    /// A detection event: the run counter reached `run` (it restarts after each event).
+    /// The energy rise met at this sample.
+    pub rise: bool,
+    /// A detection event: the run counter (of samples with `fire` and `rise`) reached `run`
+    /// (it restarts after each event).
     pub event: bool,
 }
 
@@ -594,6 +647,7 @@ pub fn detector_trace_fixed(
         .map(|(&y, d)| DetectorTrace {
             y,
             fire: d.fire,
+            rise: d.rise,
             event: d.event,
         })
         .collect()
@@ -608,7 +662,10 @@ pub struct DetectorATrace {
     pub p: (i64, i64),
     /// The metric is at or above the threshold at this sample.
     pub fire: bool,
-    /// A detection event: the run counter reached `run` (it restarts after each event).
+    /// The energy rise met at this sample.
+    pub rise: bool,
+    /// A detection event: the run counter (of samples with `fire` and `rise`) reached `run`
+    /// (it restarts after each event).
     pub event: bool,
 }
 
@@ -629,7 +686,7 @@ pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> V
         .map(|&s| {
             let fire = det.push(narrow_iq(s, Y_BITS, fx.det_bits), fx);
             let mut event = false;
-            if fire {
+            if fire && det.rise {
                 count += 1;
                 if count >= run {
                     event = true;
@@ -642,6 +699,7 @@ pub fn detector_a_trace_fixed(y: &[IQ], cfg: &RxConfig, fx: &FixedRxConfig) -> V
                 c: det.c,
                 p: (det.p1, det.p2),
                 fire,
+                rise: det.rise,
                 event,
             }
         })
@@ -1068,7 +1126,11 @@ impl RxFrontFixed {
 
         // 1. Detector, run counter, search control, provisional latch.
         let mut event = false;
-        if self.det.push(narrow_iq(yv, Y_BITS, fx.det_bits), &fx) {
+        // The rise gates only the events that open a search: inside one, a strong packet's
+        // first samples (before the AGC settles) fill the reference window and would stop
+        // the events that keep the search open (`rx_front::RxFront::push`).
+        let open = self.search.searching();
+        if self.det.push(narrow_iq(yv, Y_BITS, fx.det_bits), &fx) && (self.det.rise || open) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
                 self.count = 0;
@@ -1734,20 +1796,25 @@ mod tests {
         let alone = detector_a_trace_fixed(&y, &cfg, &fx);
         assert_eq!(alone.len(), path.len());
         for (n, (a, p)) in alone.iter().zip(&path).enumerate() {
-            assert_eq!((a.fire, a.event), (p.fire, p.event), "sample {n}");
+            assert_eq!(
+                (a.fire, a.rise, a.event),
+                (p.fire, p.rise, p.event),
+                "sample {n}"
+            );
         }
         assert!(path.iter().any(|t| t.event) && path.iter().any(|t| !t.fire));
+        assert!(path.iter().any(|t| t.rise) && path.iter().any(|t| !t.rise));
         assert!(path[100..].iter().any(|t| t.fire) && path[400..].iter().any(|t| !t.fire));
     }
 
     /// Detector A's running sums against the sums written out from the definition, at full
     /// scale: C = Σ x(k)·conj(x(k+16)) over the last 48 products, P₁, P₂ the two energies,
-    /// fire when 2^16·|C|² ≥ 21668·P₁·P₂ on a full window. Samples of ±4095 a component with
+    /// fire when 2^16·|C|² ≥ 11837·P₁·P₂ on a full window. Samples of ±4095 a component with
     /// a share of signs repeating at lag 16 take |C| and both energies past 2^30.
     #[test]
     fn detector_a_alone_matches_the_definition_at_full_scale() {
         let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
-        assert_eq!((fx.det_bits, fx.theta_num, fx.theta_shift), (13, 21668, 16));
+        assert_eq!((fx.det_bits, fx.theta_num, fx.theta_shift), (13, 11837, 16));
         let mut s = 0x5eed_0002_u64;
         let mut y: Vec<IQ> = Vec::new();
         for n in 0..3000 {
@@ -1778,7 +1845,7 @@ mod tests {
                 p2 += br * br + bi * bi;
             }
             assert_eq!((i128::from(got.c.0), i128::from(got.c.1)), c, "C at {n}");
-            let fire = ((c.0 * c.0 + c.1 * c.1) << 16) >= 21668 * p1 * p2;
+            let fire = ((c.0 * c.0 + c.1 * c.1) << 16) >= 11837 * p1 * p2;
             assert_eq!(got.fire, fire, "fire at {n}");
             assert_eq!(
                 (i128::from(got.p.0), i128::from(got.p.1)),
@@ -1796,5 +1863,52 @@ mod tests {
             high_c > 200 && high_p > 2000,
             "{high_c} high C, {high_p} high P"
         );
+    }
+
+    /// The energy rise against its definition at full scale: the mean power of the last 64
+    /// inputs at least 1623/1024 times that of the 128 ending 16 before them (64·…·2^10 ≥
+    /// 1623·…·… written out), the inputs before the first taken as 0, true on a silent
+    /// reference. The
+    /// magnitude steps among ±4095, a level near the ratio and silence, so both sums reach
+    /// half their bounds (2^31, 2^32) and the comparison falls on both sides.
+    #[test]
+    fn the_energy_rise_matches_its_definition_at_full_scale() {
+        let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
+        assert_eq!((fx.rho_num, fx.rho_shift), (1623, 10));
+        let mut s = 0x5eed_0003_u64;
+        let levels = [0i64, 4095, 3253, 4095, 2581, 0, 4095, 1, 4095];
+        let y: Vec<IQ> = (0..4500)
+            .map(|n| {
+                let a = levels[(n / 500) % levels.len()];
+                let sg = |s: &mut u64| if next(s) & 1 == 0 { a } else { -a };
+                (sg(&mut s), sg(&mut s))
+            })
+            .collect();
+        let tr = detector_a_trace_fixed(&y, &cfg, &fx);
+        let e = |v: IQ| i128::from(v.0 * v.0 + v.1 * v.1);
+        let (mut up, mut down, mut silent, mut big) = (0, 0, 0, 0);
+        for (n, got) in tr.iter().enumerate() {
+            let want = {
+                let at = |k: isize| if k < 0 { 0 } else { e(y[k as usize]) };
+                let n = n as isize;
+                let short: i128 = (n - 63..=n).map(at).sum();
+                let long: i128 = (n - 207..=n - 80).map(at).sum();
+                silent += usize::from(long == 0);
+                big += usize::from(short >= 1 << 30 && long >= 1 << 31);
+                long == 0 || (short * 128) << 10 >= 1623 * long * 64
+            };
+            assert_eq!(got.rise, want, "rise at {n}");
+            up += usize::from(want);
+            down += usize::from(!want);
+        }
+        assert!(
+            up > 300 && down > 300 && silent > 50 && big > 300,
+            "{up} {down} {silent} {big}"
+        );
+        // A rho of 0 turns the check off.
+        let off = FixedRxConfig { rho_num: 0, ..fx };
+        assert!(detector_a_trace_fixed(&y, &cfg, &off)
+            .iter()
+            .all(|t| t.rise));
     }
 }

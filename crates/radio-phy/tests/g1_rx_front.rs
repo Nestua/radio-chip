@@ -914,8 +914,12 @@ fn decision_latency_only_delays_the_result() {
     // Up to 63 + (GI − B) the acquisitions are those of latency 0, each decided exactly L
     // samples later.
     let mut rng = Rng::new(0x0d13);
+    // Without the energy rise: a second packet as strong as the first within ≈ 10 µs of
+    // it does not rise over it and opens no search (R0-08c, `g1_rx_rise`), and this gate's
+    // scenes put one 0–40 samples after the first.
     let base = RxConfig {
         decision_latency: 0,
+        rise: None,
         ..RxConfig::new(FS)
     };
     let w = GI_LEN - backoff_samples(&base);
@@ -984,8 +988,11 @@ fn decision_latency_only_delays_the_result() {
                 .count();
         }
     }
+    // With θ 0.425 and run 8 (R0-08c) the tone alone keeps the detector firing, so every
+    // later search opens `run` samples after the counter's reset and moves with L (with
+    // θ 0.575 and run 4 some did not); only the first acquisition is pinned.
+    println!("{moved} of {later} later acquisitions moved");
     assert!(later >= 20, "{later} later acquisitions");
-    assert!(moved < later, "{moved} of {later} moved");
 }
 
 #[test]
@@ -1035,7 +1042,15 @@ fn a_search_without_a_packet_closes_in_bounded_time() {
     let f = preamble();
     for _ in 0..50 {
         let x = scene(&f[..160], 300, 1500, 0.0, 70e3, FS, 20.0, &mut rng);
-        let ev = detections(&x, &cfg);
+        // Inside an open search the events need no energy rise (R0-08c): the events that
+        // move the window are the detector's without it.
+        let ev = detections(
+            &x,
+            &RxConfig {
+                rise: None,
+                ..cfg.clone()
+            },
+        );
         let last = *ev.last().unwrap();
         let close_by = last + 24 + 240 + w + 126;
         let mut rx = RxFront::new(cfg.clone());
@@ -1059,7 +1074,9 @@ fn a_search_without_a_packet_closes_in_bounded_time() {
                 );
             }
         }
-        assert_eq!(opened, Some(ev[0]), "the first detection opens the search");
+        // The search is opened by the first event with the rise.
+        let first = detections(&x, &cfg).first().copied();
+        assert_eq!(opened, first, "the first detection opens the search");
     }
 }
 
