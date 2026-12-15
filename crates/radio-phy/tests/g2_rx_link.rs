@@ -1,0 +1,326 @@
+//! G2 gate of the integer data path over N chains on T transceivers (R0-17,
+//! `docs/gates/rx_ofdm.md`, G0 of 2026-12-15): `rx_ofdm_fixed::{link_from_bins,
+//! estimate_link_fixed, link_tracker_constants, symbol_soft_link}`.
+//!
+//! References:
+//! 1. One chain on one transceiver is the single-chain integer path to the bit (which has its
+//!    own G2 and G3 and its pinned hashes in `g2_rx_ofdm`).
+//! 2. The float receiver over transceivers (`rx_ofdm::equalise_transceivers`, G1 in
+//!    `g1_rx_transceivers` and `g1_rx_combine` against MRC's textbook gain and Proakis'
+//!    diversity curve): with wide words the integer path must give its soft values.
+//!
+//! The loss in dB with the default words is a measurement, not a test.
+
+#![allow(clippy::unwrap_used)]
+
+use radio_phy::channel::{awgn, mean_power, resample, Rng, Sample};
+use radio_phy::modulation::Modulation;
+use radio_phy::ofdm::IfftConfig;
+use radio_phy::ppdu::{build_ppdu, Rate};
+use radio_phy::rx_front_fixed::{FixedRxConfig, IQ};
+use radio_phy::rx_ofdm::{
+    equalise_transceivers, estimate_channel, soft_bits, ChannelEstimate, RxOfdmConfig, Tracking,
+};
+use radio_phy::rx_ofdm_fixed::{
+    estimate_channel_fixed, estimate_link_fixed, link_tracker_constants, symbol_soft_fixed,
+    symbol_soft_link, to_fixed, tracker_constants, FixedOfdmConfig, FixedTracking,
+};
+
+fn frame(psdu: &[u8], rate: Rate) -> Vec<Sample> {
+    let cfg = IfftConfig::tx_default();
+    let scale = 1.0 / f64::from(1u32 << cfg.data.frac_bits());
+    build_ppdu(psdu, rate, 0x5d, &cfg)
+        .unwrap()
+        .iter()
+        .map(|s| (s.re as f64 * scale, s.im as f64 * scale))
+        .collect()
+}
+
+fn psdu(len: usize, rng: &mut Rng) -> Vec<u8> {
+    (0..len).map(|_| (rng.next_u64() & 0xff) as u8).collect()
+}
+
+fn at_level(x: &[Sample], dbfs: f64) -> Vec<Sample> {
+    let k = (10f64.powf(dbfs / 10.0) / mean_power(x)).sqrt();
+    x.iter().map(|s| (s.0 * k, s.1 * k)).collect()
+}
+
+/// x[n]·a + x[n − d]·b.
+fn two_path(x: &[Sample], a: Sample, b: Sample, d: usize) -> Vec<Sample> {
+    let m = |p: Sample, q: Sample| (p.0 * q.0 - p.1 * q.1, p.0 * q.1 + p.1 * q.0);
+    (0..x.len())
+        .map(|n| {
+            let e = if n >= d { m(x[n - d], b) } else { (0.0, 0.0) };
+            let f = m(x[n], a);
+            (f.0 + e.0, f.1 + e.1)
+        })
+        .collect()
+}
+
+/// `x` turned by a phase that starts at `start` and wanders `step` rad (std) a sample.
+fn wander(x: &[Sample], start: f64, step: f64, rng: &mut Rng) -> Vec<Sample> {
+    let mut a = start;
+    x.iter()
+        .map(|s| {
+            a += step * rng.gaussian();
+            (s.0 * a.cos() - s.1 * a.sin(), s.0 * a.sin() + s.1 * a.cos())
+        })
+        .collect()
+}
+
+fn six_bits() -> RxOfdmConfig {
+    RxOfdmConfig {
+        soft_max: 31,
+        clip: 2.0,
+        ..RxOfdmConfig::default()
+    }
+}
+
+fn wide() -> FixedOfdmConfig {
+    FixedOfdmConfig {
+        in_bits: 20,
+        in_shift: 4,
+        fft_bits: 28,
+        fft_halve: 0b10_1010,
+        twiddle_bits: 24,
+        prod_bits: 40,
+        kappa_bits: 20,
+        scale_frac: 8,
+        rate_frac: 20,
+        track_bits: 30,
+        coef_frac: 24,
+        var_frac: 16,
+        rot_round: false,
+        traceback: 0,
+        front: FixedRxConfig {
+            cordic_iters: 24,
+            cordic_bits: 30,
+            angle_bits: 24,
+            nco_phase_bits: 30,
+            nco_lut_bits: 16,
+            nco_amp_bits: 20,
+            ..FixedRxConfig::default()
+        },
+    }
+}
+
+/// `n` chains of one frame: each its own two-path channel and noise (at `snr` dB), each
+/// transceiver its own wandering phase; quantised to `bits` with `full` scale.
+fn chains(
+    x: &[Sample],
+    groups: &[usize],
+    snr: f64,
+    full: f64,
+    bits: u32,
+    rng: &mut Rng,
+) -> Vec<Vec<IQ>> {
+    let n_tx = groups.iter().max().unwrap() + 1;
+    let starts: Vec<f64> = (0..n_tx)
+        .map(|_| std::f64::consts::TAU * rng.uniform())
+        .collect();
+    let seeds: Vec<u64> = (0..n_tx).map(|_| rng.next_u64()).collect();
+    groups
+        .iter()
+        .map(|&t| {
+            let a = (rng.gaussian() * 0.7, rng.gaussian() * 0.7);
+            let b = (rng.gaussian() * 0.4, rng.gaussian() * 0.4);
+            let y = two_path(x, a, b, 1 + (rng.next_u64() % 4) as usize);
+            // Chains of one transceiver share its phase: the same walk from the same seed.
+            let y = wander(&y, starts[t], 0.002, &mut Rng::new(seeds[t]));
+            let y = at_level(&awgn(&y, snr, mean_power(&y), rng), -12.0);
+            to_fixed(&y, full, bits)
+        })
+        .collect()
+}
+
+#[test]
+fn one_chain_is_the_single_chain_path() {
+    // Every rate, a two-path channel, noise, 12-bit samples, the default words, both soft
+    // formats, the tracker started with a drift: soft values, phases and tracker as
+    // `symbol_soft_fixed`, and the constants as `tracker_constants`.
+    let fx = FixedOfdmConfig::default();
+    let mut rng = Rng::new(0x17_b000);
+    for rate in [Rate::R6, Rate::R18, Rate::R36, Rate::R54] {
+        let x = frame(&psdu(300, &mut rng), rate);
+        let z = chains(&x, &[0], 25.0, 2048.0, 12, &mut rng).remove(0);
+        let ch = estimate_channel_fixed(&z[188..316], &fx).unwrap();
+        let link = estimate_link_fixed(&[&z[188..316]], &[0], &fx).unwrap();
+        assert_eq!(
+            link_tracker_constants(&link, &fx),
+            tracker_constants(&ch, &fx)
+        );
+        for cfg in [six_bits(), RxOfdmConfig::default()] {
+            let mut ta = FixedTracking::start(300.0, 40.0, &fx);
+            let mut tb = ta;
+            for i in 0..(x.len() - 320) / 80 {
+                let m = if i == 0 {
+                    Modulation::Bpsk
+                } else {
+                    rate.modulation()
+                };
+                let s = (188 + 144 + 80 * i) as i64 + ta.shift;
+                let w = &z[s as usize..s as usize + 64];
+                let a = symbol_soft_fixed(w, &ch, i, m, &cfg, &fx, &mut ta).unwrap();
+                let (soft, phases) =
+                    symbol_soft_link(&[w], &link, i, m, &cfg, &fx, &mut tb).unwrap();
+                assert_eq!((soft, phases[0]), a, "{rate:?} symbol {i}");
+                assert_eq!(phases.len(), 1);
+                assert_eq!(ta, tb, "{rate:?} symbol {i}: tracker");
+            }
+        }
+    }
+}
+
+#[test]
+fn wide_words_give_the_float_transceivers_soft_values() {
+    // The same 20-bit samples through the float receiver over transceivers and the integer
+    // path with wide words, symbol by symbol, every modulation: 2 chains on 2 transceivers,
+    // 4 on 2, 8 on 4.
+    let fx = wide();
+    assert!(fx.is_valid());
+    let cfg = six_bits();
+    let mut rng = Rng::new(0x17_c000);
+    for groups in [&[0usize, 1][..], &[0, 0, 1, 1], &[0, 0, 1, 1, 2, 2, 3, 3]] {
+        for rate in [Rate::R6, Rate::R12, Rate::R36, Rate::R54] {
+            let x = frame(&psdu(120, &mut rng), rate);
+            let zs = chains(&x, groups, 22.0, f64::from(1u32 << 19), 20, &mut rng);
+            let ys: Vec<Vec<Sample>> = zs
+                .iter()
+                .map(|z| z.iter().map(|v| (v.0 as f64, v.1 as f64)).collect())
+                .collect();
+            let fft_start = 188;
+            let hs: Vec<ChannelEstimate> = ys
+                .iter()
+                .map(|y| estimate_channel(&y[fft_start..fft_start + 128]).unwrap())
+                .collect();
+            let ltfs: Vec<&[IQ]> = zs.iter().map(|z| &z[fft_start..fft_start + 128]).collect();
+            let link = estimate_link_fixed(&ltfs, groups, &fx).unwrap();
+            let (mut tf, mut ti) = (Tracking::default(), FixedTracking::unknown(&fx));
+            let (mut same, mut total) = (0usize, 0usize);
+            for i in 0..(x.len() - 320) / 80 {
+                let m = if i == 0 {
+                    Modulation::Bpsk
+                } else {
+                    rate.modulation()
+                };
+                let start = fft_start + 144 + 80 * i;
+                let wf: Vec<&[Sample]> = ys.iter().map(|y| &y[start..start + 64]).collect();
+                let wi: Vec<&[IQ]> = zs.iter().map(|z| &z[start..start + 64]).collect();
+                let (eq, _) = equalise_transceivers(&wf, &hs, groups, i, m, &cfg, &mut tf).unwrap();
+                let want = soft_bits(&eq, m, &cfg);
+                let (got, _) = symbol_soft_link(&wi, &link, i, m, &cfg, &fx, &mut ti).unwrap();
+                assert_eq!(got.len(), want.len());
+                for (g, w) in got.iter().zip(&want) {
+                    assert!(
+                        (g - w).abs() <= 1,
+                        "{groups:?} {rate:?} symbol {i}: {g} against {w}"
+                    );
+                    same += usize::from(g == w);
+                    total += 1;
+                }
+            }
+            println!("{groups:?} {rate:?}: {same} of {total} equal");
+            assert!(
+                same * 1000 >= total * 995,
+                "{groups:?} {rate:?}: {same} of {total}"
+            );
+        }
+    }
+}
+
+#[test]
+fn wide_words_through_a_clock_offset() {
+    // The tracker over transceivers at work: the sample clock off by +60 and −100 ppm (the
+    // windows following each receiver's moves), longer frames, 2 chains on one transceiver
+    // (the one-transceiver constants of summed gains), 4 on 4 (uneven: 1, 1, 2), 8 on 8.
+    let fx = wide();
+    let cfg = six_bits();
+    let mut rng = Rng::new(0x17_d000);
+    for (groups, ppm) in [
+        (&[0usize, 0][..], 60.0),
+        (&[0, 1, 2, 2][..], -100.0),
+        (&[0, 1, 2, 3, 4, 5, 6, 7][..], 60.0),
+        (&[0, 0, 1, 1][..], -100.0),
+    ] {
+        for rate in [Rate::R6, Rate::R54] {
+            // Long enough for the window to move: 0.7 samples at 60 ppm for 54 Mb/s.
+            let len = if rate == Rate::R6 { 800 } else { 4000 };
+            let x = resample(&frame(&psdu(len, &mut rng), rate), ppm);
+            let zs = chains(&x, groups, 22.0, f64::from(1u32 << 19), 20, &mut rng);
+            let ys: Vec<Vec<Sample>> = zs
+                .iter()
+                .map(|z| z.iter().map(|v| (v.0 as f64, v.1 as f64)).collect())
+                .collect();
+            let fft_start = 188;
+            let hs: Vec<ChannelEstimate> = ys
+                .iter()
+                .map(|y| estimate_channel(&y[fft_start..fft_start + 128]).unwrap())
+                .collect();
+            let ltfs: Vec<&[IQ]> = zs.iter().map(|z| &z[fft_start..fft_start + 128]).collect();
+            let link = estimate_link_fixed(&ltfs, groups, &fx).unwrap();
+            let (mut tf, mut ti) = (Tracking::default(), FixedTracking::unknown(&fx));
+            let (mut same, mut total) = (0usize, 0usize);
+            for i in 0..(x.len() - 400) / 80 {
+                let m = if i == 0 {
+                    Modulation::Bpsk
+                } else {
+                    rate.modulation()
+                };
+                assert_eq!(
+                    tf.shift, ti.shift,
+                    "{groups:?} {ppm} {rate:?} symbol {i}: windows"
+                );
+                let start = ((fft_start + 144 + 80 * i) as i64 + ti.shift) as usize;
+                let wf: Vec<&[Sample]> = ys.iter().map(|y| &y[start..start + 64]).collect();
+                let wi: Vec<&[IQ]> = zs.iter().map(|z| &z[start..start + 64]).collect();
+                let (eq, _) = equalise_transceivers(&wf, &hs, groups, i, m, &cfg, &mut tf).unwrap();
+                let want = soft_bits(&eq, m, &cfg);
+                let (got, _) = symbol_soft_link(&wi, &link, i, m, &cfg, &fx, &mut ti).unwrap();
+                for (g, w) in got.iter().zip(&want) {
+                    assert!(
+                        (g - w).abs() <= 1,
+                        "{groups:?} {ppm} {rate:?} symbol {i}: {g} against {w}"
+                    );
+                    same += usize::from(g == w);
+                    total += 1;
+                }
+            }
+            println!(
+                "{groups:?} {ppm} ppm {rate:?}: {same} of {total} equal, window moved {}",
+                ti.shift
+            );
+            assert!(ti.shift != 0, "{groups:?} {ppm}: the window never moved");
+            assert!(
+                same * 1000 >= total * 995,
+                "{groups:?} {ppm} {rate:?}: {same} of {total}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bad_links_are_refused() {
+    let fx = FixedOfdmConfig::default();
+    let z = vec![(1i64, 0i64); 128];
+    assert!(estimate_link_fixed(&[], &[], &fx).is_none());
+    assert!(estimate_link_fixed(&[&z], &[0, 0], &fx).is_none());
+    assert!(estimate_link_fixed(&[&z, &z], &[0, 2], &fx).is_none());
+    assert!(estimate_link_fixed(&[&z[..127]], &[0], &fx).is_none());
+    let link = estimate_link_fixed(&[&z, &z], &[0, 1], &fx).unwrap();
+    let mut t = FixedTracking::unknown(&fx);
+    let cfg = RxOfdmConfig::default();
+    assert!(symbol_soft_link(&[&z[..64]], &link, 0, Modulation::Bpsk, &cfg, &fx, &mut t).is_none());
+    // A link built by hand whose chains name a transceiver it has no gains for.
+    let mut bad = link.clone();
+    bad.transceiver = vec![0, 2];
+    assert!(symbol_soft_link(
+        &[&z[..64], &z[..64]],
+        &bad,
+        0,
+        Modulation::Bpsk,
+        &cfg,
+        &fx,
+        &mut t
+    )
+    .is_none());
+}

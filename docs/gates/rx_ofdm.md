@@ -1787,3 +1787,104 @@ sign, the gap check and the length check removed. In earlier rounds the first-tr
 timing mutant passed (the noise-free test compares two runs of the same code) until the
 timing-variance test was added, and the totals weighting passed every test until the
 calibration and crossed-fades tests.
+
+## 2026-12-15 · G0 · R0-17: the integer data path over N chains on T transceivers
+
+The float model of the two entries above (`equalise_transceivers`) in the integer path of
+`rx_ofdm_fixed`, the hardware's arithmetic. **One transceiver of one chain is today's path to
+the bit**, so every existing G2/G3 gate and vector stays as it is; the new widths only appear
+for N > 1.
+
+**Channel (per link, once a packet).** Each chain keeps its Hs_i (W + 2 bits, as today). The
+gain is summed before the packet's shift: g_full(k) = Σᵢ |Hs_i(k)|² (2W + 5 + ⌈log₂N⌉ bits),
+one shift for the link so that max g_full fits U − 1 bits, g(k) and Σg as today. Each
+transceiver's pilot gains G_t(k) = Σ_{i∈t}|Hs_i(k)|² at the four pilots, after the same
+shift, for the tracker's constants.
+
+**Products (per symbol).** u_t(k) = Σ_{i∈t} Zᵢ(k)·Hs_i*(k) at full width, then the shift and
+saturation to U bits as today (one rounding per transceiver, not per chain). Pilots per
+transceiver p_t (U + 1 bits); φ_t = the CORDIC's angle of Σ_k p_t(k) turned by −k·θ, as
+today's φ per transceiver. Data: v(k) = Σ_t rotate(u_t(k), −(φ_t + k·θ)), saturated to U bits
+(the combined point is as large as one chain's of the same total gain; G2 counts saturations),
+then the demapper with g(k) and the soft scale from Σg as today.
+
+**Tracker.** The pair products Σ_t p_t(hi)·p_t(lo)* summed at full width before the CORDIC
+(one angle per pair, as today). Constants from the per-transceiver gains: with
+S = Σ_t A_t, A_t = G_t(a)·G_t(b), and D = Σ_t A_t·(G_t(a) + G_t(b)) for each pair, the float
+weight is S²/D; cleared of divisions N_o = S_o²·D_i, N_i = S_i²·D_o (both today's N times the
+common factor A_o·A_i when T = 1, so the quotients are the same; **for T = 1 today's form is
+kept**, to the bit and to the width). D, the coefficients and the variance from N_o, N_i as
+today (cut to M bits first). The width before the cut grows from ≈ 3·(U − 1) + 2 to
+≈ 7·(U − 1) + 3·⌈log₂T⌉ + 5 bits for T > 1 (S ≈ 2g + log₂T bits, D ≈ 3g + 1 + log₂T, N = S²·D;
+≈ 116 for U = 16, T = 4; corrected 2026-12-15 after the pre-PR review, the first text said
+4·(U − 1)): the channel block's once-a-packet arithmetic, sequential, not per symbol. G3 of
+`rx_track` may cut S and D separately before the products to shorten it.
+
+**Gates.**
+- G2 against the float model: `equalise_transceivers` with the same chains, the loss in dB on
+  the equalised points and PER at 1, 2, 4, 8 chains on 1, 2, 4 transceivers (bounds as the
+  single-chain G2: ≤ 0.2 dB at the sensitivity points).
+- Bit-identity: N = 1 against today's `symbol_soft_fixed`/`symbol_from_bins`/`tracker_constants`
+  over the committed vectors' inputs.
+- G3 later, block by block: `rx_channel` (the sums and the shift), `rx_symbol` (u_t, φ_t, the
+  sum), `rx_track` (the summed products, the constants).
+
+Open for G2 to settle: whether u_t's saturation should be U + ⌈log₂T⌉ bits before the rotation
+(the sum then narrowed), and the cut width M for T > 1.
+
+## 2026-12-15 · G2 (structure) · R0-17: the integer path over N chains on T transceivers gives the float receiver's soft values with wide words; one chain is today's path to the bit
+
+Command: `cargo test --release -p radio-phy --test g2_rx_link -- --nocapture` (rustc
+1.100.0): 4 passed. Model: `rx_ofdm_fixed::{FixedLink, link_from_bins, estimate_link_fixed,
+link_tracker_constants, symbol_soft_link}`, as the G0 above; `track_fixed` now takes the
+pilots of each transceiver and sums the pair products before the CORDIC, `soft_pass` is split
+so the link shares its demapper and soft scale, and the tracker's constants share their last
+step (`finish_constants`). Test written first, failed to compile.
+
+- **One chain is today's path to the bit**: every rate (6, 18, 36, 54), a two-path channel,
+  25 dB, 12-bit samples, the default words, both soft formats, the tracker started at 300 ppm:
+  soft values, φ and the tracker equal to `symbol_soft_fixed`'s, the constants to
+  `tracker_constants`. And every single-chain gate passes unchanged, among them the pinned
+  hashes of `the_default_words_bit_for_bit` (`cargo test --release -p radio-phy`), so no
+  vector or G3 gate moves.
+- **Wide words give the float receiver's soft values** (`equalise_transceivers` + `soft_bits`,
+  the G1s above): the same 20-bit samples, each chain its own two-path channel and noise
+  (22 dB), each transceiver its own phase (a random start, wandering 0.002 rad a sample, the
+  chains of a transceiver turned alike), six-bit soft values, every modulation: all within ±1
+  and equal in at least 99.5 % — 2 chains on 2 transceivers: 2016/2016, 2063/2064, 1391/1392,
+  1486/1488 (rates 6, 12, 36, 54); 4 on 2: all equal (2016, 2064, 1392, 1488); 8 on 4:
+  2016/2016, 2064/2064, 1392/1392, 1486/1488.
+- **Through a clock offset**, the tracker over transceivers at work (added after the pre-PR
+  review): the sample clock off by +60 or −100 ppm (`channel::resample`), the windows
+  following the receivers' moves, which must stay equal (float and integer): 2 chains on one
+  transceiver at +60 ppm (the one-transceiver constants of summed gains), 4 on 3 (1, 1, 2) at
+  −100, 8 on 8 at +60, 4 on 2 at −100; rates 6 (800 bytes) and 54 (4000 bytes): every soft
+  value within ±1; at 6 Mb/s all 12 864 equal, at 54 Mb/s 42 641, 42 645, 42 646, 42 657 of
+  42 672; the window moved −1, 2/1, −1, 2/1 samples.
+- Refused: no chain, lengths that differ, a transceiver with no chain, a short field, a
+  number of windows other than the link's chains, a hand-built link whose chain names a
+  transceiver it has no gains for.
+- How far one chain's bit-identity reaches: `symbol_from_bins` and `FixedTracking::step`
+  (the RTL's entry points) pass a one-element slice to the same `track_fixed`, whose sums start
+  at 0, and the committed vectors regenerate unchanged (`make -C hw vectors`, in
+  `scripts/check.sh`).
+
+**Widths.** Above one transceiver the cleared constants S²·D reach ≈ 7·g + 3·log₂T + 5 bits
+(≈ 119 for g = 15, T = 8, with the 9·N_o): with the default words (g < 2^15) they fit 128; wider gains are cut to 15 bits first
+(`LINK_GAIN_BITS`, truncating, Σg by the same shift), which the wide-word test exercises
+(U = 40). u_t is saturated to U bits per transceiver and the turned sum again to U bits.
+
+**Mutants** (`rx_ofdm_fixed.rs`, restored with `cp` and `touch`): 15 run, 15 fail — φ of
+transceiver 0 for all, the data from transceiver 0 only, u_t over all chains, the tracker from
+the first transceiver's products only, S without the square, D_o for D_i, the variance without
+D_o·D_i, Σg without the cut, the shift from the first chain only, each transceiver's pilot
+gains over all chains, no cut of the gains, the window-count check and the gap check removed;
+after the review, halved gains in the one-transceiver constants and the transceiver-range
+check removed. The review saw S without the square caught at 12 Mb/s only (6 Mb/s 2012 of
+2016, inside the bound); the clock-offset test alone now fails it and the other three tracker
+mutants (D_o for D_i, the variance without D_o·D_i, the first transceiver's products).
+
+**Not done here.** The loss with the default words needs the whole receiver over N streams
+(`decode_ppdu` with N windows a symbol, the next step); it is measured there in PER against
+the float receiver at 1, 2, 4, 8 chains, with the count of saturated sums (G0's open point on
+U + log₂T bits before the sum). Then G3 block by block (`rx_channel`, `rx_symbol`, `rx_track`).
