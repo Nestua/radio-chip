@@ -450,3 +450,75 @@ vectors, give `cordic_iter` 655 mismatches (inputs above 34 bits cut). Restored 
 a new mtime.
 
 The probe was not rerun. The normaliser's bit-length search is three bits longer.
+
+## 2026-12-16 · G3 · the tracker over T pilot sets (gate 3a): `rx_track_n`; the CORDIC's input corrected to 35 bits
+
+**A correction to the G0 and to #174.** The G0 counted a pair product's part at 34 bits. A
+pilot is a 16-bit word negated, so |p| ≤ 2^15. A part (ar·br + ai·bi) is therefore at most
+2^31, which is 33 bits signed. Six of them sum below 3·2^32, so 35 bits signed are enough.
+`CORDIC_IN_BITS` goes from #174's 37 to **35** (`rvec`'s constant, so the generated
+package), and the benches of `cordic_iter`, `cordic_arb` and `rx_track` follow. The mutant
+below that wraps the sum at 34 bits shows that 35 is needed.
+
+**Built** (`hw/rtl/rx_track_n.sv`, NTX ≤ 6; `hw/rtl/rx_track.sv` is now its NTX = 1 wrapper):
+- `pil_t` and `ntx_m1` (T − 1, held through a packet) are new inputs.
+- The pilots go into one register a set. A step starts on the last beat.
+- States A0 to A7 issue a set's eight products and repeat for the next set. A later set's
+  A0 to A2 also read the set before's inner products (the reads A8 to A10 make for the last
+  set).
+- The four parts are summed in CI bits (`acc`).
+- The outer request goes up with the last set's A6, the inner with A10, so 8·(T − 1) edges
+  later than at T = 1. Everything after the requests is unchanged.
+
+**Model and vectors.**
+- `FixedTracking::step_link` is `track_fixed` over T sets. Test
+  `step_link_of_one_set_is_step` (`crates/radio-phy/tests/g2_rx_link.rs`): one set is `step`
+  to the bit over 60 symbols, and no set is refused.
+- `rvec rx_track_n` writes 81 packets, 7214 symbols:
+  - `rvec rx_track`'s kinds of packet, every other one, with T = 2 to 6 by turns;
+  - four packets at the rails with T = 6 and 5, every set's pilots at ±2^15 (the pair sums
+    at T·2^31);
+  - the CORDIC cases for the other requester, factored out of `rvec rx_track`, whose
+    vectors are unchanged by the refactor (same md5).
+
+**The bench**, `hw/tb/tb_rx_track_n.cpp` with `hw/tb/track_chain_n.sv`, built once with
+NTX = 6, T set per packet:
+- `tb_rx_track.cpp`'s surroundings and rules, with the pilots in T beats on consecutive
+  clocks;
+- D = 8·(T − 1) on the outer request, the inner request and C.
+
+**Evidence:**
+
+| Gate | Result |
+|---|---|
+| `make -C hw rx_track_n` | 81 packets × 2 passes, 141 completed, 7214 symbols, 7265 θs (6036 fitted, 1052 unmeasured; 256 moves early, 242 late), 7283 pilot sets in beats, 36 aborts (12 resets, 11 waiting, 15 replayed), 925775 edges, 0 mismatches |
+| `make -C hw rx_track` (one set, through the wrapper, before the width change) | the same output line as on `main`, every counter and the edge count (md5 of the line equal) |
+| `make -C hw rx_track` (after the width change) | 157 packets × 2 passes, 280 completed, 20923 symbols, 0 mismatches |
+| `cordic_iter`, `cordic_arb`, `rx_symbol_n` | 0 mismatches |
+| `make -C hw` (all gates, through `check.sh`) | below |
+
+**Mutants** (`rx_track_n.sv`, each run on `rx_track_n` and on `rx_track`; restored with `cp`
+and a new mtime). All 6 fail over T and all 6 pass at one set:
+
+| Mutant | Over T |
+|---|---|
+| the outer sum restarts on every set | 10786 mismatches |
+| a later set's inner read counted as the first | 2326 mismatches |
+| the outer request goes up with the first set | 831 mismatches |
+| every beat goes into set 0 | 11201 mismatches |
+| the sum wraps at 34 bits (CI − 1) | 80 mismatches (the rail packets) |
+| a step starts on the first beat | stopped by the assertion "pilots while a set is held" |
+
+The wrap mutant first survived with 0 mismatches, against vectors without the rail packets.
+That is how the miscount above was found.
+
+**Open:**
+1. **A hazard for the integration gate.** At T ≥ 5, the first data symbol's beats can come
+   48 clocks after SIGNAL's, the symbol block's own minimum when bins queue at a packet's
+   start. That is before SIGNAL's step has read its last set: set t is read until about
+   T + 7 + 8t + 3 edges after SIGNAL's last beat. The bench keeps the data beats ≥ 48 + D
+   after SIGNAL's last, and the assertion "pilots while a set is held" stops any overlap in
+   simulation. The fix belongs to the data path over N: a ready from `rx_track_n` (the sets
+   are free) that `rx_symbol_n` waits on before a symbol's products. It costs nothing at
+   T ≤ 4.
+2. **Gate 3b:** the T > 1 constants (the G0's proposal, after its G2).

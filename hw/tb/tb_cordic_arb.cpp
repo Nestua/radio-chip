@@ -29,7 +29,7 @@
 
 namespace {
 
-constexpr int kInBits = 37;
+constexpr int kInBits = 35;
 constexpr int kAngleBits = 16;
 // The arbiter's register and the CORDIC's 17 edges (rx_decision: the angle in cycle g + 19).
 constexpr long kLatency = 18;

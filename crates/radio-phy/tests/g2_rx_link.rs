@@ -387,3 +387,33 @@ fn link_symbol_from_bins_is_the_symbol_blocks_model() {
     // A chain count other than the link's is refused.
     assert_eq!(link_symbol_pilots(&[za], &link, 3, &fx), None);
 }
+
+/// The tracker's step over a link (R0-17, for `rvec rx_track_n`): one pilot set is `step` to
+/// the bit, θ and the fit's state both; no set is refused.
+#[test]
+fn step_link_of_one_set_is_step() {
+    use radio_phy::rx_ofdm_fixed::TrackerConstants;
+    let fx = FixedOfdmConfig::default();
+    let mut rng = Rng::new(0x57e9);
+    let c = TrackerConstants {
+        outer: 1500,
+        inner: 400,
+        variance: 900,
+    };
+    let mut a = FixedTracking::from_cfo_word(123_456, 3616, &fx);
+    let mut b = a;
+    for i in 0..60 {
+        let mut p = [(0i64, 0i64); 4];
+        for v in p.iter_mut() {
+            *v = (
+                (rng.next_u64() % 65536) as i64 - 32768,
+                (rng.next_u64() % 65536) as i64 - 32768,
+            );
+        }
+        assert_eq!(a.step(&p, &c, i, &fx), b.step_link(&[p], &c, i, &fx));
+        assert_eq!((a.theta, a.delta, a.drift), (b.theta, b.delta, b.drift));
+        a.move_window(&fx);
+        b.move_window(&fx);
+    }
+    assert_eq!(b.step_link(&[], &c, 61, &fx), None);
+}
