@@ -397,10 +397,16 @@ module det_a
     sumge_alone #(.W(R_W), .NA(1), .NB(2 * RN_N)) u_rise (.a(rs_a), .b(rs_b), .y(r4));
 
     // The waiver: samples left after an event (RISE_WAIVER − 1 of them follow it).
+    // `wv != 0` and `count + 1 >= DET_RUN` are kept as registers of their own (wv_on, at_run),
+    // their next values chosen by the same selects as wv's and count's from terms of the
+    // registers alone, so that the threshold's comparison (ge4) meets only the selects: the
+    // compare and the OR-reduction were on its path (silicon_probe.md 2026-12-16, fr1: −0.85 ns
+    // u_det.sqd_im3 → wv). The same values in every cycle.
     logic [WV_W-1:0] wv;
+    logic            wv_on, at_run;
     logic            cnt4, ev4;
-    assign cnt4 = f4 && (r4 || wv != '0);
-    assign ev4  = cnt4 && int'(count) + 1 >= DET_RUN;
+    assign cnt4 = f4 && (r4 || wv_on);
+    assign ev4  = cnt4 && at_run;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             count   <= '0;
@@ -408,15 +414,29 @@ module det_a
             rise    <= 1'b0;
             event_o <= 1'b0;
             wv      <= '0;
+            wv_on   <= 1'b0;
+            at_run  <= DET_RUN <= 1;
         end else if (v3) begin
             fire    <= f4;
             rise    <= r4;
             event_o <= ev4;
-            if (clear || !cnt4 || ev4) count <= '0;
-            else                       count <= count + 1'b1;
-            if (clear)          wv <= '0;
-            else if (ev4)       wv <= WV_W'(RISE_WAIVER - 1);
-            else if (wv != '0)  wv <= wv - 1'b1;
+            if (clear || !cnt4 || ev4) begin
+                count  <= '0;
+                at_run <= DET_RUN <= 1;
+            end else begin
+                count  <= count + 1'b1;
+                at_run <= int'(count) + 2 >= DET_RUN;
+            end
+            if (clear) begin
+                wv    <= '0;
+                wv_on <= 1'b0;
+            end else if (ev4) begin
+                wv    <= WV_W'(RISE_WAIVER - 1);
+                wv_on <= RISE_WAIVER > 1;
+            end else if (wv_on) begin
+                wv    <= wv - 1'b1;
+                wv_on <= wv > WV_W'(1);
+            end
         end
         if (!rst_n) out_valid <= 1'b0;
         else        out_valid <= v3;
