@@ -3,10 +3,12 @@
 //! diversity gain, through static TGn channels. A measurement for `docs/gates/rx_ofdm.md`;
 //! multi-threaded.
 //!
-//! Usage: `cargo run -q --release -p radio-tools --bin rxlink -- [frames per point] [S bits]`
+//! Usage: `cargo run -q --release -p radio-tools --bin rxlink -- [frames per point] [S bits]
+//! [float]`
 //!
 //! `S bits`: the tracker's constants over T > 1 with the pair sums cut to that many bits
-//! (`FixedOfdmConfig::link_s_bits`, R0-17 gate 3b's G2); absent, not cut.
+//! (`FixedOfdmConfig::link_s_bits`, R0-17 gate 3b's G2); absent, not cut. `float`: every
+//! factor to that many bits by its own shift (`link_float`).
 //!
 //! Each frame: 1000 octets, one clock offset for the link (uniform in ±40 ppm: the chains
 //! share the reference clock, ADR 0009 as decided 2026-12-14), each chain its own static TGn D
@@ -40,6 +42,8 @@ const FULL: f64 = 2048.0;
 
 /// The cut of the tracker's link constants (the second argument).
 static S_BITS: OnceLock<Option<u32>> = OnceLock::new();
+/// `link_float` (the third argument `float`).
+static FLOAT: OnceLock<bool> = OnceLock::new();
 
 fn threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get())
@@ -144,6 +148,7 @@ fn one(rate: Rate, groups: &[usize], snr: f64, seed: u64, number: u64) -> (bool,
     let cfg = RxOfdmConfig::default();
     let fx = FixedOfdmConfig {
         link_s_bits: S_BITS.get().copied().flatten(),
+        link_float: FLOAT.get().copied().unwrap_or(false),
         ..FixedOfdmConfig::default()
     };
     let fl = decode_ppdu_transceivers(
@@ -219,6 +224,15 @@ fn main() -> ExitCode {
         }
     };
     let _ = S_BITS.set(s_bits);
+    let float = match std::env::args().nth(3).as_deref() {
+        None => false,
+        Some("float") => true,
+        Some(_) => {
+            eprintln!("usage: rxlink [frames per point] [S bits, 8 to 40] [float]");
+            return ExitCode::FAILURE;
+        }
+    };
+    let _ = FLOAT.set(float);
     let links: [(&str, &[usize]); 5] = [
         ("1 chain", &[0]),
         ("2 on 1", &[0, 0]),
@@ -234,7 +248,7 @@ fn main() -> ExitCode {
         (Rate::R54, 23.5, 5.0),
     ];
     println!(
-        "# rxlink: PER of 1000-octet frames, {frames} frames a point, static TGn D per chain, ±40 ppm, the window known; float / integer (default words, link constants' S cut: {s_bits:?})"
+        "# rxlink: PER of 1000-octet frames, {frames} frames a point, static TGn D per chain, ±40 ppm, the window known; float / integer (default words, link constants' S cut: {s_bits:?}, every factor: {float})"
     );
     for (ri, (rate, top, step)) in rates.into_iter().enumerate() {
         println!("\n## {} Mb/s", rate.mbps());

@@ -6,9 +6,11 @@
 // (rx_chan_slice.sv), in lockstep; here the tags, the sum g = Σ_i |Hs_i|² (sum_alone), the
 // link's one shift from the largest sum, g's store, Σg, each transceiver's pilot gains
 // (pilot_g, from chan_valid until the next packet's second pass), and the quotients. The
-// quotients take g at the pilots, which is the link's tracker for one transceiver; for more,
-// the tracker's constants are rx_track's (ADR 0013 decision 4, a later gate) and q_job 1 to 3
-// here are not the model's. xcvr is held through a packet.
+// quotients take g at the pilots, which is the link's tracker for one transceiver; for T > 1
+// transceivers in use (the largest xcvr + 1, at run time) the tracker's constants come from
+// each transceiver's pilot gains in 16-bit mantissas with a shift per factor (R0-17 gate 3b,
+// docs/gates/rx_channel.md 2026-12-16; link_float), on the same multiplier, and the outer
+// quotient waits for them. xcvr is held through a packet.
 // Golden model: radio_phy::rx_ofdm_fixed::{link_from_bins, link_tracker_constants, soft_scale}
 // (one chain: channel_from_bins, tracker_constants).
 // Gate G3: make -C hw rx_channel (one chain), make -C hw rx_channel_n (2, 4, 8 chains). Architecture and widths: docs/gates/rx_channel.md (G0),
@@ -238,14 +240,20 @@ module rx_channel_n
 
     logic [3:0]  mstep;
     logic        cr;                                 // the tracker's operands ready
+    // Over T > 1 the numerators are 48 bits and the spread 58 (its saturation, gate 3b's G0);
+    // one transceiver keeps its widths.
+    localparam int NW = NTX > 1 ? 48 : 46;          // N_o, N_i
+    localparam int DW = NW + 4;                      // d = 9N_o + N_i
+    localparam int SW = NTX > 1 ? 58 : 53;           // the spread
+    localparam int XW = SW + 3;                      // 5·(spread >> s)
     logic [29:0] po, pi;
-    logic [45:0] no, ni;
+    logic [NW-1:0] no, ni;
     logic [36:0] sa;
-    logic [52:0] spread;
-    logic [49:0] d;
+    logic [SW-1:0] spread;
+    logic [DW-1:0] d;
     logic [5:0]  s;
     logic [15:0] dn, nos, nis;
-    logic [52:0] sps;
+    logic [SW-1:0] sps;
     logic        dz, ovf;
     logic [NUM_W-1:0] num_o, num_i, num_v;
     logic [DEN_W-1:0] den28, den52;
@@ -257,6 +265,13 @@ module rx_channel_n
     logic [15:0] mb, mqb;
     logic [44:0] mph, mpl;
     logic [52:0] mp;
+    // The T > 1 sequence (g_link below) drives the multiplier while it runs.
+    logic        multi;                               // T > 1 in this packet
+    logic        l_done;
+    logic [36:0] l_ma;
+    logic [15:0] l_mb;
+    logic [NW-1:0] l_no, l_ni;
+    logic [SW-1:0] l_sp;
     always_comb begin
         unique case (mstep)
             4'd0:    begin ma = 37'(pg[0]); mb = 16'(pg[3]); end
@@ -267,6 +282,10 @@ module rx_channel_n
             4'd6:    begin ma = sa;         mb = 16'(b_op);  end
             default: begin ma = '0;         mb = '0;         end
         endcase
+        if (multi) begin
+            ma = l_ma;
+            mb = l_mb;
+        end
     end
     // Each byte's product is a module the synthesis tool maps by itself (lib/mul_alone.sv):
     // inside the flattened design the open flow left them 8.1 ns deep, alone 3.0 ns.
@@ -281,8 +300,173 @@ module rx_channel_n
         mp  <= {mph, 8'b0} + 53'(mpl);
     end
 
-    wire [55:0] x5   = {sps, 2'b00} + 56'(sps);      // 5·(spread >> s)
+    wire [XW-1:0] x5 = {sps, 2'b00} + XW'(sps);      // 5·(spread >> s)
     wire [23:0] y208 = 24'(dn) * 24'd208;            // 52·dn·2^(12 − 10)
+
+    // ---- the tracker's constants over T > 1 transceivers (R0-17 gate 3b) ----------------------
+    // Model: link_constants with link_s_bits 16 and link_float (radio_phy::rx_ofdm_fixed).
+    // Phase A, six steps a transceiver t: g₀g₃ (step 0), g₁g₂ (1), g₀g₃·(g₀+g₃) (4),
+    // g₁g₂·(g₁+g₂) (5); each product tagged, its tag read with it three edges on: S_o, S_i
+    // (33 bits) and D_o, D_i (49 bits) summed. Phase B: each of S_o, S_i, D_o, D_i, Σg to 16
+    // bits by its own right shift (D at least 1 before and after), then S_o², S_i², Σg·D_o,
+    // S_o²·D_i, S_i²·D_o, Σg·D_o·D_i, then N_o and N_i right-aligned to the larger exponent and
+    // the spread shifted by the difference of its own, saturated at 2^58 − 1.
+    if (NTX == 1) begin : g_link1
+        assign multi  = 1'b0;
+        assign l_done = 1'b0;
+        assign l_ma   = '0;
+        assign l_mb   = '0;
+        assign l_no   = '0;
+        assign l_ni   = '0;
+        assign l_sp   = '0;
+    end else begin : g_link
+        // T: the largest transceiver index in use, + 1.
+        logic [2:0] tmax;
+        always_comb begin
+            tmax = '0;
+            for (int c = 0; c < NCH; c++) if (xcvr[c] > tmax) tmax = xcvr[c];
+        end
+        assign multi = tmax != '0;
+
+        // A product issued in a clock is mp in the third clock after it (the multiplier's
+        // three stages); its tag travels with it and is read from tg2 then.
+        typedef enum logic [3:0] {T_NONE, T_PO, T_PI, T_DO, T_DI, T_SO2, T_SI2, T_GD,
+                                  T_NO, T_NI, T_SP} tag_t;
+        tag_t        tag, tg0, tg1, tg2;
+        logic        pa, pb;                             // phase A, phase B
+        logic [2:0]  lt;                                 // phase A's transceiver
+        logic [2:0]  lu;                                 // its step, 0 … 5
+        logic [3:0]  lb;                                 // phase B's step, 0 … 14
+        logic [29:0] lpo, lpi;
+        logic [32:0] so, si;                             // Σ_t g₀g₃, Σ_t g₁g₂
+        logic [48:0] dso, dsi;                           // Σ_t g₀g₃(g₀+g₃), Σ_t g₁g₂(g₁+g₂)
+        logic [15:0] mso, msi, mdo, mdi, mg;             // the mantissas
+        logic [5:0]  ao, ai, bo, bi, cg;                 // their shifts
+        logic [31:0] xo, xi, xg;
+        logic [47:0] rno, rni, rsp;
+
+        function automatic logic [5:0] cut16(input logic [63:0] v);
+            logic [5:0] n;
+            n = bitlen64(v);
+            cut16 = n > 6'd16 ? n - 6'd16 : 6'd0;
+        endfunction
+
+        wire [GW-1:0] g0 = pilot_g[lt][0];
+        wire [GW-1:0] g1 = pilot_g[lt][1];
+        wire [GW-1:0] g2 = pilot_g[lt][2];
+        wire [GW-1:0] g3 = pilot_g[lt][3];
+        wire [GW:0]   ga = {1'b0, g0} + {1'b0, g3};
+        wire [GW:0]   gb = {1'b0, g1} + {1'b0, g2};
+        // A pair no transceiver hears at both ends: D counts as 1 (the model's d.max(1)).
+        wire [48:0]   dso1 = dso == '0 ? 49'd1 : dso;
+        wire [48:0]   dsi1 = dsi == '0 ? 49'd1 : dsi;
+        wire [5:0]    bo_w = cut16(64'(dso1));
+        wire [5:0]    bi_w = cut16(64'(dsi1));
+        wire [5:0]    ao_w = cut16(64'(so));
+        wire [5:0]    ai_w = cut16(64'(si));
+        wire [5:0]    cg_w = cut16(64'(gsum));
+
+        always_comb begin
+            l_ma = '0;
+            l_mb = '0;
+            tag  = T_NONE;
+            // pa is set in P2DRAIN's last clocks: nothing is issued before QUOT.
+            if (pa && state == QUOT) begin
+                unique case (lu)
+                    3'd0: begin l_ma = 37'(g0);  l_mb = 16'(g3); tag = T_PO; end
+                    3'd1: begin l_ma = 37'(g1);  l_mb = 16'(g2); tag = T_PI; end
+                    3'd4: begin l_ma = 37'(lpo); l_mb = 16'(ga); tag = T_DO; end
+                    3'd5: begin l_ma = 37'(lpi); l_mb = 16'(gb); tag = T_DI; end
+                    default: ;
+                endcase
+            end else if (pb) begin
+                unique case (lb)
+                    4'd4:  begin l_ma = 37'(mso); l_mb = mso; tag = T_SO2; end
+                    4'd5:  begin l_ma = 37'(msi); l_mb = msi; tag = T_SI2; end
+                    4'd6:  begin l_ma = 37'(mg);  l_mb = mdo; tag = T_GD;  end
+                    4'd8:  begin l_ma = 37'(xo);  l_mb = mdi; tag = T_NO;  end
+                    4'd9:  begin l_ma = 37'(xi);  l_mb = mdo; tag = T_NI;  end
+                    4'd10: begin l_ma = 37'(xg);  l_mb = mdi; tag = T_SP;  end
+                    default: ;
+                endcase
+            end
+        end
+
+        // The alignment: N_o, N_i to the larger exponent, the spread by the difference of its
+        // own, saturated at 2^58 − 1 (link_constants' LINK_SPREAD_MAX).
+        wire [7:0] eo  = {1'b0, ao, 1'b0} + 8'(bi);
+        wire [7:0] ei  = {1'b0, ai, 1'b0} + 8'(bo);
+        wire [7:0] top = eo > ei ? eo : ei;
+        wire signed [9:0] es = $signed(10'(cg) + 10'(bo) + 10'(bi)) - $signed(10'(top));
+        wire [9:0] es_up = 10'(es);
+        wire [9:0] es_dn = 10'(-es);
+        wire [9:0] sp_n  = 10'(bitlen64(64'(rsp)));
+        logic [SW-1:0] sp_al;
+        always_comb begin
+            if (es >= 0) sp_al = sp_n + es_up > 10'd58 ? '1 : SW'(rsp) << es_up;
+            else         sp_al = SW'(rsp >> es_dn);
+        end
+
+        always_ff @(posedge clk) begin
+            tg0 <= tag;
+            tg1 <= tg0;
+            tg2 <= tg1;
+            if (!rst_n || drop || state != QUOT || !multi || cr) begin
+                pa     <= state == P2DRAIN && multi;
+                pb     <= 1'b0;
+                lt     <= '0;
+                lu     <= '0;
+                lb     <= '0;
+                l_done <= 1'b0;
+                so     <= '0;
+                si     <= '0;
+                dso    <= '0;
+                dsi    <= '0;
+            end else begin
+                unique case (tg2)
+                    T_PO:  begin lpo <= mp[29:0]; so <= so + 33'(mp[29:0]); end
+                    T_PI:  begin lpi <= mp[29:0]; si <= si + 33'(mp[29:0]); end
+                    T_DO:  dso <= dso + 49'(mp[45:0]);
+                    T_DI:  dsi <= dsi + 49'(mp[45:0]);
+                    T_SO2: xo  <= mp[31:0];
+                    T_SI2: xi  <= mp[31:0];
+                    T_GD:  xg  <= mp[31:0];
+                    T_NO:  rno <= mp[47:0];
+                    T_NI:  rni <= mp[47:0];
+                    T_SP:  rsp <= mp[47:0];
+                    default: ;
+                endcase
+                if (pa) begin
+                    lu <= lu == 3'd5 ? 3'd0 : lu + 3'd1;
+                    if (lu == 3'd5) begin
+                        lt <= lt + 3'd1;
+                        if (lt == tmax) begin
+                            pa <= 1'b0;
+                            pb <= 1'b1;
+                        end
+                    end
+                end
+                if (pb && !l_done) begin
+                    lb <= lb + 4'd1;
+                    // Step 3: the last D was read at the end of step 2.
+                    if (lb == 4'd3) begin
+                        {ao, ai, bo, bi, cg} <= {ao_w, ai_w, bo_w, bi_w, cg_w};
+                        mso <= 16'(so >> ao_w);
+                        msi <= 16'(si >> ai_w);
+                        mdo <= 16'(dso1 >> bo_w);
+                        mdi <= 16'(dsi1 >> bi_w);
+                        mg  <= 16'(gsum >> cg_w);
+                    end
+                    if (lb == 4'd14) begin
+                        l_no   <= NW'(rno >> (top - eo));
+                        l_ni   <= NW'(rni >> (top - ei));
+                        l_sp   <= sp_al;
+                        l_done <= 1'b1;
+                    end
+                end
+            end
+        end
+    end
 
     // ---- the divider's jobs ----------------------------------------------------------------
     logic       waiting;
@@ -372,16 +556,24 @@ module rx_channel_n
             endcase
 
             // The tracker's products and shifts, one step a clock from QUOT's first.
-            if (state == QUOT && !cr) begin
+            // Over T > 1, g_link makes N_o, N_i and the spread; the steps from 10 on are shared.
+            if (state == QUOT && !cr && multi && mstep < 4'd10) begin
+                if (l_done) begin
+                    no     <= l_no;
+                    ni     <= l_ni;
+                    spread <= l_sp;
+                    mstep  <= 4'd10;
+                end
+            end else if (state == QUOT && !cr) begin
                 mstep <= mstep + 4'd1;
                 unique case (mstep)
                     4'd3: po <= mp[29:0];
                     4'd4: pi <= mp[29:0];
                     4'd5: sa <= mp[36:0];
-                    4'd7: no <= mp[45:0];
-                    4'd8: ni <= mp[45:0];
-                    4'd9: spread <= mp;
-                    4'd10: d <= {no, 3'b000} + 50'(no) + 50'(ni);
+                    4'd7: no <= NW'(mp[45:0]);
+                    4'd8: ni <= NW'(mp[45:0]);
+                    4'd9: spread <= SW'(mp);
+                    4'd10: d <= DW'({no, 3'b000}) + DW'(no) + DW'(ni);
                     4'd11: s <= bitlen64(64'(d)) > 6'(M_BITS) ? bitlen64(64'(d)) - 6'(M_BITS) : 6'd0;
                     4'd12: begin
                         dn  <= 16'(d >> s);
@@ -396,7 +588,7 @@ module rx_channel_n
                         num_i <= (NUM_W'(nis) << (K_FRAC + 1)) + NUM_W'(dn) * NUM_W'(14);
                         den28 <= DEN_W'(dn) * DEN_W'(28);
                         den52 <= DEN_W'(dn) * DEN_W'(52);
-                        ovf   <= x5 >= 56'(y208);
+                        ovf   <= x5 >= XW'(y208);
                         num_v <= NUM_W'(x5) << V_FRAC;
                         cr    <= 1'b1;
                     end

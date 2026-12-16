@@ -69,6 +69,10 @@ pub struct FixedOfdmConfig {
     /// tracker's constants are formed ([`link_tracker_constants`]; R0-17 gate 3b, its G2 in
     /// `docs/gates/rx_track.md`); `None`: not cut.
     pub link_s_bits: Option<u32>,
+    /// With `link_s_bits`: each of S_o, S_i, D_o, D_i and Σg cut to `link_s_bits` bits by its
+    /// own shift, the products aligned after, so that every product is bounded; `false`: D by
+    /// 2k as S by k (gate 3b's first G2).
+    pub link_float: bool,
     /// Half a table address is added to the data path's rotation phases before the table is
     /// addressed (rounding instead of the front's truncation).
     pub rot_round: bool,
@@ -97,7 +101,10 @@ impl Default for FixedOfdmConfig {
             track_bits: 16,
             coef_frac: 16,
             var_frac: 10,
-            link_s_bits: None,
+            // R0-17 gate 3b (docs/gates/rx_track.md, rx_channel.md, 2026-12-16): the hardware's
+            // form of the constants over T > 1.
+            link_s_bits: Some(16),
+            link_float: true,
             rot_round: true,
             traceback: TRACEBACK_DEPTH,
             front: FixedRxConfig::default(),
@@ -1356,6 +1363,9 @@ pub fn link_tracker_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Tracker
     link_constants(link, fx).unwrap_or_default()
 }
 
+/// The spread's saturation in the per-factor form of [`link_constants`]: 2^58 − 1.
+const LINK_SPREAD_MAX: i128 = (1 << 58) - 1;
+
 fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConstants> {
     fx.is_valid().then_some(())?;
     if let [g] = link.pilot_gains.as_slice() {
@@ -1389,16 +1399,48 @@ fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConst
     let (mut si, mut d_i) = pair(1, 2)?;
     // The cut (fx.link_s_bits): S_o, S_i right by k, D_o, D_i right by 2k (each at least 1
     // after), which keeps N_o : N_i : spread up to the cuts' rounding.
-    if let Some(bits) = fx.link_s_bits {
-        let k = bit_len(so.max(si)).saturating_sub(bits);
-        (so, si) = (so >> k, si >> k);
-        (d_o, d_i) = ((d_o >> (2 * k)).max(1), (d_i >> (2 * k)).max(1));
+    let mut gsum = i128::from(link.gain_sum.max(0) >> cut);
+    match (fx.link_s_bits, fx.link_float) {
+        (Some(bits), false) => {
+            let k = bit_len(so.max(si)).saturating_sub(bits);
+            (so, si) = (so >> k, si >> k);
+            (d_o, d_i) = ((d_o >> (2 * k)).max(1), (d_i >> (2 * k)).max(1));
+        }
+        // Each factor to `bits` with its own shift (a floating-point form of 16-bit
+        // mantissas): N_o carries 2^(2a_o+b_i), N_i 2^(2a_i+b_o), the spread 2^(c+b_o+b_i).
+        // The products are aligned to the larger N's exponent by a right shift (what drops
+        // is below d's top bits, which finish_constants keeps), the spread to it either way.
+        (Some(bits), true) => {
+            let sh = |v: i128| bit_len(v).saturating_sub(bits);
+            let (ao, ai, bo, bi, c) = (sh(so), sh(si), sh(d_o), sh(d_i), sh(gsum));
+            (so, si) = (so >> ao, si >> ai);
+            (d_o, d_i) = ((d_o >> bo).max(1), (d_i >> bi).max(1));
+            gsum >>= c;
+            let (eo, ei) = (2 * ao + bi, 2 * ai + bo);
+            let top = eo.max(ei);
+            let no = so.checked_mul(so)?.checked_mul(d_i)? >> (top - eo);
+            let ni = si.checked_mul(si)?.checked_mul(d_o)? >> (top - ei);
+            let spread = gsum.checked_mul(d_o)?.checked_mul(d_i)?;
+            let es = (c + bo + bi) as i32 - top as i32;
+            // The left shift saturates at 2^58 − 1 (`LINK_SPREAD_MAX`): d < 10·2^48, so any
+            // spread from 2^57 already meets the variance's cap, 5(spread >> s) ≥ 208dn
+            // (docs/gates/rx_channel.md, gate 3b's G0).
+            let spread = if es >= 0 {
+                if bit_len(spread) + es.unsigned_abs() > 58 {
+                    LINK_SPREAD_MAX
+                } else {
+                    spread << es.unsigned_abs()
+                }
+            } else {
+                spread >> es.unsigned_abs().min(127)
+            };
+            return finish_constants(no, ni, spread, fx);
+        }
+        (None, _) => {}
     }
     let no = so.checked_mul(so)?.checked_mul(d_i)?;
     let ni = si.checked_mul(si)?.checked_mul(d_o)?;
-    let spread = i128::from(link.gain_sum.max(0) >> cut)
-        .checked_mul(d_o)?
-        .checked_mul(d_i)?;
+    let spread = gsum.checked_mul(d_o)?.checked_mul(d_i)?;
     finish_constants(no, ni, spread, fx)
 }
 

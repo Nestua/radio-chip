@@ -594,3 +594,27 @@ D' < 2^(32−k), and with k = 0 (a weak link whose S already fits 16 bits) N = S
 2^64. The products then do not fit the 46-bit path of `constants_one`. The RTL needs a bound
 on D' as well: cut D by more and S by the matching half, or normalise D before the product.
 Its own G2 comes against this model before any RTL.
+
+## 2026-12-16 · G2 · gate 3b: the constants with a shift per factor (the hardware's form)
+
+**Why another form.** The cut of 2026-12-16 above bounded S but not D, so on a weak link
+the products could reach 2^64. Two forms with a 16-bit mantissa per factor were measured
+(`tests/g2_link_constants.rs`, 20000 random links):
+
+| Form | Largest \|Δ\| at 16 bits | At 20 bits |
+|---|---|---|
+| one shift shared by D_o and D_i (likewise S, Σg) | 1075 / 3226 / 618 | 520 / 1562 / 205 |
+| a shift per factor, products aligned after | **1 / 1 / 1** | 1 / 1 / 1 |
+
+Columns are outer / inner / variance. The shared shift loses because the smaller D takes
+the larger one's shift and loses its precision, and it enters N directly. The per-factor
+form's products are at most 48 bits, and the spread's left shift is at most 21
+(`docs/gates/rx_channel.md`, the G0).
+
+**PER** (`rxlink 400 16 float`, the commit before the spread's saturation, which no case
+reaches, on the build server) → `reports/rx_link_f16.txt`. All 15 lines are **identical**
+to `reports/rx_link.txt` (no cut): the same PER at every SNR, so no frame decoded
+differently.
+
+**Decision:** this form, at 16 bits, is the model's default (`link_s_bits` = Some(16),
+`link_float`) and is what `rx_channel_n` builds (G3 in `docs/gates/rx_channel.md`).
