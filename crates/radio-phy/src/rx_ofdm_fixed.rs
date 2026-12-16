@@ -101,8 +101,10 @@ impl Default for FixedOfdmConfig {
             track_bits: 16,
             coef_frac: 16,
             var_frac: 10,
-            link_s_bits: None,
-            link_float: false,
+            // R0-17 gate 3b (docs/gates/rx_track.md, rx_channel.md, 2026-12-16): the hardware's
+            // form of the constants over T > 1.
+            link_s_bits: Some(16),
+            link_float: true,
             rot_round: true,
             traceback: TRACEBACK_DEPTH,
             front: FixedRxConfig::default(),

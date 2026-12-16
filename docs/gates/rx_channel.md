@@ -389,3 +389,64 @@ Per transceiver t, its four pilot gains g are already cut to 15 bits by the link
   2^15 − 1, one pair unheard (D = 1), and Σg small against the D's (a large left shift).
 - Mutants: a shared shift for D_o and D_i (the G2's bad variant), the alignment on the smaller
   exponent, and the spread's correction with the wrong sign.
+
+## 2026-12-16 · G3 · the tracker's constants over T > 1 transceivers (gate 3b)
+
+**The block.** `rx_channel_n`'s `g_link` (NTX > 1) implements the G0 above.
+- T comes at run time: the largest `xcvr` + 1.
+  - T = 1 takes the existing six products, so a link on one transceiver is unchanged at
+    any NTX.
+  - T > 1 takes phase A, six clocks a transceiver on the shared 37 × 16 multiplier:
+    g₀g₃, g₁g₂, then each times its pair's sum.
+  - Then phase B, 15 clocks: the five mantissas and their shifts, six products, the
+    alignment, and the spread saturated at 2^58 − 1. N_o, N_i and the spread then enter the
+    existing steps 10 to 13.
+- Each product carries a tag through the multiplier's three stages and is read by it, so
+  phase A's steps can overlap between transceivers.
+- Over T > 1 the numerators are 48 bits, d 52, the spread 58. NTX = 1 keeps 46, 50 and 53.
+- **The model's default** is now `link_s_bits` = Some(16) with `link_float`: the
+  hardware's form. Only `hw/vectors/rx_channel_n.txt` changes; no other vector file
+  depends on it.
+
+**Vectors** (`rvec rx_channel_n`). Every T from 3 to N − 1 is now a map of its own (chain i
+on transceiver i mod t), so N = 8 covers T = 1 to 8. Each map also gets gate 3b's rails:
+- pilot −21 silent on every chain: the outer pair unheard, S_o = 0, D_o = 1;
+- only the pilots heard: Σg small against the D's;
+- every bin at the rail (already there): every gain at 2^15 − 1.
+
+**The bench** (`tb_rx_channel_n.cpp`) now compares quotients 1 to 3 at every T. Over T > 1
+they come 6T edges later than at T = 1: the outer division waits for the constants.
+
+**Evidence** (`make -C hw rx_channel rx_channel_n`, fed4af9 + this change):
+- `rx_channel` (one chain): the same line as on `main`, 809457 edges, 0 mismatches.
+- `rx_channel_n`, 0 mismatches at each NCH:
+
+| NCH | Packets × 3 passes | Quotients | Edges |
+|---|---|---|---|
+| 2 | 126 | 1008 | 166760 |
+| 4 | 142 | 1136 | 189056 |
+| 8 | 206 | 1648 | 280150 |
+
+- `make -C hw lint` is clean.
+
+**The first run** had 328 mismatches. The cause was `pa`, set in P2DRAIN's last clocks,
+which issued g₀g₃ before QUOT: three extra products were added to S_o. Now nothing is issued
+before QUOT.
+
+**Mutants** (`scratchpad/mut3b.py`, `VERILATOR="verilator -Wno-fatal"`, restored with `cp` and
+a new mtime). All 6 fail at NCH 2:
+
+| Mutant | Mismatches |
+|---|---|
+| one shift for D_o and D_i | 8 |
+| aligned on the smaller exponent | 264 |
+| the spread's correction with its sign flipped | 186 |
+| no floor of 1 on D_o | 24 |
+| one transceiver short | 872 |
+| the inner pair times the outer pair's sum | 348 |
+
+**Open.**
+- PER with this form (`rxlink 400 16 float`) is running on the build server. Its result goes
+  in `docs/gates/rx_track.md` before the merge.
+- `rx_track_n`'s vectors still take their constants from `rvec rx_track_n`'s own drawing,
+  not from `rx_channel_n`. The two blocks meet in the integration gate.

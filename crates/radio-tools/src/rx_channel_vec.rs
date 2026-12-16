@@ -339,11 +339,17 @@ pub fn package(out: &mut impl Write) -> io::Result<()> {
     )
 }
 
+/// The pilots' bins in the FFT's order: −21, −7, 7, 21.
+const PILOTS: [usize; 4] = [43, 57, 7, 21];
+/// Pilot −21's bin.
+const PILOT_M21: usize = 43;
+
 /// A link's case: each chain's T1 and T2 bins, and each chain's transceiver.
 type LinkCase = (Vec<Case>, Vec<usize>);
 
 /// The transceiver maps tried for `n` chains: all on one, each on its own, two halves,
-/// alternating, and three random maps with every transceiver used.
+/// alternating, chain i on i mod t for every t from 3 to n − 1 (R0-17 gate 3b: every T),
+/// and three random maps with every transceiver used.
 fn maps(n: usize, rng: &mut Rng) -> Vec<Vec<usize>> {
     let mut m = vec![
         vec![0; n],
@@ -351,6 +357,9 @@ fn maps(n: usize, rng: &mut Rng) -> Vec<Vec<usize>> {
         (0..n).map(|i| i * 2 / n).collect(),
     ];
     m.push((0..n).map(|i| i % 2).collect());
+    for t in 3..n {
+        m.push((0..n).map(|i| i % t).collect());
+    }
     for _ in 0..3 {
         let t = 1 + (rng.next_u64() % n as u64) as usize;
         // Every transceiver gets a chain: the first t chains take 0..t, shuffled with the rest.
@@ -390,6 +399,27 @@ fn link_cases(n: usize, rng: &mut Rng, hi: i64) -> Vec<LinkCase> {
         let mut quiet = vec![zero; n];
         quiet[n - 1] = pick(rng);
         out.push((quiet, map.clone()));
+        // Gate 3b's rails (docs/gates/rx_channel.md, 2026-12-16): pilot −21 silent on every
+        // chain (the outer pair unheard: S_o = 0, D_o = 1), and only the pilots heard (Σg
+        // small against the D's: the spread's shift at its most negative).
+        let mut unheard: Vec<Case> = (0..n).map(|_| pick(rng)).collect();
+        for c in unheard.iter_mut() {
+            c.0[PILOT_M21] = (0, 0);
+            c.1[PILOT_M21] = (0, 0);
+        }
+        out.push((unheard, map.clone()));
+        let pilots: Vec<Case> = (0..n)
+            .map(|_| {
+                let c = pick(rng);
+                let (mut a, mut b) = ([(0i64, 0i64); N], [(0i64, 0i64); N]);
+                for k in PILOTS {
+                    a[k] = c.0[k];
+                    b[k] = c.1[k];
+                }
+                (a, b)
+            })
+            .collect();
+        out.push((pilots, map.clone()));
     }
     let flat = [(1000i64, -700i64); N];
     for m in 16u32..=33 {

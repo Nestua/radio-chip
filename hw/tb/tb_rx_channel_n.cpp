@@ -6,9 +6,9 @@
 //   - shift, Σg and its bit length with chan_valid, exactly CHAN edges after the edge that took
 //     T2's last used bin (as one chain: the slices add no edge);
 //   - each transceiver's four pilot gains (pilot_g) from chan_valid;
-//   - BPSK's scale exactly at its edge; with one transceiver also the two coefficients and the
-//     variance at theirs (with more, the tracker's constants are rx_track's, a later gate: the
-//     block's quotients 1 to 3 are taken and not compared);
+//   - BPSK's scale, the two coefficients and the variance, each exactly at its edge; over T > 1
+//     transceivers the constants of link_float's form (R0-17 gate 3b), quotients 1 to 3 then
+//     6T edges later than at T = 1;
 //   - the scale of every modulation on request, REQ_EXTRA + its quotient bits edges after it;
 //   - each chain's Hs and g of the 52 used bins read back through the stores' ports.
 // Two passes over the packets: (1) the bins back to back in fft64's order (bit-reversed), T2
@@ -263,13 +263,14 @@ struct Gate {
         }
         const long want[4] = {p.q[0], p.outer, p.inner, p.var};
         for (int j = 0; j < 4; ++j) {
-            if (qs[j] != Q_AT[j]) fail("quotient " + std::to_string(j) + " at " + std::to_string(qs[j]));
-            if (j == 0 || p.t == 1) {
-                if (qv[j] != want[j])
-                    fail("quotient " + std::to_string(j) + " " + std::to_string(qv[j]) + " want " +
-                         std::to_string(want[j]));
-                ++quotients;
-            }
+            // Over T > 1 the constants take six clocks a transceiver (phase A) and the outer
+            // quotient waits for them: quotients 1 to 3 come 6T edges later than at T = 1.
+            const long at = Q_AT[j] + (j > 0 && p.t > 1 ? 6L * p.t : 0L);
+            if (qs[j] != at) fail("quotient " + std::to_string(j) + " at " + std::to_string(qs[j]));
+            if (qv[j] != want[j])
+                fail("quotient " + std::to_string(j) + " " + std::to_string(qv[j]) + " want " +
+                     std::to_string(want[j]));
+            ++quotients;
         }
         // Every modulation's scale on request.
         for (int m = 0; m < 4; ++m) {
