@@ -370,7 +370,7 @@ Per transceiver t, its four pilot gains g are already cut to 15 bits by the link
 - The shifts are leading-zero counts on the sums (33 and 49 bits) and on Σg.
 - The left shift of the spread in step 5 needs a bound. The variance is capped anyway, so a
   shift that would take the spread past what the cap needs saturates: the comparison
-  5(spread >> s) ≥ 208dn holds then. The model saturates the same way.
+  5(spread >> s) ≥ 208dn holds then. The model does not saturate yet: it gets the same rule together with the RTL, before the vectors are generated.
 - One transceiver keeps `constants_one`, so N = 1 is unchanged to the bit and to the cycle
   (ADR 0013).
 
