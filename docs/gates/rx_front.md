@@ -6338,3 +6338,26 @@ of the waiver's length.
 
 Through the flow (`fr2_rx_front`): **+0.34 ns setup, hold +0.15 ns, 0 failing endpoints** (was
 −0.80 ns after the clock tree in `fr1`). `scripts/check.sh` green.
+
+## 2026-12-16 · report · the front's PER reports rerun after R0-08c (detector A's run 8, θ 0.425, the rise and its waiver)
+
+The seven committed reports that pass through detector A, made again from main c4d200f (the
+detector of #157; no change to it since but #185's timing, which keeps every value) on the
+build server: `cargo build --release -p radio-tools --bins`, then `<bin> <mode> 2000` for
+`rxper fixed`, `rxper stream`, `rxagc loop`, `release`, `level`, `dc`, `per`, all exit 0. The
+files in `docs/gates/reports/` are replaced by them.
+
+| Report | Lines changed | What moves |
+|---|---|---|
+| `rx_ofdm_fixed.txt` | 18 of 85 | PER by ≤ 0.001 a cell; the SNR at 10 % PER by ≤ 0.1 dB, the integer receiver's loss against float by ≤ 0.01 dB |
+| `rx_front_stream.txt` | 1 of 18 | TGn D 54 Mb/s: 219 → 218 errors of 2000, 10 → 11 of one kind |
+| `rx_front_agc_loop.txt` | 20 of 93 | in the model's default column (front + release by rate) errors by ≤ 1 of 2000 a cell; in the variant *front + release +40* the rows *under −25 dB* lose 31 to 48 errors (276 → 228 at 12 Mb/s), and *t<max + front +400* moves by up to 10 (56 → 66, noise −5, frame + SIFS); detections of the 4000 by up to 3 (467 → 470) |
+| `rx_front_agc_release.txt` | 13 of 122 | errors by ≤ 6 of 2000 a cell (29 → 35, *under −10 dB* 12 Mb/s, fifth column), ≤ 3 elsewhere; detections of the 4000 by up to 8 |
+| `rx_ofdm_agc_level.txt` | 12 of 81 | ≤ 1 frame of 2000 a cell down to −48 dBFS; up to 4 at −54 and −60 dBFS (413 → 409), where 200 to 900 fail |
+| `rx_ofdm_agc_dc.txt` | 1 of 90 | 850 → 849 of 2000 in one cell |
+| `rx_ofdm_agc_per.txt` | 22 of 187 | ≤ 2 frames of 2000 a cell; every SNR at 10 % PER within 0.01 dB |
+
+The changes are a few frames of 2000 a cell, larger only in a variant of `rxagc loop` that
+was measured and not chosen (*front + release +40*); no conclusion drawn from these reports
+changes. The detector of R0-08c is the one the
+journals' figures stand for from here on.
