@@ -421,7 +421,7 @@ fn ltf_bins(rng: &mut Rng, level: i32, fx: &FixedOfdmConfig) -> ([IQ; N], [IQ; N
 /// The transceiver maps for `n` chains with T ≤ min(n, 6) (the block's limit, G0 2026-12-15):
 /// one transceiver, pairs, alternating, each its own (n ≤ 6), and random maps with every
 /// transceiver used.
-fn link_maps(n: usize, rng: &mut Rng) -> Vec<Vec<usize>> {
+pub(crate) fn link_maps(n: usize, rng: &mut Rng) -> Vec<Vec<usize>> {
     let tmax = n.min(6);
     let mut m = vec![
         vec![0; n],

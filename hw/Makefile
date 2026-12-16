@@ -16,7 +16,7 @@ VERILATOR ?= verilator
 VFLAGS    := --cc --exe --build -Wall --x-assign unique --x-initial unique lint.vlt
 RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
-VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_track_n rx_deint rx_signal rx_octets rx_data rx_top
+VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_track_n rx_deint rx_signal rx_octets rx_data rx_data_n rx_top
 # Vectors with no block of their own name: the CORDIC's, replayed by `cordic_iter` and
 # `cordic_arb` (the pipelined block they were made for went with ADR 0012).
 VEC_ONLY  := cordic
@@ -52,6 +52,7 @@ TOP_rx_deint := rx_deint
 TOP_rx_signal := signal_chain
 TOP_rx_octets := rx_octets
 TOP_rx_data   := rx_data
+TOP_rx_data_n := rx_data_n
 TOP_round_sat := round_sat_bank
 TOP_ltf_corr  := ltf_corr
 TOP_cordic_arb := cordic_arb
@@ -93,7 +94,7 @@ SRC_rx_octets := rtl/rx_octets.sv
 SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/round_sat.sv rtl/lib/ram_1w1r.sv \
                  $(ALONE) rtl/fft64.sv rtl/div_serial.sv rtl/div_share.sv rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv rtl/cordic_iter.sv \
                  rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_sym_slice.sv rtl/rx_symbol_n.sv rtl/rx_symbol.sv rtl/rx_track_n.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
-                 rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data.sv
+                 rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data_n.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
 SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/ltf_corr.sv
 SRC_cordic_arb := $(GEN_RTL) rtl/cordic_iter.sv rtl/cordic_arb.sv
@@ -118,6 +119,7 @@ SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) r
                  tb/handoff_alone.sv
 SRC_handoff   := $(SRC_front) rtl/dc_estimate.sv rtl/rx_handoff.sv tb/handoff_chain.sv
 # The receiver whole: the front's files, the hand-off's, then the data path's that are not the front's.
+SRC_rx_data_n := $(SRC_rx_data)
 SRC_rx_top    := $(SRC_front) rtl/dc_estimate.sv rtl/rx_handoff.sv $(filter-out $(SRC_front),$(SRC_rx_data)) rtl/rx_top.sv
 
 .PHONY: all lint vectors clean $(BLOCKS)
@@ -287,6 +289,16 @@ rx_data: vectors/rx_data.txt
 	$(VERILATOR) $(VFLAGS) -O3 --Mdir obj_dir/rx_data --top-module rx_data \
 		$(SRC_rx_data) tb/tb_rx_data.cpp -o sim_rx_data
 	./obj_dir/rx_data/sim_rx_data vectors/rx_data.txt +verilator+rand+reset+2
+
+# The data path over N chains (R0-17 gate 4): rx_data_n at NCH = 2, 4, 8 (NTX = min(NCH, 6)),
+# every beat's take and every event against RxDataSchedule::new_link.
+rx_data_n: vectors/rx_data_n.txt
+	for n in 2 4 8; do t=$$( [ $$n -gt 6 ] && echo 6 || echo $$n ); \
+		rm -rf obj_dir/rx_data_n/$$n && mkdir -p obj_dir/rx_data_n/$$n && \
+		$(VERILATOR) $(VFLAGS) -O3 -GNCH=$$n -GNTX=$$t -CFLAGS -DNCH=$$n --Mdir obj_dir/rx_data_n/$$n \
+			--top-module rx_data_n $(SRC_rx_data) tb/tb_rx_data_n.cpp -o sim && \
+		./obj_dir/rx_data_n/$$n/sim vectors/rx_data_n.txt +verilator+rand+reset+2 || exit 1; \
+	done
 
 # The receiver whole: the front, the hand-off and the data path joined, the ADC's samples in
 # and the MAC's events out, against the closed loop of the hand-off's and the data path's
