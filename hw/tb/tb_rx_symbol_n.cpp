@@ -11,7 +11,8 @@
 //               product written (its beat 0 + 48); beat t at beat 0 + t;
 //   cr_valid    transceiver 0's kCr + 4·(T − 1) after: this symbol's last product written,
 //               θ's edge − 1, the previous soft pass's last read (its first soft + 47·T − 6);
-//               transceiver t's on the edge of φ_(t−1);
+//               transceiver t's on the edge that takes t − 1's (held until taken: the
+//               requests back to back, gate 4, docs/gates/rx_data.md);
 //   phi_valid   kPhi after the CORDIC took the request, phi_tx = t;
 //   soft_valid  kSoft + T − 1 after: the last φ_t, the scale's edge, the modulation's edge
 //               (data); subcarrier j at the first + j·T.
@@ -200,7 +201,7 @@ struct Gate {
         long tnext = t0 + rng.below(500);
         long theta_edge[1024];
         // expectations
-        int pil_sym = 0, pil_beat = 0, phi_k = 0, req_k = 0, soft_sym = 0, soft_j = 0;
+        int pil_sym = 0, pil_beat = 0, phi_k = 0, req_k = 0, take_k = 0, soft_sym = 0, soft_j = 0;
         long pil_edge[1024], first_soft[1024];
         std::vector<long> take_edge(1024 * 6), phi_edge(1024 * 6);
         bool cr_seen = false;
@@ -304,8 +305,10 @@ struct Gate {
             if (take_now) {
                 pending = false;
                 waited = 0;
-                if (phi_k >= ns * T) error("a CORDIC request too many");
-                else take_edge[phi_k] = edge;
+                cr_seen = false;   // the next request starts after a take
+                // A take may come in the previous answer's cycle: counted on its own.
+                if (take_k >= ns * T) error("a CORDIC request too many");
+                else take_edge[take_k++] = edge;
             }
             // outputs
             // φ before the request: transceiver t's request comes on φ_(t−1)'s edge.
@@ -321,7 +324,6 @@ struct Gate {
                     phi_edge[phi_k] = edge;
                     ++phi_k;
                     ++phis;
-                    cr_seen = false;
                 }
             }
             if (pending && !dut.cr_valid) error("the request fell before it was taken");
@@ -338,8 +340,8 @@ struct Gate {
                         if (s > 0) trig = std::max(trig, first_soft[s - 1] + 47 * T - 6);
                         const long want = trig + kCr + 4 * (T - 1);
                         if (edge != want) error("cr_valid's edge", edge, want);
-                    } else if (edge != phi_edge[req_k - 1]) {
-                        error("cr_valid's edge after a phase", edge, phi_edge[req_k - 1]);
+                    } else if (edge != take_edge[req_k - 1]) {
+                        error("cr_valid's edge after a take", edge, take_edge[req_k - 1]);
                     }
                 }
                 ++req_k;
