@@ -927,3 +927,78 @@ rates.
 - Mutant: the φ chain with its old gap fails at T = 6 with the CORDIC-order violation.
 - The schedule's other T terms are checked against the RTL by `rx_data_n`'s G3, the next
   step.
+
+## 2026-12-16 · G3 · gate 4: `rx_data_n` over 2, 4, 8 chains
+
+**The RTL.** `hw/rtl/rx_data_n.sv` (parameters NCH and NTX) is `rx_data`'s former body with
+the per-chain parts widened:
+- one `fft64` per chain, all in step, with chain 0's valid and bin index standing for all;
+- `rx_channel_n`, `rx_symbol_n` and `rx_track_n` in place of the one-chain blocks;
+- the map `xcvr[NCH]` as a port, held through a packet. T − 1 is its largest entry (for
+  `rx_track_n`; the other two read T from the map themselves);
+- `pil_ready` from the tracker to the symbol block.
+
+The reader, the CORDIC and divider sharing, the back half and the MAC's events are
+untouched. `rx_data.sv` is now the wrapper with NCH = NTX = 1, as `rx_channel`, `rx_symbol`
+and `rx_track` are.
+
+**The vectors** (`rvec rx_data_n`, `hw/vectors/rx_data_n.txt`, 7.1 MB). The format is
+`rvec rx_data`'s, plus an X line (N, T, the map) and N (re, im) pairs per sample. The writer
+(`run_split`) is now shared with `rvec rx_data`; `rx_data.txt` and `rx_top.txt` are
+byte-identical. For N = 2, 4, 8, the maps of `rx_symbol_n`'s vectors (T from 1 to 6), 63 runs
+in all:
+- a short frame at a beat a cycle;
+- a frame at the antenna's pace (8 clocks a beat) at ±40 ppm, then the next packet aborted
+  (Acquisition) mid-data;
+- one of: a frame cut short (Stopped), noise (SIGNAL fails, or passes by chance and ends
+  truncated), no clock ratio, or a pace that changes mid-frame;
+- three long frames (6 Mb/s, 800 octets, ±60 ppm): the windows move both ways.
+
+Each chain has its own two-tap channel at 25 dB, with the carrier offset of the clock's
+oscillator removed by the first beat's CFO word, as the hand-off's NCO does. This is not
+the G0's TGn D: the gate needs the models' coverage, not the channel's realism.
+
+Coverage: 51 decoded, 4 SIGNAL failed, 8 truncated, 20 aborted; 1388 waits; 330 windows
+early and 165 late; 51 ages, 12 of them wrapping. Seed zero is not covered over N: the
+octets block is shared and unchanged, and `rx_data`'s gate covers it.
+
+**Evidence** (`make -C hw rx_data_n`, 0 mismatches at every N):
+
+| NCH | runs | cycles | beats | events |
+|---|---|---|---|---|
+| 2 | 22 | 215442 | 47921 | 2523 |
+| 4 | 22 | 221171 | 48321 | 2394 |
+| 8 | 19 | 190435 | 43657 | 2079 |
+
+- `make -C hw rx_data`: the same line as on main, 61 runs, 605818 cycles, 0 mismatches.
+- Lint is clean at NCH 1, 2, 4, 8.
+
+**Mutants.** Each was restored with `cp` and `touch`, and `cmp` confirmed the restore.
+
+| Mutant | Result |
+|---|---|
+| RTL: chain samples rotated by one slice (the G0's "wrong slice") | NCH 2: 0 (a swap of two chains is a relabelling, and the combining is symmetric); NCH 4: 14 mismatches |
+| RTL: T taken as NTX rather than from the map | NCH 2: 5604 |
+| RTL: the soft pass after the first transceiver's phase only | NCH 2: 2158 |
+| RTL: `pil_ready` tied high | survives at every N: equivalent here, see below |
+| Model: the tracker's 8(T − 1) dropped from the outer request | 191 / 269 / 202 |
+| Model: the soft values' T − 1 dropped | 2814 / 5903 / 2932 |
+| Model: the channel's 6T dropped | identical vectors: not observable here, see below |
+
+- **`pil_ready` is equivalent inside `rx_data_n`.** Data window k waits for θ of symbol
+  k − 1 (+2), and θ comes at least 91 edges after that symbol's step starts. Symbol k's
+  pilots therefore come after the tracker's sets are free (step + 8T, at most 48). The
+  interlock is kept for the block's own contract, and `rx_symbol_n`'s bench exercises it.
+- **The channel's 6T is not observable here.** The quotients arrive hundreds of clocks
+  before SIGNAL's step needs them. `rx_channel_n`'s G3 checks their edges.
+- **The G0's "map read once per link" was not run.** The bench sets the map before each
+  run's reset, so a latch at reset or at a link's first beat would pass. The model fixes
+  the map for a schedule's life. A map changed between packets without a reset is not
+  specified yet; it stays open, together with Q12.
+- **The G0's "SIGNAL's verdict waiting on one transceiver only"** is the soft-pass mutant
+  above: SIGNAL is the first symbol through it.
+
+**Open.**
+- The 8-chain probe through the open flow (area; ADR 0013's consequence).
+- Q12, the front over N chains.
+- A map changed between packets.

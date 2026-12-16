@@ -21,7 +21,7 @@ use radio_phy::channel::{awgn, frequency_offset, mean_power, resample, Rng};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, build_ppdu_bits, data_symbols, Rate};
 use radio_phy::rx_data::{rx_end_age, DataTiming, RxDataSchedule};
-use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent, RxDataFixed};
+use radio_phy::rx_data_fixed::{LinkBeat, RxDataEnd, RxDataEvent, RxDataFixed};
 use radio_phy::rx_front::RxConfig;
 use radio_phy::rx_front_fixed::{
     to_adc, FixedRxConfig, HandoffBeat, HandoffConfig, HandoffEnd, HandoffStart, RxHandoffFixed,
@@ -235,6 +235,71 @@ fn count_at(count0: u16, c: usize) -> u16 {
     count0.wrapping_add(u16::try_from((c / 8) & 0xffff).unwrap_or(0))
 }
 
+/// A run's beats: one chain's (rx_data) or a link's with its map (rx_data_n).
+#[derive(Clone, Copy)]
+enum Stream<'a> {
+    One(&'a [HandoffBeat]),
+    Link(&'a [LinkBeat], &'a [usize]),
+}
+
+impl Stream<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Stream::One(b) => b.len(),
+            Stream::Link(b, _) => b.len(),
+        }
+    }
+
+    fn is_first(&self, i: usize) -> bool {
+        match self {
+            Stream::One(b) => matches!(b[i], HandoffBeat::Sample { first: Some(_), .. }),
+            Stream::Link(b, _) => matches!(b[i], LinkBeat::Sample { first: Some(_), .. }),
+        }
+    }
+
+    fn is_end(&self, i: usize) -> bool {
+        match self {
+            Stream::One(b) => matches!(b[i], HandoffBeat::End(_)),
+            Stream::Link(b, _) => matches!(b[i], LinkBeat::End(_)),
+        }
+    }
+
+    /// Beat `i` through the schedule in `clock`.
+    fn take(&self, s: &mut RxDataSchedule, clock: usize, i: usize) {
+        match self {
+            Stream::One(b) => s.take(clock, b[i]),
+            Stream::Link(b, _) => s.take_link(clock, &b[i]),
+        }
+    }
+
+    /// Beat `i`'s vector text: a sample's values chain by chain (re im, …).
+    fn text(&self, i: usize) -> String {
+        let zs = |zs: &[(i64, i64)]| {
+            zs.iter()
+                .map(|z| format!("{} {}", hex(z.0, Y_BITS), hex(z.1, Y_BITS)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let (z, first, end) = match self {
+            Stream::One(b) => match b[i] {
+                HandoffBeat::Sample { z, first } => (vec![z], first, None),
+                HandoffBeat::End(e) => (Vec::new(), None, Some(e)),
+            },
+            Stream::Link(b, _) => match &b[i] {
+                LinkBeat::Sample { zs, first } => (zs.clone(), *first, None),
+                LinkBeat::End(e) => (Vec::new(), None, Some(*e)),
+            },
+        };
+        match (end, first) {
+            (Some(e), _) => format!("M {}", kind(e)),
+            (None, None) => format!("S {}", zs(&z)),
+            (None, Some(f)) => {
+                format!("F {} {} {:x}", zs(&z), hex(f.cfo_phase, CFO_BITS), f.packet)
+            }
+        }
+    }
+}
+
 /// One run: the beats with their availability, through a fresh schedule; written out.
 fn run(
     out: &mut impl Write,
@@ -245,7 +310,16 @@ fn run(
     pace: usize,
     offset: usize,
 ) -> io::Result<()> {
-    run_split(out, cover, label, ratio, beats, pace, offset, None)
+    run_split(
+        out,
+        cover,
+        label,
+        ratio,
+        Stream::One(beats),
+        pace,
+        offset,
+        None,
+    )
 }
 
 /// [`run`] with the pace changed from beat `later.0` on to `later.1`, after a gap of `later.2`.
@@ -255,20 +329,28 @@ fn run_split(
     cover: &mut Cover,
     label: &str,
     ratio: Option<u16>,
-    beats: &[HandoffBeat],
+    beats: Stream,
     pace: usize,
     offset: usize,
     later: Option<(usize, usize, usize)>,
 ) -> io::Result<()> {
-    let mut s = RxDataSchedule::new(
+    let (cfg, fx, hc, t) = (
         RxOfdmConfig::default(),
         FixedOfdmConfig::default(),
         HandoffConfig::default(),
-        ratio,
         DataTiming::default(),
-    )
+    );
+    let mut s = match beats {
+        Stream::One(_) => RxDataSchedule::new(cfg, fx, hc, ratio, t),
+        Stream::Link(_, map) => RxDataSchedule::new_link(cfg, fx, hc, ratio, t, map),
+    }
     .ok_or_else(|| io::Error::other("schedule"))?;
     writeln!(out, "R {label} {}", ratio.unwrap_or(0))?;
+    if let Stream::Link(_, map) = beats {
+        let ntx = map.iter().max().map_or(1, |&m| m + 1);
+        let m: Vec<String> = map.iter().map(ToString::to_string).collect();
+        writeln!(out, "X {} {ntx} {}", map.len(), m.join(" "))?;
+    }
     // Runs start the count near its wrap, or at 0 (a stamp behind a count of 0 wraps), in turn.
     let count0 = if cover.runs.is_multiple_of(3) {
         0
@@ -278,7 +360,7 @@ fn run_split(
     writeln!(out, "C {count0}")?;
     let mut clock = 0usize;
     let mut lines = Vec::with_capacity(beats.len());
-    for (i, b) in beats.iter().enumerate() {
+    for i in 0..beats.len() {
         let avail = match later {
             Some((from, q, gap)) if i >= from => pace * from + offset + gap + q * (i - from),
             _ => pace * i + offset,
@@ -294,21 +376,8 @@ fn run_split(
         if clock > from {
             cover.waits += 1;
         }
-        s.take(clock, *b);
-        let what = match *b {
-            HandoffBeat::Sample { z, first: None } => {
-                format!("S {} {}", hex(z.0, Y_BITS), hex(z.1, Y_BITS))
-            }
-            HandoffBeat::Sample { z, first: Some(f) } => format!(
-                "F {} {} {} {:x}",
-                hex(z.0, Y_BITS),
-                hex(z.1, Y_BITS),
-                hex(f.cfo_phase, CFO_BITS),
-                f.packet
-            ),
-            HandoffBeat::End(e) => format!("M {}", kind(e)),
-        };
-        lines.push(format!("B {avail} {clock} {what}"));
+        beats.take(&mut s, clock, i);
+        lines.push(format!("B {avail} {clock} {}", beats.text(i)));
         clock += 1;
     }
     // Which beat each window started on, against its nominal place in its packet.
@@ -319,11 +388,11 @@ fn run_split(
         let f: Vec<&str> = l.split_whitespace().collect();
         taken_at.push(f[2].parse::<usize>().unwrap_or(0));
     }
-    for (i, b) in beats.iter().enumerate() {
-        if matches!(b, HandoffBeat::Sample { first: Some(_), .. }) {
+    for (i, &at) in taken_at.iter().enumerate() {
+        if beats.is_first(i) {
             first_beat = i;
         }
-        beat_of.insert(taken_at[i], i - first_beat);
+        beat_of.insert(at, i - first_beat);
     }
     for w in s.windows() {
         if let radio_phy::rx_data::Window::Symbol(k) = w.window {
@@ -367,23 +436,20 @@ fn run_split(
         .count();
     // Each mark against its own packet's verdict and data window 1.
     let mut first_at = 0usize;
-    for (i, b) in beats.iter().enumerate() {
-        match b {
-            HandoffBeat::Sample { first: Some(_), .. } => first_at = taken_at[i],
-            HandoffBeat::End(_) => {
-                let m = taken_at[i];
-                let window1 = s.windows().iter().any(|w| {
-                    w.window == radio_phy::rx_data::Window::Symbol(1)
-                        && w.first >= first_at
-                        && w.last < m
-                });
-                let before = verdicts.iter().any(|&v| v >= first_at && v < m);
-                let at = verdicts.contains(&m);
-                cover.mark_no_steps += usize::from(before && !window1);
-                cover.mark_at_verdict += usize::from(at && window1);
-                cover.mark_at_verdict_early += usize::from(at && !window1);
-            }
-            HandoffBeat::Sample { .. } => {}
+    for (i, &m) in taken_at.iter().enumerate() {
+        if beats.is_first(i) {
+            first_at = m;
+        } else if beats.is_end(i) {
+            let window1 = s.windows().iter().any(|w| {
+                w.window == radio_phy::rx_data::Window::Symbol(1)
+                    && w.first >= first_at
+                    && w.last < m
+            });
+            let before = verdicts.iter().any(|&v| v >= first_at && v < m);
+            let at = verdicts.contains(&m);
+            cover.mark_no_steps += usize::from(before && !window1);
+            cover.mark_at_verdict += usize::from(at && window1);
+            cover.mark_at_verdict_early += usize::from(at && !window1);
         }
     }
     if !s.violations().is_empty() {
@@ -645,11 +711,27 @@ pub fn vectors(out: &mut impl Write) -> io::Result<Cover> {
                 let mut trial = Cover::default();
                 let mut sink = Vec::new();
                 run_split(
-                    &mut sink, &mut trial, "probe", ratio, &beats, pace, 0, later,
+                    &mut sink,
+                    &mut trial,
+                    "probe",
+                    ratio,
+                    Stream::One(&beats),
+                    pace,
+                    0,
+                    later,
                 )?;
                 if trial.window_at_verdict > 0 {
                     let label = format!("window-at-verdict-{pace}-{after}-{gap}");
-                    run_split(out, &mut c, &label, ratio, &beats, pace, 0, later)?;
+                    run_split(
+                        out,
+                        &mut c,
+                        &label,
+                        ratio,
+                        Stream::One(&beats),
+                        pace,
+                        0,
+                        later,
+                    )?;
                     hit = true;
                     break 'search;
                 }
@@ -742,7 +824,7 @@ pub fn vectors(out: &mut impl Write) -> io::Result<Cover> {
                     &mut trial,
                     "probe",
                     ratio,
-                    &beats,
+                    Stream::One(&beats),
                     0,
                     0,
                     later,
@@ -754,7 +836,7 @@ pub fn vectors(out: &mut impl Write) -> io::Result<Cover> {
                 };
                 if got > 0 {
                     let label = format!("mark-at-verdict-{cut}-{gap}");
-                    run_split(out, &mut c, &label, ratio, &beats, 0, 0, later)?;
+                    run_split(out, &mut c, &label, ratio, Stream::One(&beats), 0, 0, later)?;
                     hit = true;
                     break 'at;
                 }
@@ -787,6 +869,317 @@ pub fn write(out: &mut impl Write) -> io::Result<()> {
         return Err(io::Error::other(format!("a case not covered: {c:?}")));
     }
     if c.ends.contains(&0) {
+        return Err(io::Error::other(format!(
+            "an end status not covered: {c:?}"
+        )));
+    }
+    Ok(())
+}
+
+/// A link's stream for one frame from T1's window on (`back` samples before it, the window's
+/// back-off): the frame at a clock offset of `ppm`, each chain through its own two-tap channel
+/// and at `snr` dB, with the carrier offset of the same oscillator, which the first beat's CFO
+/// word removes (as the hand-off's NCO would); at a common level of −15 dBFS. `cut`: the samples
+/// kept before the mark `end`.
+#[allow(clippy::too_many_arguments)]
+fn link_stream(
+    rng: &mut Rng,
+    map: &[usize],
+    rate: Rate,
+    octets: usize,
+    snr: f64,
+    ppm: f64,
+    tag: u8,
+    cut: Option<usize>,
+    end: HandoffEnd,
+) -> io::Result<Vec<LinkBeat>> {
+    const BACK: usize = 4;
+    let psdu: Vec<u8> = (0..octets).map(|_| (rng.next_u64() & 0xff) as u8).collect();
+    let mut x = frame(&psdu, rate, 1 + (rng.next_u64() % 127) as u8)?;
+    x.extend(vec![(0.0, 0.0); 200]);
+    let x = if ppm == 0.0 { x } else { resample(&x, ppm) };
+    let p = mean_power(&x);
+    let x = &x[192 - BACK..];
+    let cfo_hz = ppm * 1e-6 * CARRIER_HZ;
+    let word = (cfo_hz / FS * f64::from(1u32 << CFO_BITS)).round() as i64;
+    let lo: Vec<f64> = (0..6).map(|_| 2.0 * PI * rng.uniform()).collect();
+    let ys: Vec<Vec<(f64, f64)>> = map
+        .iter()
+        .map(|&t| {
+            let a = (0.8 + 0.2 * rng.uniform(), 0.2 * rng.gaussian());
+            let b = (0.3 * rng.gaussian(), 0.3 * rng.gaussian());
+            let h: Vec<(f64, f64)> = (0..x.len())
+                .map(|k| {
+                    let v = x[k];
+                    let q = if k > 0 { x[k - 1] } else { (0.0, 0.0) };
+                    (
+                        v.0 * a.0 - v.1 * a.1 + q.0 * b.0 - q.1 * b.1,
+                        v.0 * a.1 + v.1 * a.0 + q.0 * b.1 + q.1 * b.0,
+                    )
+                })
+                .collect();
+            let h = frequency_offset(&h, cfo_hz, FS, lo[t]);
+            let h = awgn(&h, snr, p, rng);
+            // The NCO's derotation by the word handed on.
+            h.iter()
+                .enumerate()
+                .map(|(n, v)| {
+                    let ph = -2.0 * PI * (word * n as i64) as f64 / f64::from(1u32 << CFO_BITS);
+                    let (s, c) = ph.sin_cos();
+                    (v.0 * c - v.1 * s, v.0 * s + v.1 * c)
+                })
+                .collect()
+        })
+        .collect();
+    let level = ys.iter().map(|y| mean_power(y)).sum::<f64>() / ys.len() as f64;
+    let k = (10f64.powf(-1.5) / level).sqrt();
+    let zs: Vec<Vec<(i64, i64)>> = ys
+        .iter()
+        .map(|y| {
+            let y: Vec<(f64, f64)> = y.iter().map(|v| (v.0 * k, v.1 * k)).collect();
+            radio_phy::rx_ofdm_fixed::to_fixed(&y, 2048.0, 12)
+        })
+        .collect();
+    let n = cut.unwrap_or(zs[0].len()).min(zs[0].len());
+    let mut out: Vec<LinkBeat> = (0..n)
+        .map(|i| LinkBeat::Sample {
+            zs: zs.iter().map(|z| z[i]).collect(),
+            first: (i == 0).then_some(HandoffStart {
+                cfo_phase: word,
+                packet: tag,
+            }),
+        })
+        .collect();
+    out.push(LinkBeat::End(end));
+    Ok(out)
+}
+
+/// A link's stream of noise (SIGNAL fails, by whichever check), then the mark `end`.
+fn link_noise(rng: &mut Rng, nch: usize, tag: u8, end: HandoffEnd) -> Vec<LinkBeat> {
+    let mut v: Vec<LinkBeat> = (0..600)
+        .map(|i| LinkBeat::Sample {
+            zs: (0..nch)
+                .map(|_| {
+                    (
+                        (rng.next_u64() % 1024) as i64 - 512,
+                        (rng.next_u64() % 1024) as i64 - 512,
+                    )
+                })
+                .collect(),
+            first: (i == 0).then_some(HandoffStart {
+                cfo_phase: 0,
+                packet: tag,
+            }),
+        })
+        .collect();
+    v.push(LinkBeat::End(end));
+    v
+}
+
+/// `rvec rx_data_n`: the data path over N = 2, 4, 8 chains (`hw/rtl/rx_data_n.sv`, R0-17 gate 4,
+/// `docs/gates/rx_data.md`), from `RxDataSchedule::new_link`; the format is `rvec rx_data`'s,
+/// with an X line after R (`X <N> <T> <transceiver of chain 0> …`) and a beat's sample chain by
+/// chain (`S <re0> <im0> <re1> <im1> …`; F the same, then the CFO word and the tag).
+pub fn vectors_n(out: &mut impl Write) -> io::Result<Cover> {
+    writeln!(
+        out,
+        "# rvec rx_data_n — generated, do not edit. Regenerate: make -C hw vectors"
+    )?;
+    writeln!(
+        out,
+        "# as rvec rx_data, with X <N> <T> <map N> after R and N (re, im) pairs a sample"
+    )?;
+    let mut c = Cover::default();
+    let ratio = clock_ratio(FS, CARRIER_HZ);
+    let mut rng = Rng::new(0xDA7A_0017);
+    for n in [2usize, 4, 8] {
+        let maps = crate::rx_symbol_vec::link_maps(n, &mut rng);
+        for (k, map) in maps.iter().enumerate() {
+            let t = map.iter().max().map_or(1, |&m| m + 1);
+            let rate = RATES[(k + n) % RATES.len()];
+            let tag = (k * 16 + n) as u8;
+            let name = |what: &str| format!("n{n}-t{t}-m{k}-{what}");
+            // A short frame a beat a cycle, and a longer one at the antenna's pace with a
+            // clock offset (the windows move), then its next packet aborted.
+            let b = link_stream(
+                &mut rng,
+                map,
+                rate,
+                40,
+                25.0,
+                0.0,
+                tag,
+                None,
+                HandoffEnd::Packet,
+            )?;
+            run_split(
+                out,
+                &mut c,
+                &name("free"),
+                ratio,
+                Stream::Link(&b, map),
+                0,
+                0,
+                None,
+            )?;
+            let ppm = if k % 2 == 0 { 40.0 } else { -40.0 };
+            let mut b = link_stream(
+                &mut rng,
+                map,
+                RATES[(k + 3) % RATES.len()],
+                100,
+                25.0,
+                ppm,
+                tag + 1,
+                None,
+                HandoffEnd::Packet,
+            )?;
+            let cut = 144 + 80 * (2 + k);
+            b.extend(link_stream(
+                &mut rng,
+                map,
+                rate,
+                200,
+                25.0,
+                0.0,
+                tag + 2,
+                Some(cut),
+                HandoffEnd::Acquisition,
+            )?);
+            run_split(
+                out,
+                &mut c,
+                &name("pace8"),
+                ratio,
+                Stream::Link(&b, map),
+                8,
+                0,
+                None,
+            )?;
+            // A few long frames at 6 Mb/s and ±60 ppm: the windows move early and late.
+            if matches!((n, k), (2, 0) | (4, 1) | (8, 0)) {
+                let ppm = if k == 0 { 60.0 } else { -60.0 };
+                let b = link_stream(
+                    &mut rng,
+                    map,
+                    Rate::R6,
+                    800,
+                    25.0,
+                    ppm,
+                    tag,
+                    None,
+                    HandoffEnd::Packet,
+                )?;
+                run_split(
+                    out,
+                    &mut c,
+                    &name("long"),
+                    ratio,
+                    Stream::Link(&b, map),
+                    0,
+                    0,
+                    None,
+                )?;
+            }
+            // One of: a frame cut short, SIGNAL failed on noise, no ratio, a pace that changes.
+            match k % 4 {
+                0 => {
+                    let b = link_stream(
+                        &mut rng,
+                        map,
+                        Rate::R12,
+                        120,
+                        25.0,
+                        0.0,
+                        tag,
+                        Some(144 + 80 * 5 + 30),
+                        HandoffEnd::Stopped,
+                    )?;
+                    run_split(
+                        out,
+                        &mut c,
+                        &name("cut"),
+                        ratio,
+                        Stream::Link(&b, map),
+                        2,
+                        0,
+                        None,
+                    )?;
+                }
+                1 => {
+                    let b = link_noise(&mut rng, n, tag, HandoffEnd::Stopped);
+                    run_split(
+                        out,
+                        &mut c,
+                        &name("noise"),
+                        ratio,
+                        Stream::Link(&b, map),
+                        0,
+                        0,
+                        None,
+                    )?;
+                }
+                2 => {
+                    let b = link_stream(
+                        &mut rng,
+                        map,
+                        Rate::R6,
+                        30,
+                        25.0,
+                        0.0,
+                        tag,
+                        None,
+                        HandoffEnd::Packet,
+                    )?;
+                    run_split(
+                        out,
+                        &mut c,
+                        &name("no-ratio"),
+                        None,
+                        Stream::Link(&b, map),
+                        0,
+                        0,
+                        None,
+                    )?;
+                }
+                _ => {
+                    let b = link_stream(
+                        &mut rng,
+                        map,
+                        Rate::R54,
+                        150,
+                        25.0,
+                        20.0,
+                        tag,
+                        None,
+                        HandoffEnd::Packet,
+                    )?;
+                    let later = Some((300, 8, 500));
+                    run_split(
+                        out,
+                        &mut c,
+                        &name("split"),
+                        ratio,
+                        Stream::Link(&b, map),
+                        0,
+                        0,
+                        later,
+                    )?;
+                }
+            }
+        }
+    }
+    Ok(c)
+}
+
+/// [`vectors_n`], with its own coverage checks.
+pub fn write_n(out: &mut impl Write) -> io::Result<()> {
+    let c = vectors_n(out)?;
+    eprintln!("rvec rx_data_n: {c:?}");
+    if c.early == 0 || c.late == 0 || c.waits == 0 || c.ages == 0 {
+        return Err(io::Error::other(format!("a case not covered: {c:?}")));
+    }
+    if [0, 2, 3, 4].iter().any(|&s| c.ends[s] == 0) {
         return Err(io::Error::other(format!(
             "an end status not covered: {c:?}"
         )));
