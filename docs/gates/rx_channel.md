@@ -368,9 +368,18 @@ Per transceiver t, its four pilot gains g are already cut to 15 bits by the link
   transceiver, then 6. For T = 6 that is 30 clocks against one transceiver's 6, still inside
   BPSK's division.
 - The shifts are leading-zero counts on the sums (33 and 49 bits) and on Σg.
-- The left shift of the spread in step 5 needs a bound. The variance is capped anyway, so a
-  shift that would take the spread past what the cap needs saturates: the comparison
-  5(spread >> s) ≥ 208dn holds then. The model does not saturate yet: it gets the same rule together with the RTL, before the vectors are generated.
+- The spread's left shift in step 5 is bounded. With Σg ≤ 52·(2^15 − 1) (c ≤ 5) and
+  D_o ≤ S_o·2^16 (b_o ≤ a_o + 16), es = c + b_o + b_i − max(2a_o + b_i, 2a_i + b_o) ≤ 21. On
+  a spread of at most 48 bits that is at most 69 bits.
+- The spread saturates at 2^58 − 1 (`LINK_SPREAD_MAX`, in the model now). d < 10·2^48, so any
+  spread from 2^57 already meets the variance's cap, 5(spread >> s) ≥ 208dn. The saturation
+  is a guard: no measured case reaches it.
+- Model gates (`tests/g2_link_constants.rs`):
+  - over 20000 random links, at most 1 LSB from the exact constants (asserted);
+  - the rails (Σg at its largest, every pilot gain 1 or 2^15 − 1, T = 2 … 6): at most 1 LSB,
+    and the weak case at the variance's cap.
+- Model mutants, each failing those gates: the alignment on the smaller exponent; the
+  spread's correction with its sign flipped; one shift for D_o and D_i.
 - One transceiver keeps `constants_one`, so N = 1 is unchanged to the bit and to the cycle
   (ADR 0013).
 

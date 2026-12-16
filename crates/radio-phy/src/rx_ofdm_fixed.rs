@@ -1361,6 +1361,9 @@ pub fn link_tracker_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Tracker
     link_constants(link, fx).unwrap_or_default()
 }
 
+/// The spread's saturation in the per-factor form of [`link_constants`]: 2^58 − 1.
+const LINK_SPREAD_MAX: i128 = (1 << 58) - 1;
+
 fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConstants> {
     fx.is_valid().then_some(())?;
     if let [g] = link.pilot_gains.as_slice() {
@@ -1417,8 +1420,15 @@ fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConst
             let ni = si.checked_mul(si)?.checked_mul(d_o)? >> (top - ei);
             let spread = gsum.checked_mul(d_o)?.checked_mul(d_i)?;
             let es = (c + bo + bi) as i32 - top as i32;
+            // The left shift saturates at 2^58 − 1 (`LINK_SPREAD_MAX`): d < 10·2^48, so any
+            // spread from 2^57 already meets the variance's cap, 5(spread >> s) ≥ 208dn
+            // (docs/gates/rx_channel.md, gate 3b's G0).
             let spread = if es >= 0 {
-                spread.checked_mul(1i128.checked_shl(es.unsigned_abs())?)?
+                if bit_len(spread) + es.unsigned_abs() > 58 {
+                    LINK_SPREAD_MAX
+                } else {
+                    spread << es.unsigned_abs()
+                }
             } else {
                 spread >> es.unsigned_abs().min(127)
             };

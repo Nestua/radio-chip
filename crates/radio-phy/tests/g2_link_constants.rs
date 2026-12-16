@@ -73,10 +73,57 @@ fn the_cut_constants_against_the_exact() {
     {
         let (differ, worst, rel) = compare(bits, float, 20_000);
         let how = if float { "every factor" } else { "S" };
+        // The form gate 3b's RTL takes (docs/gates/rx_channel.md): within one LSB.
+        if float && bits == 16 {
+            assert!(
+                worst.iter().all(|&w| w <= 1),
+                "16 bits per factor: {worst:?}"
+            );
+        }
         println!(
             "{how} cut to {bits} bits: {differ} of 20000 links differ; largest |Δ| outer {} inner {} \
              variance {}; largest relative coefficient Δ {:.2e}",
             worst[0], worst[1], worst[2], rel
         );
+    }
+}
+
+/// The rails of the per-factor form against the exact constants, with Σg at its largest
+/// (52 gains of 2^15 − 1): weak pilots (no right shift, the variance at its cap) and every
+/// pilot at 2^15 − 1 (d near its top).
+#[test]
+fn the_rails_of_the_per_factor_form() {
+    let fx = FixedOfdmConfig::default();
+    let cut = FixedOfdmConfig {
+        link_s_bits: Some(16),
+        link_float: true,
+        ..fx
+    };
+    for (t, g) in (2..=6).flat_map(|t| [(t, 1), (t, (1 << 15) - 1)]) {
+        let l = FixedLink {
+            hs: Vec::new(),
+            transceiver: (0..t).collect(),
+            shift: 0,
+            gain: [0; 64],
+            gain_sum: 52 * ((1 << 15) - 1),
+            pilot_gains: vec![[g; 4]; t],
+        };
+        let (a, b) = (
+            link_tracker_constants(&l, &fx),
+            link_tracker_constants(&l, &cut),
+        );
+        if g == 1 {
+            let cap = radio_phy::rx_ofdm_fixed::variance_max(&fx) as i64;
+            assert_eq!(a.variance, cap, "T {t} g {g}");
+        }
+        assert_ne!(a, Default::default(), "T {t} g {g}: no constants");
+        // At most one LSB, as over the random links.
+        for (x, y) in [
+            (a.outer, b.outer),
+            (a.inner, b.inner),
+            (a.variance, b.variance),
+        ] {
+            assert!((x - y).abs() <= 1, "T {t} g {g}: {a:?} against {b:?}");
+        }
     }
 }
