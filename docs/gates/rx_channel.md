@@ -346,3 +346,37 @@ both gates.
 - The tracker's constants for T > 1 belong to `rx_track` (next gate).
 - The slices' clock gating (ADR 0013 decision 1) arrives with the `lib/` wrapper.
 - The probe of 8 chains through the open flow has not been run.
+
+## 2026-12-16 · G0 · the tracker's constants over T > 1 transceivers (R0-17 gate 3b)
+
+**The model.** `link_constants` with `link_s_bits` = 16 and `link_float`: a 16-bit mantissa
+and a shift per factor. Its G2 is in `docs/gates/rx_track.md`, same date: at most 1 LSB from
+the exact constants over 20000 random links, and the PER run is on the build server.
+Per transceiver t, its four pilot gains g are already cut to 15 bits by the link's largest.
+
+| Step | What | Width |
+|---|---|---|
+| 1 | S_o = Σ_t g₀g₃, S_i = Σ_t g₁g₂ | 30-bit products, sums ≤ 33 bits (T ≤ 6) |
+| 2 | D_o = Σ_t g₀g₃·(g₀+g₃), D_i likewise | 30 × 16 products, sums ≤ 49 bits; each at least 1 |
+| 3 | each of S_o, S_i, D_o, D_i, Σg cut to 16 bits by its own right shift (its bit length − 16, at least 0) | five shifts, five 16-bit mantissas |
+| 4 | N_o = S_o²·D_i, N_i = S_i²·D_o, spread = Σg·D_o·D_i | 16 × 16, then 32 × 16: at most 48 bits |
+| 5 | N_o, N_i right-aligned to the larger of the exponents 2a_o + b_i and 2a_i + b_o; the spread shifted by (c + b_o + b_i) − that, either way | aligned to the numerators' scale |
+| 6 | `finish_constants`, unchanged: d = 9N_o + N_i, s, the three divisions | as for one transceiver |
+
+**The hardware.**
+- The products in steps 1, 2 and 4 use the existing 37 × 16 multiplier: 4 passes a
+  transceiver, then 6. For T = 6 that is 30 clocks against one transceiver's 6, still inside
+  BPSK's division.
+- The shifts are leading-zero counts on the sums (33 and 49 bits) and on Σg.
+- The left shift of the spread in step 5 needs a bound. The variance is capped anyway, so a
+  shift that would take the spread past what the cap needs saturates: the comparison
+  5(spread >> s) ≥ 208dn holds then. The model saturates the same way.
+- One transceiver keeps `constants_one`, so N = 1 is unchanged to the bit and to the cycle
+  (ADR 0013).
+
+**G3 plan.**
+- `rvec rx_channel_n` emits the constants of T > 1 links from this model.
+- `tb_rx_channel_n` checks the four quotients at T = 2 … 6, including rails: all gains at
+  2^15 − 1, one pair unheard (D = 1), and Σg small against the D's (a large left shift).
+- Mutants: a shared shift for D_o and D_i (the G2's bad variant), the alignment on the smaller
+  exponent, and the spread's correction with the wrong sign.
