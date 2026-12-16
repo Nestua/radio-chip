@@ -188,6 +188,7 @@ fn wide() -> FixedOfdmConfig {
         coef_frac: 24,
         var_frac: 16,
         link_s_bits: None,
+        link_float: false,
         rot_round: false,
         // As the float receiver decodes: the whole block.
         traceback: 0,

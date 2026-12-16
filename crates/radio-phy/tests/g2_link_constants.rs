@@ -31,7 +31,7 @@ fn link(rng: &mut Rng, t: usize, spread: f64) -> FixedLink {
 
 /// The differences of the cut constants from the exact ones: (cases with any difference, the
 /// largest |Δ| of outer, inner, variance, the largest relative |Δ| of the two coefficients).
-fn compare(bits: u32, n: usize) -> (usize, [i64; 3], f64) {
+fn compare(bits: u32, float: bool, n: usize) -> (usize, [i64; 3], f64) {
     let fx = FixedOfdmConfig::default();
     let mut rng = Rng::new(0x3b_c0de);
     let (mut differ, mut worst, mut rel) = (0usize, [0i64; 3], 0f64);
@@ -40,6 +40,7 @@ fn compare(bits: u32, n: usize) -> (usize, [i64; 3], f64) {
         let a = link_tracker_constants(&l, &fx);
         let cut = FixedOfdmConfig {
             link_s_bits: Some(bits),
+            link_float: float,
             ..fx
         };
         let b = link_tracker_constants(&l, &cut);
@@ -65,10 +66,15 @@ fn compare(bits: u32, n: usize) -> (usize, [i64; 3], f64) {
 
 #[test]
 fn the_cut_constants_against_the_exact() {
-    for bits in [12, 14, 16, 18, 20, 24] {
-        let (differ, worst, rel) = compare(bits, 20_000);
+    for (bits, float) in [12, 14, 16, 18, 20, 24]
+        .map(|b| (b, false))
+        .into_iter()
+        .chain([12, 14, 16, 18, 20].map(|b| (b, true)))
+    {
+        let (differ, worst, rel) = compare(bits, float, 20_000);
+        let how = if float { "every factor" } else { "S" };
         println!(
-            "S cut to {bits} bits: {differ} of 20000 links differ; largest |Δ| outer {} inner {} \
+            "{how} cut to {bits} bits: {differ} of 20000 links differ; largest |Δ| outer {} inner {} \
              variance {}; largest relative coefficient Δ {:.2e}",
             worst[0], worst[1], worst[2], rel
         );
