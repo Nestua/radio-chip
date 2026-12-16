@@ -100,11 +100,17 @@ module rx_track
     input  wire                              dv_done,
     input  wire        [Q_W-1:0]             dv_quot
 );
+    // One set: the symbol block over one chain does not wait on the tracker (rx_symbol ties
+    // its pil_ready to 1; 48 clocks between symbols' pilots are enough at T = 1).
+    logic ready_unused;
+    logic unused;
+    assign unused = ready_unused;
+
     rx_track_n #(.Q_W(Q_W), .NTX(1)) u_n (
         .clk, .rst_n, .drop,
         .start, .cfo_word, .ratio,
         .q_valid, .q_job, .q_value,
-        .pil_valid, .pil_t(3'd0), .ntx_m1(3'd0), .pil_re, .pil_im,
+        .pil_valid, .pil_t(3'd0), .ntx_m1(3'd0), .pil_ready(ready_unused), .pil_re, .pil_im,
         .theta_valid, .theta, .move_early, .move_late, .fit_delta,
         .cr_valid, .cr_re, .cr_im, .cr_take, .ca_valid, .ca_angle,
         .dv_req, .dv_num, .dv_den, .dv_gnt, .dv_done, .dv_quot

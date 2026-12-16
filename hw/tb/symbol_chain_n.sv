@@ -40,6 +40,7 @@ module symbol_chain_n
     input  wire        [1:0]                 data_mod,
     output logic                             pil_valid,
     output logic       [2:0]                 pil_t,
+    input  wire                              pil_ready,
     output logic signed [PILOT_BITS-1:0]     pil_re [4],
     output logic signed [PILOT_BITS-1:0]     pil_im [4],
     input  wire                              theta_valid,
@@ -69,7 +70,7 @@ module symbol_chain_n
         .hs_re, .hs_raddr, .hs_rdata_re, .hs_rdata_im,
         .g_re, .g_raddr, .g_rdata,
         .scale_valid, .scale_mod, .scale_q, .mod_valid, .data_mod,
-        .pil_valid, .pil_t, .pil_re, .pil_im, .theta_valid, .theta,
+        .pil_valid, .pil_t, .pil_ready, .pil_re, .pil_im, .theta_valid, .theta,
         .cr_valid, .cr_re, .cr_im, .cr_take, .ca_valid, .ca_angle,
         .phi_valid, .phi_tx, .phi, .soft_valid, .soft_j, .soft_mod, .soft_last, .soft_v
     );

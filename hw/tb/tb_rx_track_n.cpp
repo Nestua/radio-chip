@@ -7,9 +7,10 @@
 //     edge" is the last beat's;
 //   - D = 8·(T − 1) added to the outer request's edge (T + 7 + D), the inner's (T + 11 + D)
 //     and C (max(T + 15 + D, …)): the step's eight products repeat over the sets;
-//   - the first data symbol's beats no earlier than SIGNAL's last + 48 + D: at T ≥ 5 the
-//     symbol block's 48 alone would overwrite a set SIGNAL's step has not read
-//     (docs/gates/rx_track.md, 2026-12-16; the integration gate's open item).
+//   - a symbol's first beat only while pil_ready (no set held), as rx_symbol_n starts its
+//     products; the first data symbol's otherwise at SIGNAL's last + 48, the symbol block's
+//     own spacing, which at T ≥ 5 comes before SIGNAL's step has read its sets
+//     (docs/gates/rx_track.md, 2026-12-16).
 // Exit code 0 = gate passed.
 
 #include <algorithm>
@@ -80,7 +81,7 @@ struct Gate {
     long packets = 0, symbols = 0, thetas = 0, early = 0, late = 0, aborts = 0, resets = 0,
          replays = 0, fits = 0, unmeasured = 0, sig_unusable = 0, held_two = 0, late_q = 0,
          tr_cordic_waits = 0, tr_div_waits = 0, a_angles = 0, a_quots = 0, a_div_waited = 0,
-         aborts_waiting = 0, noise_q = 0, beat_sets = 0;
+         aborts_waiting = 0, noise_q = 0, beat_sets = 0, ready_held = 0;
 
     void error(const char* what, long a = 0, long b = 0) {
         if (mismatches < 20) std::fprintf(stderr, "edge %ld: %s (%ld, %ld)\n", edge, what, a, b);
@@ -202,7 +203,11 @@ struct Gate {
                 }
                 // pilots
                 bool may = ps < ns && (beat > 0 || now >= pil_next);
-                if (may && beat <= 0 && ps == 1) may = now + 1 >= ep[0] + 48 + D;
+                if (may && beat <= 0 && ps == 1) may = now + 1 >= ep[0] + 48;
+                if (may && beat <= 0 && !dut.pil_ready) {
+                    may = false;
+                    ++ready_held;
+                }
                 if (may && beat <= 0 && ps >= 2)
                     may = theta_seen[ps - 1] >= 0 && now + 1 >= ep[ps - 1] + 48;
                 if (may) {
@@ -489,7 +494,12 @@ int main(int argc, char** argv) {
             }
         }
     }
-    std::printf("rx_track_n G3: %ld pilot sets in beats, ", g.beat_sets);
+    std::printf("rx_track_n G3: %ld pilot sets in beats, %ld cycles a set waited on pil_ready, ",
+                g.beat_sets, g.ready_held);
+    if (g.ready_held == 0) {
+        std::cerr << "pil_ready never held a set — refusing to pass\n";
+        return 1;
+    }
     std::printf("rx_track G3: %zu packets x 2 passes, %ld completed, %ld symbols, %ld thetas "
                 "(%ld fitted, %ld unmeasured; %ld moves early, %ld late), %ld SIGNAL steps "
                 "unmeasured, %ld first data pilots held behind SIGNAL, %ld steps waiting for the "

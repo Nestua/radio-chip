@@ -84,6 +84,7 @@ module rx_track_n
     input  wire                              pil_valid,
     input  wire        [2:0]                 pil_t,       // the beat's transceiver
     input  wire        [2:0]                 ntx_m1,      // T − 1, held through a packet
+    output logic                             pil_ready,   // no set held: the next beats may come
     input  wire signed [PILOT_BITS-1:0]      pil_re [4],
     input  wire signed [PILOT_BITS-1:0]      pil_im [4],
     // θ and the window's move
@@ -292,6 +293,10 @@ module rx_track_n
     st_t st;
 
     wire quiet = st == IDLE && !pq_full;
+    // The symbol block starts a symbol's products only while no set is held here, so that its
+    // beats overwrite nothing this step still reads (at T ≥ 5 SIGNAL's step could still be
+    // reading when the first data symbol's beats came 48 clocks on; 2026-12-16).
+    assign pil_ready = !pq_full;
 
     assign fit_delta = delta;
 
