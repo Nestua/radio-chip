@@ -65,6 +65,10 @@ pub struct FixedOfdmConfig {
     pub coef_frac: u32,
     /// Fractional bits V of the measurement's relative variance.
     pub var_frac: u32,
+    /// Over T > 1 transceivers, the bits the larger pilot-pair sum S is cut to before the
+    /// tracker's constants are formed ([`link_tracker_constants`]; R0-17 gate 3b, its G2 in
+    /// `docs/gates/rx_track.md`); `None`: not cut.
+    pub link_s_bits: Option<u32>,
     /// Half a table address is added to the data path's rotation phases before the table is
     /// addressed (rounding instead of the front's truncation).
     pub rot_round: bool,
@@ -93,6 +97,7 @@ impl Default for FixedOfdmConfig {
             track_bits: 16,
             coef_frac: 16,
             var_frac: 10,
+            link_s_bits: None,
             rot_round: true,
             traceback: TRACEBACK_DEPTH,
             front: FixedRxConfig::default(),
@@ -1380,8 +1385,15 @@ fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConst
         // other pair's with it: its D counts as 1 (its S is 0 either way).
         Some((s, d.max(1)))
     };
-    let (so, d_o) = pair(0, 3)?;
-    let (si, d_i) = pair(1, 2)?;
+    let (mut so, mut d_o) = pair(0, 3)?;
+    let (mut si, mut d_i) = pair(1, 2)?;
+    // The cut (fx.link_s_bits): S_o, S_i right by k, D_o, D_i right by 2k (each at least 1
+    // after), which keeps N_o : N_i : spread up to the cuts' rounding.
+    if let Some(bits) = fx.link_s_bits {
+        let k = bit_len(so.max(si)).saturating_sub(bits);
+        (so, si) = (so >> k, si >> k);
+        (d_o, d_i) = ((d_o >> (2 * k)).max(1), (d_i >> (2 * k)).max(1));
+    }
     let no = so.checked_mul(so)?.checked_mul(d_i)?;
     let ni = si.checked_mul(si)?.checked_mul(d_o)?;
     let spread = i128::from(link.gain_sum.max(0) >> cut)
