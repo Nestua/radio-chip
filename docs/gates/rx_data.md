@@ -842,3 +842,34 @@ window known), with random stalls and the hand-off's marks as in `tb_rx_data.cpp
 **Open.**
 - Q12: the front over N chains.
 - The probe of 8 chains through the open flow (area; ADR 0013's consequence).
+
+## 2026-12-16 · G2 · gate 4's first model: the stream over N chains (`RxDataFixed::new_link`)
+
+**The model.** `RxDataFixed` takes a link's stream: `LinkBeat`, N samples a beat in lockstep,
+with `new_link(…, transceiver)` setting the chains' map.
+- The training field and each window are kept a chain's at a time.
+- Over N > 1, the channel is `estimate_link_fixed` and each symbol `symbol_soft_link`, as
+  `decode_ppdu_link` does.
+- With one chain the model keeps `channel_with` and `symbol_with`, so `push` is unchanged.
+- A beat with another number of samples is dropped.
+
+**Gate** (`cargo test --release -p radio-phy --test g2_rx_data_link`):
+- `one_chain_is_the_one_chain_stream`: `push_link` over `[0]` gives exactly `push`'s events
+  (3 rates × 2 SNRs).
+- `the_link_stream_decodes_what_the_link_buffer_decodes`: 6 maps (2 on 1, 2 on 2, 4 on 2,
+  4 on 3, 8 on 4, 8 on 6) × 3 rates (6, 24, 54 Mb/s) × 5 SNRs (−8 to 25 dB), each chain in its
+  own three-tap Rayleigh fading with its transceiver's wandering phase. The stream's end and
+  octets are the whole-buffer decoder's in every case: **90 frames**, of which 49 decoded
+  right, 11 SIGNAL failed and 5 truncated (a SIGNAL decoded from noise to a frame longer than
+  the stream).
+  - The first draft of this test took a truncated frame for a SIGNAL failure. The stream
+    ends `Truncated`, as ADR 0010's Context 3 settles and `g2_rx_data_stream.rs` already
+    compares; the test now maps it that way.
+- `g2_rx_data_stream` and `g2_rx_data_schedule` pass unchanged.
+
+**Mutants** (restored with `cp` and a new mtime). Both fail the link test and pass the
+one-chain one:
+- the chains' windows reversed in the symbol step;
+- the link's channel taken from chain 0's training field for every chain.
+
+**Next:** `RxDataSchedule` over N (the cycle model), then `rx_data_n`.
