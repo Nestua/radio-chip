@@ -3114,3 +3114,51 @@ not closed: the probe closes at the typical corner only (the founder, 2026-12-14
 **Not shown.** Hold with on-chip variation or derating; an RC corner; hold at the macros'
 −40 °C model, which the PDK does not ship. The outputs were made again with
 `corner.sh` and not kept.
+
+## 2026-12-16 · `rx_data_n` over 1, 2 and 8 chains: area (R0-17, ADR 0013's consequence)
+
+**The question.** What does a chain beyond the first cost in area? ADR 0013 estimated
+0.5 to 0.65 mm² of cells per chain (±40 %, from ADR 0010's table), which makes eight chains
+3.5 to 4.6 mm² more than one.
+
+**The runs.** `rx_data_n` at NCH = 1, 2, 8 (NTX = 1, 2, 6), each with a wrapper top, set up
+as `blocks.sh`'s macro blocks: the PDK's SRAM macros from P1, a 160 MHz clock, and 40 %
+utilisation. The source is 81dbdef (#181's head, the tree merged as 9199c9c). Script:
+`tools/syn/ihp_sg13g2/rx_data_n_area.sh`, runs `asic-dn1`, `dn2`, `dn8`. Only the area was
+asked, so each run was stopped after placement; timing was not read.
+
+| NCH | Area after synthesis | of it macros | Design area, placed (`3_4_place_resized`) |
+|---|---|---|---|
+| 1 | 3.69 mm² (9 macros) | 0.41 | 3.07 mm² |
+| 2 | 4.98 mm² (13 macros) | 0.59 | 4.18 mm² |
+| 8 | 11.77 mm² | — | 10.22 mm² |
+
+**Per chain beyond the first:**
+- placed: 1.11 mm² at N = 2, and (10.22 − 3.07) / 7 = 1.02 mm² over eight;
+- after synthesis: 1.29 and 1.15 mm²;
+- the macros are about 0.18 mm² of each chain (two stores more: Hs and |Hs|²);
+- placement keeps 0.83 to 0.87 of the synthesised area at every N.
+
+**About twice ADR 0013's estimate:**
+- eight chains are 10.2 mm² of placed design against one chain's 3.1;
+- the ADR expected one chain's area plus 3.5 to 4.6 mm², 6.6 to 7.7 mm² in all.
+
+**Where it goes (N = 1 → 2, after synthesis).** Only the `*_alone` arithmetic stays a module
+after synthesis, so the split is partial:
+- 14 more signed multipliers (`smul_alone`): 0.32 mm²;
+- 7 more adders (`sum_alone`): 0.03 mm²;
+- the rest, about 0.94 mm², is flattened logic and flip-flops: the second `fft64` (0.47 mm²
+  placed when run alone, 2026-11-28, about half of it flip-flops), the channel and symbol
+  slices, and the wider combining.
+
+The FFT alone nearly fills the ADR's whole per-chain estimate; the ADR counted the slices'
+stores and products at about half of what they take.
+
+**What it means.**
+- The arithmetic and the gates do not change.
+- The area of 8 chains is a question for the founder (Q13): ADR 0013 names two chains per
+  FFT as the later area option (ADR 0013's C, ≈ half the transforms).
+- ADR 0013's area line stands corrected by this entry; the ADR itself is not edited.
+
+**Not shown.** Timing over N (the runs were stopped before routing); one seed; the typical
+corner only.
