@@ -46,5 +46,8 @@ row [expr {$y1 - $e}] 1 R0 [list \
 # stand on the left edge, centred one above the other, pins towards the core (R90 turns the
 # pins from the bottom side to the right).
 set hc [expr {($y0 + $y1 - 2 * $w512 - $g) / 2.0}]
-pm {u_front.u_det.u_s_mem.u_a.g_macro512.u_m} [expr {$x0 + $e}] $hc R90
-pm {u_front.u_det.u_s_mem.u_b.g_macro512.u_m} [expr {$x0 + $e}] [expr {$hc + $w512 + $g}] R90
+# (Not there when the store is flip-flops: rx_all.sh's RAM_MID_FLOPS=1.)
+if {[$block findInst u_front.u_det.u_s_mem.u_a.g_macro512.u_m] ne "NULL"} {
+  pm {u_front.u_det.u_s_mem.u_a.g_macro512.u_m} [expr {$x0 + $e}] $hc R90
+  pm {u_front.u_det.u_s_mem.u_b.g_macro512.u_m} [expr {$x0 + $e}] [expr {$hc + $w512 + $g}] R90
+}

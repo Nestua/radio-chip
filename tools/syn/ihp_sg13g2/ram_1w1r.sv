@@ -34,7 +34,17 @@ module ram_1w1r #(
     input  wire logic [AW-1:0] raddr,
     output logic [W-1:0]       rdata
 );
-    if (DEPTH > 512 || W > 64 || (DEPTH > 64 && W > 32)) begin : g_flops
+    // RAM_MID_FLOPS (defined by rx_all.sh when asked): a memory of 65 to 511 words keeps the
+    // flip-flops in place of a 512-word macro, so that its logic is not drawn to a macro's
+    // place: detector A's store of 256 (R0-08c) put detector A 2.6 mm from dc_block in ra1
+    // and ra2 (silicon_probe.md, 2026-12-16).
+`ifdef RAM_MID_FLOPS
+    localparam bit MID_FLOPS = 1'b1;
+`else
+    localparam bit MID_FLOPS = 1'b0;
+`endif
+    if (DEPTH > 512 || W > 64 || (DEPTH > 64 && W > 32)
+        || (MID_FLOPS && DEPTH > 64 && DEPTH < 512)) begin : g_flops
         logic [W-1:0] mem [0:DEPTH-1];
         always_ff @(posedge clk) begin
             if (re) rdata <= mem[raddr];

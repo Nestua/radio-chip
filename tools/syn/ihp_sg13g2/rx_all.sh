@@ -89,7 +89,14 @@ R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2"); SEED=${3:-1}
 D=$(cd "$(dirname "$0")" && pwd); M=$R/asic-${MACROS_FROM:-HL1}
 t=$R/asic-T${TAG}_rx_all
 rm -rf "$t"; mkdir -p "$t/rx_all"
-cp -r "$M/macros" "$t/"; cp "$M/ram_1w1r_ihp.sv" "$t/"
+cp -r "$M/macros" "$t/"
+# RAM_MID_FLOPS=1: the wrapper beside this file with RAM_MID_FLOPS defined (memories of 65 to
+# 511 words in flip-flops; ram_1w1r.sv); the set-up's own wrapper otherwise.
+if [ "${RAM_MID_FLOPS:-}" = 1 ]; then
+    { echo '`define RAM_MID_FLOPS'; cat "$D/ram_1w1r.sv"; } > "$t/ram_1w1r_ihp.sv"
+else
+    cp "$M/ram_1w1r_ihp.sv" "$t/"
+fi
 cp "$D/rx_all.sv" "$t/"; cp "$D/$MACROS_TCL" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
 if [ -n "$DECIDE_CHANNEL" ]; then
