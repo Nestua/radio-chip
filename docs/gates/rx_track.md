@@ -557,3 +557,40 @@ The hazard from the entry above (open item 1) is closed in the blocks, not only 
   reads, and simulation stops on "pilots while a set is held".
 
 Both were restored with `cp` and a new mtime.
+
+## 2026-12-16 · G2 · gate 3b: the link constants' pair sums cut to 16 bits lose nothing in PER
+
+Over T > 1 transceivers, the exact constants take products of about 115 to 119 bits.
+`FixedOfdmConfig::link_s_bits` cuts them before the products are formed:
+- S_o and S_i right by k = max(0, bit length of the larger S − bits);
+- D_o and D_i right by 2k, each at least 1 after.
+
+This keeps N_o : N_i : spread up to the cuts' rounding. One transceiver is never cut, and the
+default is `None` (no cut) until the RTL takes it.
+
+**The constants alone** (`cargo test --release -p radio-phy --test g2_link_constants -- --nocapture`,
+ff0633d). 20000 random links of 2 to 6 transceivers, pilot gains spread over 2, 8 or 15 octaves
+below 2^15:
+
+| S cut to | Links that differ | Largest \|Δ\| outer / inner / variance |
+|---|---|---|
+| 12 bits | 14919 | 1136 / 3409 / 1614 |
+| 16 bits | 4262 | 282 / 846 / 229 |
+| 20 bits | 699 | 34 / 101 / 69 |
+| 24 bits | 56 | 4 / 14 / 5 |
+
+The coefficients carry 16 fractional bits and the variance 10.
+
+**PER** (`rxlink 400 16`, ff0633d on the build server, rust:1-slim container) →
+`reports/rx_link_s16.txt`. The same seeds and frames as `reports/rx_link.txt` (no cut,
+2026-12-15). Every line of every rate and link is **identical**: the same PER at every SNR,
+float and integer, so no frame decoded differently. The 20-bit run was stopped as
+unneeded.
+
+**Decision: S at 16 bits** for gate 3b's RTL.
+
+**Open, for the RTL's G0.** The cut bounds S' below 2^16, but not D'. D ≤ S·2^16, so
+D' < 2^(32−k), and with k = 0 (a weak link whose S already fits 16 bits) N = S'²·D' can reach
+2^64. The products then do not fit the 46-bit path of `constants_one`. The RTL needs a bound
+on D' as well: cut D by more and S by the matching half, or normalise D before the product.
+Its own G2 comes against this model before any RTL.
