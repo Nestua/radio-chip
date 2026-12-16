@@ -873,3 +873,57 @@ one-chain one:
 - the link's channel taken from chain 0's training field for every chain.
 
 **Next:** `RxDataSchedule` over N (the cycle model), then `rx_data_n`.
+
+## 2026-12-16 · G2 · gate 4's second model: the cycle model over T (`RxDataSchedule::new_link`)
+
+**The model.** `RxDataSchedule::new_link` and `take_link` take the link's beats. Each block's
+latency over T is the one its own G3 fixed; at T = 1 every term is zero.
+- `rx_channel_n`: the outer, inner and variance quotients 6T later.
+- `rx_symbol_n`:
+  - pilots in T beats, and the tracker's step from the last beat;
+  - beat 0 waits for `pil_ready`: the trigger is no earlier than the last step's start + 8T
+    (from `rx_track_n`'s states: A0 to A7 once per set, `pq_full` cleared in A8);
+  - the φ requests 4(T − 1) later, back to back (below);
+  - the first soft value T − 1 later, one subcarrier every T clocks, and the slot read until
+    the first + 47T − 6.
+- `rx_track_n`: the outer and inner requests and λ 8(T − 1) later.
+
+**What the model found: the CORDIC's order at T = 6.** `rx_symbol_n` asked φ_t on
+φ_(t−1)'s edge. The CORDIC is free one edge before that, and a tracker request waiting in
+that cycle was taken between two of the symbol's angles. At T = 6 the first data symbol's
+outer request (edge 476) falls inside SIGNAL's six-angle chain (to edge 480). The model takes
+requests in program order, so it flagged "CORDIC requests out of the schedule's order".
+
+**The fix, in the RTL.** φ_t's operands are transceiver t's own pilot sums and do not wait
+for φ_(t−1).
+- `rx_symbol_n` now raises request t on the edge that takes t − 1's, and holds it until
+  taken. The CORDIC takes it in t − 1's answer cycle. `cordic_share` gives the symbol block
+  priority, so no tracker request comes between.
+- The chain is one clock shorter per extra transceiver.
+- Request and answer are counted apart (`cq`, `ct`), and the state R_ANG is gone.
+- At T = 1 nothing changes.
+- The model takes the same rule.
+
+**Evidence** (`make -C hw rx_symbol rx_symbol_n`):
+- `rx_symbol` (one chain): the same line, 326661 edges, 0 mismatches.
+- `rx_symbol_n`: 0 mismatches at NCH 2, 4, 8.
+- The bench's rule is now "transceiver t's request on the edge that takes t − 1's", and
+  takes are counted on their own: a take can come in the previous answer's cycle.
+- Mutant: the old RTL, which asked on φ's edge, against the new bench: 135 mismatches.
+
+**The gate** (`cargo test --release -p radio-phy --test g2_rx_data_schedule_link`). Seven maps
+from T = 1 to 6, on 1 to 8 chains, 400-octet frames at 6 and 54 Mb/s, a beat offered every
+cycle. In every case: no violation, the octets are the frame's, and the end is `Decoded`.
+The steady period of a data symbol, θ to θ:
+
+| T | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| clocks | 246 | 255 | 264 | 288 | 358 | 428 |
+
+The budget is 640 clocks: 80 samples at 8 clocks a sample. The period is the same at both
+rates.
+- `g2_rx_data_schedule` (one chain, ADR 0010's table worked by hand) passes unchanged.
+- `make -C hw vectors` changes nothing.
+- Mutant: the φ chain with its old gap fails at T = 6 with the CORDIC-order violation.
+- The schedule's other T terms are checked against the RTL by `rx_data_n`'s G3, the next
+  step.

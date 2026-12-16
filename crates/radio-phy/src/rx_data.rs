@@ -124,11 +124,27 @@
 //! | bit 0 (step 95), bit 117; the flush's 96 bits | 702, 819; 820 … 915 |
 //! | octet 0 (bit 23), 11 (bit 111), 12 (bit 119), **23, the end** | 726, 814, 822, **910** |
 //!
+//! # Over T > 1 transceivers (R0-17 gate 4, `docs/gates/rx_data.md` 2026-12-16)
+//!
+//! [`RxDataSchedule::new_link`]: the link's stream ([`LinkBeat`]), the blocks' latencies as
+//! their own gates over T fix them; at T = 1 every term below is zero.
+//! - `rx_channel_n`: the outer, inner and variance quotients 6T edges later (the constants'
+//!   phase A, `docs/gates/rx_channel.md`).
+//! - `rx_symbol_n`: a symbol's pilots in T beats from beat 0 (the trigger's edge plus 10),
+//!   beat t that plus t, the tracker's step from the last beat. Beat 0 also waits for the
+//!   tracker's sets to be free (`pil_ready`: the trigger no earlier than the last step's start
+//!   plus 8T). The φ requests from max(…) plus 10 plus 4(T − 1), transceiver t's on the edge
+//!   that takes t − 1's (back to back, the symbol block first in `cordic_share`). The first
+//!   soft value max(the last φ, …) plus 8 plus T − 1, subcarrier j that plus jT, the slot's
+//!   last read the first plus 47T − 6.
+//! - `rx_track_n`: the outer and inner requests and λ 8(T − 1) edges later (the eight
+//!   products repeat over the sets).
+//!
 //! [`RxDataFixed`]: crate::rx_data_fixed::RxDataFixed
 
 use crate::modulation::Modulation;
 use crate::ppdu::Rate;
-use crate::rx_data_fixed::{RxDataEnd, RxDataEvent, RxDataFixed};
+use crate::rx_data_fixed::{LinkBeat, RxDataEnd, RxDataEvent, RxDataFixed};
 use crate::rx_front_fixed::{HandoffBeat, HandoffConfig, SignalVerdict};
 use crate::rx_handoff::{HandoffReader, HandoffRun};
 use crate::rx_ofdm::RxOfdmConfig;
@@ -389,6 +405,8 @@ pub struct RxDataSchedule {
     fx: FixedOfdmConfig,
     t: DataTiming,
     ratio_known: bool,
+    /// The link's transceivers T (1 on one chain).
+    ntx: usize,
     packet: Option<Packet>,
     /// A mark was taken: nothing more until this cycle has passed.
     wait_until: Option<usize>,
@@ -411,6 +429,7 @@ impl RxDataSchedule {
     ) -> Option<Self> {
         Some(Self {
             model: RxDataFixed::new(cfg, fx, pace, ratio)?,
+            ntx: 1,
             cfg,
             fx,
             t,
@@ -424,6 +443,23 @@ impl RxDataSchedule {
             divisions: Vec::new(),
             violations: Vec::new(),
         })
+    }
+
+    /// [`RxDataSchedule::new`] over a link of N chains on T transceivers (chain i on
+    /// `transceiver[i]`, as [`RxDataFixed::new_link`]); beats by
+    /// [`RxDataSchedule::take_link`]. `None` as `new_link` refuses.
+    pub fn new_link(
+        cfg: RxOfdmConfig,
+        fx: FixedOfdmConfig,
+        pace: HandoffConfig,
+        ratio: Option<u16>,
+        t: DataTiming,
+        transceiver: &[usize],
+    ) -> Option<Self> {
+        let mut s = Self::new(cfg, fx, pace, ratio, t)?;
+        s.model = RxDataFixed::new_link(cfg, fx, pace, ratio, transceiver)?;
+        s.ntx = transceiver.iter().max().map_or(1, |&m| m + 1);
+        Some(s)
     }
 
     /// Every event given so far, with the cycle it is out in (in the model's order; the
@@ -498,13 +534,37 @@ impl RxDataSchedule {
             self.wait_until = None;
         }
         let out = self.model.push(beat);
-        match beat {
-            HandoffBeat::End(_) => {
+        let kind = match beat {
+            HandoffBeat::End(_) => Kind::End,
+            HandoffBeat::Sample { first: Some(f), .. } => Kind::First(f.packet),
+            HandoffBeat::Sample { first: None, .. } => Kind::Sample,
+        };
+        self.taken(clock, kind, &out);
+    }
+
+    /// [`RxDataSchedule::take`] for a link's beat (N samples).
+    pub fn take_link(&mut self, clock: usize, beat: &LinkBeat) {
+        if self.wait_until.is_some_and(|w| clock > w) {
+            self.wait_until = None;
+        }
+        let out = self.model.push_link(beat);
+        let kind = match beat {
+            LinkBeat::End(_) => Kind::End,
+            LinkBeat::Sample { first: Some(f), .. } => Kind::First(f.packet),
+            LinkBeat::Sample { first: None, .. } => Kind::Sample,
+        };
+        self.taken(clock, kind, &out);
+    }
+
+    fn taken(&mut self, clock: usize, kind: Kind, out: &[RxDataEvent]) {
+        let out = out.to_vec();
+        match kind {
+            Kind::End => {
                 self.end_by_mark(clock, &out);
                 self.packet = None;
                 self.wait_until = Some(self.last_event());
             }
-            HandoffBeat::Sample { first: Some(f), .. } => {
+            Kind::First(tag) => {
                 // An end for a packet in flight (no mark before it: the hand-off as built
                 // never does this), then the new one.
                 let (ends, rest): (Vec<_>, Vec<_>) = out
@@ -515,10 +575,10 @@ impl RxDataSchedule {
                         .push((clock, "a first beat with no mark before it"));
                 }
                 self.end_by_mark(clock, &ends);
-                self.open(clock, f.packet);
+                self.open(clock, tag);
                 self.sample(clock, &rest);
             }
-            HandoffBeat::Sample { first: None, .. } => self.sample(clock, &out),
+            Kind::Sample => self.sample(clock, &out),
         }
     }
 
@@ -701,7 +761,7 @@ impl RxDataSchedule {
                 let slot = k
                     .checked_sub(2)
                     .and_then(|i| p.first_soft.get(i))
-                    .map_or(0, |&f| f + SOFT_READ + 2);
+                    .map_or(0, |&f| f + self.soft_read() + 2);
                 Some(Next {
                     index: index + 1,
                     start,
@@ -741,6 +801,11 @@ impl RxDataSchedule {
                 p.bpsk_scale = last_q + 1;
             }
             take = done + 1 + CHAN_NEXT;
+            // Over T > 1 the outer division waits for the constants' phase A (6 clocks a
+            // transceiver), and the inner and the variance follow it.
+            if i == 0 && self.ntx > 1 {
+                take += 6 * self.ntx;
+            }
         }
         p.variance = last_q;
         p.divider_free = last_q;
@@ -804,23 +869,44 @@ impl RxDataSchedule {
         pilots: usize,
         prev: usize,
     ) -> (usize, (usize, usize), (usize, usize), usize) {
-        let t = (pilots + 1).max(prev) + 1;
-        let outer_req = t + REQ_OUTER;
+        // Over T sets the step starts from the last beat, and its eight products repeat.
+        let more = self.ntx - 1;
+        let t = (pilots + more + 1).max(prev) + 1;
+        let outer_req = t + REQ_OUTER + 8 * more;
         let outer = self.cordic(p, outer_req);
-        let inner_req = (t + REQ_INNER).max(outer);
+        let inner_req = (t + REQ_INNER + 8 * more).max(outer);
         let inner = self.cordic(p, inner_req);
-        let c = (t + LAMBDA).max(p.variance + 2);
+        let c = (t + LAMBDA + 8 * more).max(p.variance + 2);
         let g0 = (c + G0).max(outer + ANGLE + 2);
         let g1 = (g0 + 1).max(inner + ANGLE + 2);
         (t, (outer_req, outer), (inner_req, inner), g1)
     }
 
-    /// rx_symbol's φ: (request, take, φ).
+    /// rx_symbol's φ: (transceiver 0's request, the last take, the last φ). Over T, the first
+    /// request 4(T − 1) later (the T pilot reads) and transceiver t's on the edge that takes
+    /// t − 1's.
     fn phi(&mut self, p: &mut Packet, pilots: usize, theta: usize) -> (usize, usize, usize) {
-        let prev_soft = p.first_soft.last().map_or(0, |&f| f + SOFT_READ);
-        let req = (pilots + PRODUCTS).max(theta).max(prev_soft) + PHI_ASK;
-        let take = self.cordic(p, req);
+        let more = self.ntx - 1;
+        let prev_soft = p.first_soft.last().map_or(0, |&f| f + self.soft_read());
+        let req = (pilots + PRODUCTS).max(theta).max(prev_soft) + PHI_ASK + 4 * more;
+        let mut take = self.cordic(p, req);
+        // Back to back: transceiver t's request registered on the edge that takes t − 1's,
+        // taken when the CORDIC is free (the symbol block first in cordic_share).
+        for _ in 0..more {
+            take = self.cordic(p, take);
+        }
         (req, take, take + PHI)
+    }
+
+    /// From a symbol's first soft value to its slot's last read: 41 on one transceiver,
+    /// 47T − 6 over T (T words a subcarrier).
+    fn soft_read(&self) -> usize {
+        SOFT_READ + 47 * (self.ntx - 1)
+    }
+
+    /// From a symbol's first soft value to its last: 47, or 47T over T.
+    fn soft_last(&self) -> usize {
+        DATA_LAST * self.ntx
     }
 
     /// rx_deint's steps for a symbol whose last soft value is registered on `last_soft`, the
@@ -847,9 +933,9 @@ impl RxDataSchedule {
         let end = g1 + if p.measures { SIG_END } else { SIG_END_NONE };
         let phi = self.phi(p, pilots, theta0);
         let scale = p.bpsk_scale;
-        let soft = phi.2.max(scale) + SOFT;
+        let soft = phi.2.max(scale) + SOFT + self.ntx - 1;
         let block = p.first_beat + 1;
-        let steps = self.steps(p, soft + DATA_LAST, block, SIGNAL_STEPS);
+        let steps = self.steps(p, soft + self.soft_last(), block, SIGNAL_STEPS);
         p.signal_last_take = steps.1 + 1;
         p.verdict = Some(steps.1 + 1 + VERDICT);
         p.first_soft.push(soft);
@@ -869,7 +955,7 @@ impl RxDataSchedule {
             end,
             phi,
             scale,
-            soft: (soft, soft + DATA_LAST),
+            soft: (soft, soft + self.soft_last()),
             steps: Some(steps),
         });
     }
@@ -879,7 +965,14 @@ impl RxDataSchedule {
         let (Some(v), Some(f)) = (p.verdict, p.frame) else {
             return;
         };
-        let pilots = bins.max(p.chan + 1).max(p.last_pilots + PRODUCTS) + PIL;
+        let last_step = self.symbols[p.sym_from..].last().map_or(0, |r| r.step);
+        let mut trigger = bins.max(p.chan + 1).max(p.last_pilots + PRODUCTS);
+        // Over T > 1 the products start only while the tracker holds no set (pil_ready),
+        // free from the last step's start + 8T on.
+        if self.ntx > 1 {
+            trigger = trigger.max(last_step + 8 * self.ntx);
+        }
+        let pilots = trigger + PIL;
         // rx_track's one pilot register is free 8 edges after the last step started.
         if pilots + 1 < self.symbols[p.sym_from..].last().map_or(0, |r| r.step + 8) {
             self.violations
@@ -907,7 +1000,7 @@ impl RxDataSchedule {
             self.data_scale(p, None);
             p.data_scale.unwrap_or(0)
         };
-        let soft = phi.2.max(scale).max(v + 1) + SOFT;
+        let soft = phi.2.max(scale).max(v + 1) + SOFT + self.ntx - 1;
         // rx_deint's slot: free from the edge before the last step of the symbol two before.
         if let Some(&(_, last)) = self.symbols[p.sym_from..]
             .iter()
@@ -925,7 +1018,7 @@ impl RxDataSchedule {
             .data_bits_per_symbol()
             .min(f.anchor.saturating_sub(p.data_done));
         let steps = (count > 0).then(|| {
-            let (first, last) = self.steps(p, soft + DATA_LAST, v + 1, count);
+            let (first, last) = self.steps(p, soft + self.soft_last(), v + 1, count);
             if s == 1 && first + 1 < p.signal_last_take + SIGNAL_STEPS + 2 {
                 self.violations
                     .push((first, "the decoder's contract between two blocks"));
@@ -957,7 +1050,7 @@ impl RxDataSchedule {
             end: theta,
             phi,
             scale,
-            soft: (soft, soft + DATA_LAST),
+            soft: (soft, soft + self.soft_last()),
             steps,
         });
     }
@@ -1085,6 +1178,14 @@ impl HandoffReader for RxDataSchedule {
 }
 
 /// A nominal place moved by the shift (never before 0).
+/// What a beat was, for the schedule.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    End,
+    First(u8),
+    Sample,
+}
+
 fn place(nominal: usize, shift: i64) -> usize {
     i64::try_from(nominal)
         .ok()

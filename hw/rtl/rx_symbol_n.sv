@@ -174,7 +174,7 @@ module rx_symbol_n
     wire [5:0]  p_addr  = seq_bin(p_cnt);
 
     // ---- the rotation engine ------------------------------------------------------------
-    typedef enum logic [2:0] {R_IDLE, R_PIL, R_SUM, R_CORD, R_ANG, R_SCALE, R_SOFT} rstate_t;
+    typedef enum logic [2:0] {R_IDLE, R_PIL, R_SUM, R_CORD, R_SCALE, R_SOFT} rstate_t;
     rstate_t    rs;
     logic [5:0] r_cnt;
     logic       cur_neg, cur_sig;
@@ -185,7 +185,8 @@ module rx_symbol_n
     logic [4:0] pil_seen;        // pilots summed, 4 a transceiver
     logic signed [SW-1:0] sum_re [NTX], sum_im [NTX];
     logic [2:0] r_t;             // the issue's transceiver
-    logic [2:0] ct;              // the CORDIC's transceiver
+    logic [2:0] ct;              // the next answer's transceiver
+    logic [2:0] cq;              // the request's transceiver
     logic [P-1:0] phi_t [NTX];   // each transceiver's φ
     // ---- the link's map: each transceiver's leader (its first chain), T − 1 ------------
     logic [2:0]     lead [NTX];
@@ -702,32 +703,37 @@ module rx_symbol_n
                     cr_re    <= CORDIC_IN_BITS'(sum_re[0]);
                     cr_im    <= CORDIC_IN_BITS'(sum_im[0]);
                     ct       <= '0;
+                    cq       <= '0;
                     rs       <= R_CORD;
                 end
-                R_CORD: if (cr_take) begin
-                    cr_valid <= 1'b0;
-                    rs       <= R_ANG;
-                end
-                // the angles in turn, one request at a time
-                R_ANG: if (ca_valid) begin
-                    for (int t = 0; t < NTX; t++) begin
-                        if (int'(ct) == t) phi_t[t] <= P'(ca_angle) << (P - A);
-                    end
-                    phi       <= P'(ca_angle) << (P - A);
-                    phi_tx    <= ct;
-                    phi_valid <= 1'b1;
-                    if (ct == n_tx_m1) begin
-                        rs <= R_SCALE;
-                    end else begin
-                        for (int t = 1; t < NTX; t++) begin
-                            if (int'(ct) + 1 == t) begin
-                                cr_re <= CORDIC_IN_BITS'(sum_re[t]);
-                                cr_im <= CORDIC_IN_BITS'(sum_im[t]);
+                // The T requests back to back: the next is raised on the edge that takes the
+                // last (its operands are its own pilot sums), so the CORDIC takes it in the
+                // last one's answer cycle and, with the symbol block's priority in
+                // cordic_share, no tracker request comes between them (gate 4,
+                // docs/gates/rx_data.md 2026-12-16). The angles come back in order.
+                R_CORD: begin
+                    if (cr_valid && cr_take) begin
+                        if (cq == n_tx_m1) begin
+                            cr_valid <= 1'b0;
+                        end else begin
+                            for (int t = 1; t < NTX; t++) begin
+                                if (int'(cq) + 1 == t) begin
+                                    cr_re <= CORDIC_IN_BITS'(sum_re[t]);
+                                    cr_im <= CORDIC_IN_BITS'(sum_im[t]);
+                                end
                             end
+                            cq <= cq + 3'd1;
                         end
-                        cr_valid <= 1'b1;
-                        ct       <= ct + 3'd1;
-                        rs       <= R_CORD;
+                    end
+                    if (ca_valid) begin
+                        for (int t = 0; t < NTX; t++) begin
+                            if (int'(ct) == t) phi_t[t] <= P'(ca_angle) << (P - A);
+                        end
+                        phi       <= P'(ca_angle) << (P - A);
+                        phi_tx    <= ct;
+                        phi_valid <= 1'b1;
+                        if (ct == n_tx_m1) rs <= R_SCALE;
+                        else               ct <= ct + 3'd1;
                     end
                 end
                 R_SCALE: if (scale_in) begin

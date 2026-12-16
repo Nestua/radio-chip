@@ -542,3 +542,13 @@ A symbol's products start only while `pil_ready` is high: `rx_track_n` holds no 
 so the T beats overwrite nothing a step still reads. Evidence and mutants are in
 `docs/gates/rx_track.md`, entry of the same date. `rx_symbol` (one chain) ties the input to
 1, and its gate is unchanged.
+
+## 2026-12-16 · G3 · `rx_symbol_n`'s CORDIC requests back to back
+
+Request t is raised on the edge that takes request t − 1 and held until taken. It no longer
+waits for φ_(t−1). The CORDIC therefore takes it in t − 1's answer cycle, and with the symbol
+block's priority in `cordic_share` no tracker request comes between them.
+
+The cycle model found the reason: at T = 6 the first data symbol's outer request fell into
+SIGNAL's chain. Evidence and mutant are in `docs/gates/rx_data.md`, entry of the same date.
+`rx_symbol` is unchanged at one chain.
