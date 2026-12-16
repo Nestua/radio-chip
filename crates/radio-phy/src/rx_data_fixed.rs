@@ -28,18 +28,27 @@
 //! - **the frame's end at the antenna**: given with the start, in samples from the stream's
 //!   first one (one past the last data symbol's last sample, by the rate and length, not by
 //!   the tracker); the top level adds the stream's place.
+//!
+//! **Over N chains** (R0-17 gate 4, ADR 0013, `docs/gates/rx_data.md` 2026-12-16): one stream
+//! for the link, N samples a beat in lockstep ([`LinkBeat`], [`RxDataFixed::new_link`]), the
+//! chains' map to their transceivers held. The arithmetic is then
+//! [`crate::rx_ofdm_fixed::estimate_link_fixed`] and
+//! [`crate::rx_ofdm_fixed::symbol_soft_link`], as [`crate::rx_ofdm_fixed::decode_ppdu_link`]
+//! decodes; with one chain it is the single-chain path's, to the bit.
 
 use crate::convolutional::CodeRate;
 use crate::modulation::Modulation;
 use crate::ppdu::data_symbols;
-use crate::rx_front_fixed::{HandoffBeat, HandoffConfig, HandoffEnd, SignalVerdict, IQ};
+use crate::rx_front_fixed::{
+    HandoffBeat, HandoffConfig, HandoffEnd, HandoffStart, SignalVerdict, IQ,
+};
 use crate::rx_octets::RxOctets;
 use crate::rx_ofdm::{
     signal_checked, symbol_start, RxOfdmConfig, RxOfdmError, Signal, SignalCheck,
 };
 use crate::rx_ofdm_fixed::{
-    channel_with, symbol_with, tables, tracker_constants, FixedChannel, FixedOfdmConfig,
-    FixedTracking, Tables,
+    channel_with, estimate_link_fixed, link_tracker_constants, symbol_soft_link, symbol_with,
+    tables, tracker_constants, FixedChannel, FixedLink, FixedOfdmConfig, FixedTracking, Tables,
 };
 use crate::viterbi::WindowedViterbi;
 
@@ -104,10 +113,31 @@ pub enum RxDataEvent {
     End(RxDataEnd),
 }
 
+/// One beat of a link's stream over N chains: N samples in lockstep, or a mark.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkBeat {
+    /// Each chain's sample, in the chains' order; `first` on the stream's first beat.
+    Sample {
+        /// The samples, one a chain.
+        zs: Vec<IQ>,
+        /// The packet's CFO word and tag, on a stream's first beat only.
+        first: Option<HandoffStart>,
+    },
+    /// The end or abort mark.
+    End(HandoffEnd),
+}
+
+/// The channel a frame is decoded with: one chain's, or the link's.
+#[derive(Debug, Clone)]
+enum Chan {
+    One(Box<FixedChannel>),
+    Link(Box<FixedLink>),
+}
+
 /// The decoding of one frame after SIGNAL.
 #[derive(Debug, Clone)]
 struct Frame {
-    ch: FixedChannel,
+    ch: Chan,
     signal: Signal,
     symbols: usize,
     /// The next data symbol (1-based: 0 is SIGNAL).
@@ -121,8 +151,9 @@ struct Frame {
 enum Phase {
     /// No stream: beats are dropped until a first beat.
     Idle,
-    /// Before SIGNAL's verdict: the long training field is kept whole for the channel.
-    Training { ltf: Vec<IQ> },
+    /// Before SIGNAL's verdict: the long training field is kept whole for the channel, a
+    /// chain's at a time.
+    Training { ltf: Vec<Vec<IQ>> },
     /// Data symbols.
     Data(Box<Frame>),
 }
@@ -140,7 +171,10 @@ pub struct RxDataFixed {
     /// Samples of the stream so far.
     n: usize,
     tracking: FixedTracking,
-    window: Vec<IQ>,
+    /// The chains' transceivers (one chain: `[0]`).
+    map: Vec<usize>,
+    /// The window being filled, a chain's at a time.
+    window: Vec<Vec<IQ>>,
 }
 
 impl RxDataFixed {
@@ -164,8 +198,29 @@ impl RxDataFixed {
             packet: 0,
             n: 0,
             tracking: FixedTracking::unknown(&fx),
-            window: Vec::with_capacity(FFT_SIZE),
+            map: vec![0],
+            window: vec![Vec::with_capacity(FFT_SIZE)],
         })
+    }
+
+    /// [`RxDataFixed::new`] over a link of N chains: chain i on transceiver `transceiver[i]`,
+    /// every transceiver 0 … T − 1 with at least one chain. `None` for an empty or gapped map
+    /// or widths that cannot decode. Beats come by [`RxDataFixed::push_link`].
+    pub fn new_link(
+        cfg: RxOfdmConfig,
+        fx: FixedOfdmConfig,
+        pace: HandoffConfig,
+        ratio: Option<u16>,
+        transceiver: &[usize],
+    ) -> Option<Self> {
+        let t = transceiver.iter().max()? + 1;
+        if (0..t).any(|x| !transceiver.contains(&x)) {
+            return None;
+        }
+        let mut m = Self::new(cfg, fx, pace, ratio)?;
+        m.map = transceiver.to_vec();
+        m.window = vec![Vec::with_capacity(FFT_SIZE); transceiver.len()];
+        Some(m)
     }
 
     /// Whether a frame is being decoded (a first beat seen, no end given yet).
@@ -177,7 +232,13 @@ impl RxDataFixed {
     /// `docs/gates/rx_track.md`); `None` with no frame after SIGNAL.
     pub fn measures(&self) -> Option<bool> {
         match &self.phase {
-            Phase::Data(f) => Some(tracker_constants(&f.ch, &self.fx).usable(&self.fx)),
+            Phase::Data(f) => Some(
+                match &f.ch {
+                    Chan::One(c) => tracker_constants(c, &self.fx),
+                    Chan::Link(l) => link_tracker_constants(l, &self.fx),
+                }
+                .usable(&self.fx),
+            ),
             _ => None,
         }
     }
@@ -187,42 +248,63 @@ impl RxDataFixed {
         self.tracking.shift
     }
 
-    /// The next beat of the hand-off's stream; returns what it decided, in order.
+    /// The next beat of the hand-off's stream; returns what it decided, in order. Over N > 1
+    /// chains a beat of one sample is not a beat of the link: it is dropped.
     pub fn push(&mut self, beat: HandoffBeat) -> Vec<RxDataEvent> {
-        let mut out = Vec::new();
         match beat {
-            HandoffBeat::End(mark) => {
-                if self.busy() {
-                    out.push(RxDataEvent::End(match mark {
-                        HandoffEnd::Packet | HandoffEnd::Stopped => RxDataEnd::Truncated,
-                        _ => RxDataEnd::Aborted(mark),
-                    }));
-                }
-                self.phase = Phase::Idle;
+            HandoffBeat::End(mark) => self.mark(mark),
+            HandoffBeat::Sample { z, first } => self.samples(&[z], first),
+        }
+    }
+
+    /// The next beat of a link's stream (N samples, the chains' order); returns what it
+    /// decided, in order. A beat of another number of samples is dropped.
+    pub fn push_link(&mut self, beat: &LinkBeat) -> Vec<RxDataEvent> {
+        match beat {
+            LinkBeat::End(mark) => self.mark(*mark),
+            LinkBeat::Sample { zs, first } => self.samples(zs, *first),
+        }
+    }
+
+    /// A mark: the frame in flight ends (truncated or aborted).
+    fn mark(&mut self, mark: HandoffEnd) -> Vec<RxDataEvent> {
+        let mut out = Vec::new();
+        if self.busy() {
+            out.push(RxDataEvent::End(match mark {
+                HandoffEnd::Packet | HandoffEnd::Stopped => RxDataEnd::Truncated,
+                _ => RxDataEnd::Aborted(mark),
+            }));
+        }
+        self.phase = Phase::Idle;
+        out
+    }
+
+    /// A beat of one sample a chain.
+    fn samples(&mut self, zs: &[IQ], first: Option<HandoffStart>) -> Vec<RxDataEvent> {
+        let mut out = Vec::new();
+        if zs.len() != self.map.len() {
+            return out;
+        }
+        if let Some(f) = first {
+            if self.busy() {
+                out.push(RxDataEvent::End(RxDataEnd::Aborted(
+                    HandoffEnd::Acquisition,
+                )));
             }
-            HandoffBeat::Sample { z, first } => {
-                if let Some(f) = first {
-                    if self.busy() {
-                        out.push(RxDataEvent::End(RxDataEnd::Aborted(
-                            HandoffEnd::Acquisition,
-                        )));
-                    }
-                    self.packet = f.packet;
-                    self.n = 0;
-                    self.tracking = match self.ratio {
-                        Some(r) => FixedTracking::from_cfo_word(f.cfo_phase, r, &self.fx),
-                        None => FixedTracking::unknown(&self.fx),
-                    };
-                    self.window.clear();
-                    self.phase = Phase::Training {
-                        ltf: Vec::with_capacity(LTF_LEN),
-                    };
-                }
-                if self.busy() {
-                    self.sample(z, &mut out);
-                    self.n += 1;
-                }
-            }
+            self.packet = f.packet;
+            self.n = 0;
+            self.tracking = match self.ratio {
+                Some(r) => FixedTracking::from_cfo_word(f.cfo_phase, r, &self.fx),
+                None => FixedTracking::unknown(&self.fx),
+            };
+            self.window.iter_mut().for_each(Vec::clear);
+            self.phase = Phase::Training {
+                ltf: vec![Vec::with_capacity(LTF_LEN); zs.len()],
+            };
+        }
+        if self.busy() {
+            self.sample(zs, &mut out);
+            self.n += 1;
         }
         out
     }
@@ -235,14 +317,16 @@ impl RxDataFixed {
             .and_then(|s| usize::try_from(s).ok())
     }
 
-    fn sample(&mut self, z: IQ, out: &mut Vec<RxDataEvent>) {
+    fn sample(&mut self, zs: &[IQ], out: &mut Vec<RxDataEvent>) {
         let n = self.n;
         // The symbol whose window is being filled: SIGNAL while training, else the next.
         let i = match &mut self.phase {
             Phase::Idle => return,
             Phase::Training { ltf } => {
-                if ltf.len() < LTF_LEN {
-                    ltf.push(z);
+                for (l, &z) in ltf.iter_mut().zip(zs) {
+                    if l.len() < LTF_LEN {
+                        l.push(z);
+                    }
                 }
                 0
             }
@@ -260,12 +344,16 @@ impl RxDataFixed {
         if n < start || n >= start + FFT_SIZE {
             return;
         }
-        self.window.push(z);
-        if self.window.len() < FFT_SIZE {
+        for (w, &z) in self.window.iter_mut().zip(zs) {
+            w.push(z);
+        }
+        if self.window[0].len() < FFT_SIZE {
             return;
         }
-        let window = std::mem::take(&mut self.window);
-        self.window.reserve(FFT_SIZE);
+        let window = std::mem::replace(
+            &mut self.window,
+            vec![Vec::with_capacity(FFT_SIZE); zs.len()],
+        );
         let phase = std::mem::replace(&mut self.phase, Phase::Idle);
         self.phase = match phase {
             Phase::Training { ltf } => self.signal(&ltf, &window, out),
@@ -281,7 +369,7 @@ impl RxDataFixed {
     }
 
     /// The channel and SIGNAL: the verdict, and the start or the end.
-    fn signal(&mut self, ltf: &[IQ], window: &[IQ], out: &mut Vec<RxDataEvent>) -> Phase {
+    fn signal(&mut self, ltf: &[Vec<IQ>], window: &[Vec<IQ>], out: &mut Vec<RxDataEvent>) -> Phase {
         let packet = self.packet;
         let failed = |e: RxOfdmError, out: &mut Vec<RxDataEvent>| {
             out.push(RxDataEvent::Verdict {
@@ -294,21 +382,12 @@ impl RxDataFixed {
         };
         let short = RxOfdmError::Truncated {
             needed: LTF_LEN,
-            have: ltf.len(),
+            have: ltf.iter().map(Vec::len).min().unwrap_or(0),
         };
-        let Some(ch) = channel_with(ltf, &self.fx, &self.t) else {
+        let Some(ch) = self.channel(ltf) else {
             return failed(short, out);
         };
-        let Some((soft, _)) = symbol_with(
-            window,
-            &ch,
-            0,
-            Modulation::Bpsk,
-            &self.cfg,
-            &self.fx,
-            &mut self.tracking,
-            &self.t,
-        ) else {
+        let Some(soft) = self.soft(window, &ch, 0, Modulation::Bpsk) else {
             return failed(short, out);
         };
         let (signal, check) = match signal_checked(&soft) {
@@ -342,22 +421,61 @@ impl RxDataFixed {
         }))
     }
 
+    /// The channel from the long training field: one chain's, or the link's.
+    fn channel(&self, ltf: &[Vec<IQ>]) -> Option<Chan> {
+        match ltf {
+            [one] => channel_with(one, &self.fx, &self.t).map(|c| Chan::One(Box::new(c))),
+            _ => {
+                let l: Vec<&[IQ]> = ltf.iter().map(Vec::as_slice).collect();
+                estimate_link_fixed(&l, &self.map, &self.fx).map(|k| Chan::Link(Box::new(k)))
+            }
+        }
+    }
+
+    /// A symbol's soft values (its polarity index `i`), the tracker stepped.
+    fn soft(
+        &mut self,
+        window: &[Vec<IQ>],
+        ch: &Chan,
+        i: usize,
+        modulation: Modulation,
+    ) -> Option<Vec<i32>> {
+        match (ch, window) {
+            (Chan::One(c), [w]) => symbol_with(
+                w,
+                c,
+                i,
+                modulation,
+                &self.cfg,
+                &self.fx,
+                &mut self.tracking,
+                &self.t,
+            )
+            .map(|(s, _)| s),
+            (Chan::Link(l), _) => {
+                let w: Vec<&[IQ]> = window.iter().map(Vec::as_slice).collect();
+                symbol_soft_link(
+                    &w,
+                    l,
+                    i,
+                    modulation,
+                    &self.cfg,
+                    &self.fx,
+                    &mut self.tracking,
+                )
+                .map(|(s, _)| s)
+            }
+            _ => None,
+        }
+    }
+
     /// One data symbol; whether the frame goes on.
-    fn symbol(&mut self, f: &mut Frame, window: &[IQ], out: &mut Vec<RxDataEvent>) -> bool {
+    fn symbol(&mut self, f: &mut Frame, window: &[Vec<IQ>], out: &mut Vec<RxDataEvent>) -> bool {
         let modulation = f.signal.rate.modulation();
-        let soft = symbol_with(
-            window,
-            &f.ch,
-            f.next,
-            modulation,
-            &self.cfg,
-            &self.fx,
-            &mut self.tracking,
-            &self.t,
-        );
+        let soft = self.soft(window, &f.ch, f.next, modulation);
         f.next += 1;
         // A whole symbol is whole puncture periods: the decoder takes it.
-        let bits = soft.and_then(|(s, _)| f.viterbi.push(&s).ok());
+        let bits = soft.and_then(|s| f.viterbi.push(&s).ok());
         let Some(bits) = bits else {
             out.push(RxDataEvent::End(RxDataEnd::Truncated));
             return false;
