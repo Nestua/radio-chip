@@ -3180,8 +3180,8 @@ corner only.
   date); stopped there.
 - **`fr2`**, with `wv != 0` and `count + 1 ≥ DET_RUN` as flip-flops of their own: the same paths
   lead with margin, `u_det.sqd_re3` → `wv` +0.34 (49 pins, 5.71 ns), → `count` +0.36, → `at_run`
-  +0.48; `in_re` → `u_dc.m_re` +0.40 (from an input). 4.27 mm² of cells (304 279 instances, fill
-  included), 4 macros (0.60 mm²; detector A's sum store and the two of the history),
+  +0.48; `in_re` → `u_dc.m_re` +0.40 (from an input). 4.27 mm² of standard cells (304 279 instances as the flow counts
+  them), 4 macros (0.60 mm²; detector A's sum store and the two of the history),
   4 h 26 min. Kept as `asic-fr2_rx_front-keep`.
 - `u_dc.m_re`'s −0.63 in `fr1` (unchanged since #124, +0.05 in earlier runs) is +0.40 in `fr2`:
   placement, not the block.
