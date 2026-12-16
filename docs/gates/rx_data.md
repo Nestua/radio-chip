@@ -792,3 +792,53 @@ the searches here use a frame of 101 symbols. The four mutants argued equivalent
 
 **Review.** The independent pre-PR review found no error; from it: the runs put last, the
 third run and its mutant.
+
+## 2026-12-16 · G0 · R0-17 gate 4: the data path over N chains (`rx_data_n`)
+
+ADR 0013's last gate: the slices and the back half together, on whole packets. The blocks are
+in place: `rx_channel_n`, `rx_symbol_n` and `rx_track_n`, each with G3 over N chains, plus the
+pilots' ready.
+
+**The interface.**
+- One hand-off stream per link, carrying N samples a beat, in lockstep: one `in_valid` /
+  `in_ready`, one end mark, one first-beat tag and carrier word.
+- The chains' map `xcvr[N]` is held through a packet, and T is the largest entry + 1.
+- Which front places the window and sets the carrier offset is not this gate's question.
+  It is ADR 0013's open item, now a question to the founder (Q12, recommendation: one master
+  chain). Either answer gives the data path this interface, so the benches give the stream
+  as the model does.
+- N = 1 is `rx_data` itself, unchanged to the bit and to the cycle: `rx_data` becomes the
+  wrapper, as `rx_channel`, `rx_symbol` and `rx_track` did.
+
+**The model** comes first, in two parts.
+1. `RxDataFixed` over N (the stream model): beats of N samples. Its arithmetic is
+   `link_from_bins`, `link_tracker_constants`, `link_symbol_from_bins` and `step_link`; at
+   N = 1 these are `channel_with`, `tracker_constants`, `symbol_with` and `step`. Its
+   events are the same.
+   - G2 with the whole-buffer decoder: on whole packets, the same events and octets as
+     `decode_ppdu_link` (`rxlink`'s frames), as `RxDataFixed` has with `decode_ppdu_fixed`
+     today.
+2. `RxDataSchedule` over N (the cycle model): the blocks' extra clocks over T, as their G3s
+   fixed them:
+   - the channel: quotients 1 to 3 come 6T edges later at T > 1;
+   - the symbol: 71·(T − 1) clocks more per symbol, and SIGNAL's pilots in T beats;
+   - the tracker: its requests 8·(T − 1) edges later;
+   - the pilots' ready.
+   - The real-time check: every data symbol's work fits its 80 samples at the clock ratio, up
+     to T = 6 (`rx_symbol_n`'s G0: 570 to 635 of 640 clocks).
+
+**G3** (`make -C hw rx_data_n`, N = 2, 4, 8): `rx_data_n` at its pins against the two models,
+a cycle at a time. The streams are `rxlink`'s frames (static TGn D per chain, ±40 ppm, the
+window known), with random stalls and the hand-off's marks as in `tb_rx_data.cpp`. `rx_data`
+(N = 1) keeps its gate and its output line.
+
+**Mutants**, at least:
+- a chain's samples to the wrong slice;
+- the map read once per link rather than held;
+- the pilots' ready ignored;
+- T taken as NTX rather than from the map;
+- SIGNAL's verdict waiting on one transceiver only.
+
+**Open.**
+- Q12: the front over N chains.
+- The probe of 8 chains through the open flow (area; ADR 0013's consequence).
