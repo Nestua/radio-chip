@@ -6311,3 +6311,30 @@ and both are the rise's known behaviour, not a fault:
 
 `make -C hw rx_top`: **21 runs, 2 439 events, 19 ages, 390 996 held cycles, 0 mismatches**.
 The ends are 18 decoded, 1 seed zero, 2 SIGNAL and 1 aborted.
+
+## 2026-12-16 · gate · detector A: the waiver's and the run's tests as registers of their own (timing, no change of function)
+
+The first run of the front through the open flow since R0-08c (`fr1_rx_front`, main 1b4d254;
+`silicon_probe.md`, this date) failed setup by 0.85 ns after the clock tree on paths from the
+threshold's sum (`sqd_im3`) into the counter `count`, the waiver `wv` and `event_o`: R0-08c put
+`wv != 0` (an OR of its bits) and `count + 1 >= DET_RUN` (a compare) behind the threshold's
+result. Both depend on registers only, so `det_a.sv` now keeps them as flip-flops of their own
+(`wv_on`, `at_run`), their next values taken by the same selects as `wv`'s and `count`'s; the
+threshold meets only the selects. Same values every cycle.
+
+| Gate (branch `r0-08d-det-a-timing`, d1cd56f) | Result |
+|---|---|
+| `make -C hw det` | 11 segments, 18 943 samples, 902 events, **0 mismatches** |
+| `make -C hw det_y` | 8 segments, 26 500 samples, 1 735 events, **0 mismatches** |
+| `make -C hw front` (R = 11, 16) | 78 810 samples, 74 acquisitions, **0 mismatches** each |
+| `make -C hw rx_top` | 21 runs, 2 439 events, 726 587 cycles, **0 mismatches** |
+| `make -C hw lint` | clean |
+
+Mutants (restored with `cp` + `touch`): `at_run`'s next value one sample late (`count + 3`)
+gives **1 706 mismatches** in `det`; `wv_on` ending the waiver a sample early (`wv > 2`) gives
+0 in `det` and `front` and **36** in `det_y` (its `waiver_shorter_edge` segment, made for that
+length). The same early end written into main's `wv != 0` also passes `det`: `det_y` is the gate
+of the waiver's length.
+
+Through the flow (`fr2_rx_front`): **+0.34 ns setup, hold +0.15 ns, 0 failing endpoints** (was
+−0.80 ns after the clock tree in `fr1`). `scripts/check.sh` green.

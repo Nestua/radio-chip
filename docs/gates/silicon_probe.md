@@ -3162,3 +3162,29 @@ stores and products at about half of what they take.
 
 **Not shown.** Timing over N (the runs were stopped before routing); one seed; the typical
 corner only.
+
+## 2026-12-16 · probe · the front after R0-08c's detector A: −0.80 ns after the clock tree; with the waiver's and the run's tests registered, **+0.34 ns**, hold +0.15 ns
+
+**Runs.** `rx_front` with its macros, `tools/syn/ihp_sg13g2/front_mem_blocks.sh` as in the repo
+(`ONLY=rx_front`, hold margin 0.3, the flow's seed, eight threads; the server's older copy, with
+0.2 and `cordic.sv`, was not used). The first run of the front since #157.
+
+| Run | Source | Placement | Clock tree | Global route | Final | Hold | Failing endpoints |
+|---|---|---|---|---|---|---|---|
+| `fr1_rx_front` | main 1b4d254 | −1.21 | **−0.80** | −0.94 | stopped | | 16 after the clock tree |
+| `fr2_rx_front` | d1cd56f (`r0-08d-det-a-timing`) | −0.23 | −0.07 | −0.06 | **+0.34 ns** | **+0.15 ns** | **0** |
+
+- **`fr1`.** After the clock tree: `u_det.sqd_im3` → `u_det.wv` −0.85 (9 endpoints), → `count`
+  −0.64 (3), → `event_o` −0.48 (1), and `u_dc.m_re` → itself −0.63 (3). The first three are the
+  waiver and the run that R0-08c added after the threshold's comparison (`rx_front.md`, this
+  date); stopped there.
+- **`fr2`**, with `wv != 0` and `count + 1 ≥ DET_RUN` as flip-flops of their own: the same paths
+  lead with margin, `u_det.sqd_re3` → `wv` +0.34 (49 pins, 5.71 ns), → `count` +0.36, → `at_run`
+  +0.48; `in_re` → `u_dc.m_re` +0.40 (from an input). 4.27 mm² of cells (304 279 instances, fill
+  included), 4 macros (0.60 mm²; detector A's sum store and the two of the history),
+  4 h 26 min. Kept as `asic-fr2_rx_front-keep`.
+- `u_dc.m_re`'s −0.63 in `fr1` (unchanged since #124, +0.05 in earlier runs) is +0.40 in `fr2`:
+  placement, not the block.
+
+**Not shown.** The whole receiver (`rx_all`) after this change; other seeds; the fast and slow
+corners.
