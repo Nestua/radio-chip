@@ -23,13 +23,13 @@ proc row {y o names widths x0 x1 g} {
   foreach n $names wi $widths { pm $n $x $y $o; set x [expr {$x + $wi + $g}] }
 }
 row [expr {$y0 + $e}] MX [list \
-  {u_data.u_chan.u_n.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_chan.u_n.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} \
-  {u_data.u_chan.u_n.u_g.g_macros.g22\[0\].u_m} \
-  {u_data.u_deint.u_bank0.g_macros.g32\[0\].u_m} {u_data.u_deint.u_bank0.g_macros.g22\[0\].u_m}] \
+  {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} \
+  {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m} \
+  {u_data.u_n.u_deint.u_bank0.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank0.g_macros.g22\[0\].u_m}] \
   [list $w22 $w22 $w22 $w32 $w22] $x0 $x1 $g
 row [expr {$y1 - $e - $h}] R0 [list \
-  {u_data.u_sym.u_n.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_sym.u_n.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m} \
-  {u_data.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
+  {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m} \
+  {u_data.u_n.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
   [list $w32 $w32 $w32 $w22] $x0 $x1 $g
 pm {u_ho.u_hist.g_macro512.u_m} [expr {$x0 + $e}] [expr {($y0 + $y1 - 219.77) / 2.0}] R0
 set w512 685.49 ; set h512 219.77
