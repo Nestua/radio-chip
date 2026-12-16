@@ -522,3 +522,38 @@ That is how the miscount above was found.
    are free) that `rx_symbol_n` waits on before a symbol's products. It costs nothing at
    T ≤ 4.
 2. **Gate 3b:** the T > 1 constants (the G0's proposal, after its G2).
+
+## 2026-12-16 · G3 · the pilots' ready (`pil_ready`): the T ≥ 5 hazard closed
+
+The hazard from the entry above (open item 1) is closed in the blocks, not only by the bench:
+- `rx_track_n` drives **`pil_ready` = no set held** (`!pq_full`).
+- `rx_symbol_n` starts a symbol's products only while it is high. A symbol's beats come 10
+  edges after its products start, and the next products at least 52 clocks later, so a ready
+  taken at the start is enough.
+- The one-transceiver wrappers tie it off: `rx_symbol` takes 1, and `rx_track` leaves it
+  unused. Their gates are unchanged.
+
+**Benches:**
+- `tb_rx_track_n` now holds a symbol's first beat until `pil_ready`. It drops its +D margin
+  for the first data symbol, which therefore comes at SIGNAL's last beat + 48, the symbol
+  block's own spacing: the case the hazard was about.
+- `tb_rx_symbol_n` drives `pil_ready` low in random stretches (one cycle in 60 starts one, 1
+  to 40 cycles long). A symbol's beat 0 must come kPil edges after the first cycle in which
+  every condition and the ready hold.
+
+**Evidence** (`make -C hw rx_symbol rx_track rx_symbol_n rx_track_n`):
+
+| Gate | Result |
+|---|---|
+| `rx_symbol` (one chain) | the same line as before (326661 edges), 0 mismatches |
+| `rx_track` (one set) | the same line as before, 0 mismatches |
+| `rx_symbol_n` | 0 mismatches at NCH 2, 4, 8, with 230, 231 and 119 symbols waiting on the ready |
+| `rx_track_n` | 7959 pilot sets in beats, 91540 cycles a set waited on `pil_ready`, 0 mismatches |
+
+**Mutants:**
+- `rx_symbol_n` ignoring `pil_ready`: 214 mismatches at NCH 2 (run with
+  `VERILATOR="verilator -Wno-fatal"`, since the unused input is a lint error).
+- `rx_track_n` always ready: the first data symbol's beats overwrite a set SIGNAL's step still
+  reads, and simulation stops on "pilots while a set is held".
+
+Both were restored with `cp` and a new mtime.

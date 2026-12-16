@@ -19,7 +19,9 @@
 //             the soft pass reads a subcarrier's T leaders' words one a clock, rotates each by
 //             −(φ_t + c·θ) and sums them wide (U + 3 bits), saturated to U before the demapper:
 //             soft_valid one a T clocks.
-// θ for a data symbol may come only after the last of its pilot beats. xcvr is held through a
+// A symbol's products start only while pil_ready (rx_track_n holds no pilot set); its pilots'
+// latency counts from that edge too. θ for a data symbol may come only after the last of its
+// pilot beats. xcvr is held through a
 // packet. With NCH = NTX = 1 this is rx_symbol to the bit and to the cycle (ADR 0013
 // decision 3; rx_symbol.sv is that wrapper).
 
@@ -63,6 +65,7 @@ module rx_symbol_n
     // the tracker
     output logic                             pil_valid,
     output logic       [2:0]                 pil_t,
+    input  wire                              pil_ready,  // the tracker holds no set
     output logic signed [PILOT_BITS-1:0]     pil_re [4],
     output logic signed [PILOT_BITS-1:0]     pil_im [4],
     input  wire                              theta_valid,
@@ -164,7 +167,9 @@ module rx_symbol_n
     // ---- the products engine ------------------------------------------------------------
     logic       p_run, p_wait;   // issuing; waiting for the last write
     logic [5:0] p_cnt;
-    wire        p_start = !p_run && !p_wait && st[psel] == S_FULL && chan_ok;
+    // pil_ready: the tracker's sets are free, so this symbol's beats (10 edges on) overwrite
+    // nothing a step still reads (docs/gates/rx_track.md, 2026-12-16).
+    wire        p_start = !p_run && !p_wait && st[psel] == S_FULL && chan_ok && pil_ready;
     wire        p_issue = p_run;
     wire [5:0]  p_addr  = seq_bin(p_cnt);
 

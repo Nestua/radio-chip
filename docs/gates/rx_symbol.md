@@ -535,3 +535,10 @@ uses:
 - `rx_track` with T pilot sets and `link_tracker_constants` (the third gate of ADR 0013
   decision 4).
 - The founder's Q11: one rotator or one per transceiver.
+
+## 2026-12-16 · G3 · `rx_symbol_n` waits on the tracker's `pil_ready`
+
+A symbol's products start only while `pil_ready` is high: `rx_track_n` holds no pilot set,
+so the T beats overwrite nothing a step still reads. Evidence and mutants are in
+`docs/gates/rx_track.md`, entry of the same date. `rx_symbol` (one chain) ties the input to
+1, and its gate is unchanged.

@@ -148,6 +148,16 @@ struct Gate {
         dut.drop = 0;
         dut.rst_n = 1;
         dut.cordic_hold = 0;
+        dut.pil_ready = ready_now;
+    }
+    // The tracker's pil_ready: low in random stretches (its sets held), the edges that took
+    // it low kept for the pilots' latency.
+    bool ready_now = true;
+    int ready_left = 0;
+    std::vector<long> ready_low;
+    long ready_waits = 0;
+    bool low_at(long e) const {
+        return std::binary_search(ready_low.begin(), ready_low.end(), e);
     }
 
     void quiet(int n, const char* why) {
@@ -211,8 +221,16 @@ struct Gate {
                 quiet(40, "output after an abort");
                 return false;
             }
+            // the tracker's ready: one cycle in 60 starts a low stretch of 1 to 40 cycles
+            if (ready_left > 0) {
+                --ready_left;
+            } else if (rng.below(60) == 0) {
+                ready_left = 1 + rng.below(40);
+            }
+            ready_now = ready_left == 0;
             idle_inputs();
             const long now = edge;   // inputs set now are taken by edge now + 1
+            if (!ready_now) ready_low.push_back(now + 1);
             if (now >= chan_at && chan_edge < 0) {
                 dut.chan_valid = 1;
                 dut.chan_shift = p.shift;
@@ -340,6 +358,11 @@ struct Gate {
                     if (b == 0) {
                         long trig = std::max(last_bin_edge[s], chan_edge);
                         if (s > 0) trig = std::max(trig, pil_edge[s - 1] + 48);
+                        // the products start in the first cycle with every condition and the
+                        // tracker's ready: a cycle it was low moves the start a clock on
+                        const long before = trig;
+                        while (low_at(trig + 1)) ++trig;
+                        if (trig > before) ++ready_waits;
                         if (edge != trig + kPil) error("pil_valid's edge", edge, trig + kPil);
                         pil_edge[s] = edge;
                     } else if (edge != pil_edge[s] + b) {
@@ -504,12 +527,14 @@ int main(int argc, char** argv) {
     std::printf("rx_symbol_n G3 (NCH %d): %zu packets x %d passes, %ld completed, %ld symbols, %ld pilots, "
                 "%ld phases (one a transceiver), %ld soft subcarriers, %ld aborts (%ld resets, %ld replayed), "
                 "%ld bins held, %ld scales late, %ld SIGNAL thetas before the pilots, %ld CORDIC "
-                "requests held (%ld aborted waiting), %ld edges, %ld mismatches\n",
+                "requests held (%ld aborted waiting), %ld symbols waiting on the tracker's ready, "
+                "%ld edges, %ld mismatches\n",
                 NCH, packets.size(), kPasses, g.packets, g.symbols, g.pilots, g.phis, g.softs, g.aborts,
                 g.resets, g.replays, g.held, g.late_scale, g.theta_early, g.cordic_held,
-                g.aborts_waiting, g.edge, g.mismatches);
+                g.aborts_waiting, g.ready_waits, g.edge, g.mismatches);
     if (g.symbols == 0 || g.aborts == 0 || g.resets == 0 || g.replays == 0 || g.held == 0 ||
-        g.late_scale == 0 || g.theta_early == 0 || g.cordic_held == 0 || g.aborts_waiting == 0) {
+        g.late_scale == 0 || g.theta_early == 0 || g.cordic_held == 0 || g.aborts_waiting == 0 ||
+        g.ready_waits == 0) {
         std::cerr << "a path was never exercised — refusing to pass\n";
         return 1;
     }

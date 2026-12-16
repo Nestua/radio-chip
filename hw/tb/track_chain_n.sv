@@ -25,6 +25,7 @@ module track_chain_n
     input  wire                              pil_valid,
     input  wire        [2:0]                 pil_t,
     input  wire        [2:0]                 ntx_m1,
+    output logic                             pil_ready,
     input  wire signed [PILOT_BITS-1:0]      pil_re [4],
     input  wire signed [PILOT_BITS-1:0]      pil_im [4],
     output logic                             theta_valid,
@@ -63,7 +64,7 @@ module track_chain_n
 
     rx_track_n #(.NTX(NTX)) u_track (
         .clk, .rst_n, .drop, .start, .cfo_word, .ratio,
-        .q_valid, .q_job, .q_value, .pil_valid, .pil_t, .ntx_m1, .pil_re, .pil_im,
+        .q_valid, .q_job, .q_value, .pil_valid, .pil_t, .ntx_m1, .pil_ready, .pil_re, .pil_im,
         .theta_valid, .theta, .move_early, .move_late, .fit_delta,
         .cr_valid(tr_cr_valid), .cr_re(tr_re), .cr_im(tr_im), .cr_take(tr_cr_take),
         .ca_valid(tr_ca_valid), .ca_angle(angle),
