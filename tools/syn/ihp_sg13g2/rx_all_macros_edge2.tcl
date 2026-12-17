@@ -6,6 +6,7 @@
 #   top:    rx_decide's two histories, rx_handoff's history, rx_symbol's two slots, pins
 #           down (R0)
 #   bottom: rx_chan's three and the deinterleaver's four, pins up (MX)
+#   left:   detector A's two (since #157), pins right (R90)
 set block [ord::get_db_block]
 set dbu [$block getDbUnitsPerMicron]
 set core [$block getCoreArea]
@@ -30,13 +31,23 @@ proc row {y top o names widths heights x0 x1 g} {
   }
 }
 row [expr {$y0 + $e}] 0 MX [list \
-  {u_data.u_chan.u_n.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_chan.u_n.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} \
-  {u_data.u_chan.u_n.u_g.g_macros.g22\[0\].u_m} \
-  {u_data.u_deint.u_bank0.g_macros.g32\[0\].u_m} {u_data.u_deint.u_bank0.g_macros.g22\[0\].u_m} \
-  {u_data.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
+  {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} \
+  {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m} \
+  {u_data.u_n.u_deint.u_bank0.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank0.g_macros.g22\[0\].u_m} \
+  {u_data.u_n.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
   [list $w22 $w22 $w22 $w32 $w22 $w32 $w22] [list $h $h $h $h $h $h $h] $x0 $x1 $g
 row [expr {$y1 - $e}] 1 R0 [list \
   {u_front.u_decide.u_hist.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.u_b.g_macro512.u_m} \
   {u_ho.u_hist.g_macro512.u_m} \
-  {u_data.u_sym.u_n.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_sym.u_n.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m}] \
+  {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m}] \
   [list $w512 $w512 $w512 $w32 $w32] [list $h512 $h512 $h512 $h $h] $x0 $x1 $g
+# Detector A's store of sums (R0-08c, #157: ram_1w2r of 256, two 512-word macros) has no
+# room in either row (the top one is 3.6 mm of the core's 4.8, the bottom one 4.3): the two
+# stand on the left edge, centred one above the other, pins towards the core (R90 turns the
+# pins from the bottom side to the right).
+set hc [expr {($y0 + $y1 - 2 * $w512 - $g) / 2.0}]
+# (Not there when the store is flip-flops: rx_all.sh's RAM_MID_FLOPS=1.)
+if {[$block findInst u_front.u_det.u_s_mem.u_a.g_macro512.u_m] ne "NULL"} {
+  pm {u_front.u_det.u_s_mem.u_a.g_macro512.u_m} [expr {$x0 + $e}] $hc R90
+  pm {u_front.u_det.u_s_mem.u_b.g_macro512.u_m} [expr {$x0 + $e}] [expr {$hc + $w512 + $g}] R90
+}
