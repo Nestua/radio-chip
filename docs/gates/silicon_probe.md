@@ -3188,3 +3188,57 @@ corner only.
 
 **Not shown.** The whole receiver (`rx_all`) after this change; other seeds; the fast and slow
 corners.
+
+## 2026-12-16 · probe · the whole after R0-08c: detector A's last stage fails by about 1 ns in three placements (−0.84, −1.29, −1.15 ns after the clock tree); the front alone closes
+
+**Runs.** `rx_all.sh` from main 9f53f2a (#185 merged), eight threads, the flow's seed, hold
+margin 0.3. The whole's first runs since #157 (detector A's store, two 512-word macros) and
+#181 (`rx_data` a wrapper of `rx_data_n`, its macros one level down). The scripts needed three
+changes, on this branch:
+
+- the macro names of every placement file: `u_data.u_chan.u_n.*`, `u_data.u_sym.u_n.*` and
+  `u_data.u_deint.*` are now `u_data.u_n.u_chan.*`, `u_data.u_n.u_sym.*`, `u_data.u_n.u_deint.*`;
+- `rx_all.sh` adds the data path's `_n` files to the set-up's (HL1's) list, which predates them;
+- detector A's two macros placed: on the left edge (`rx_all_macros_edge2.tcl`, the default;
+  neither edge row has room: the top one is 3.6 mm of the core's 4.9, the bottom one 4.3), or
+  in the top row beside the front's histories with `rx_symbol`'s slots on the left edge
+  (`rx_all_macros_edge4.tcl`), or no macros at all: `RAM_MID_FLOPS=1` builds a memory of 65 to
+  511 words from flip-flops in the probe's wrapper (`ram_1w1r.sv`), here detector A's store
+  alone.
+
+| Run | Detector A's store | Placement | Clock tree | Global route | Final | Worst path after the clock tree |
+|---|---|---|---|---|---|---|
+| `ra1_rx_all` | macros, left edge | −2.64 | **−0.84** | −1.08 | **−0.53**, hold +0.18 | `u_det.sqd_im3` → `u_det.wv` −0.97, 57 pins |
+| `ra2_rx_all` | macros, top row | −2.04 | **−1.29** | | stopped | `u_det.sqd_re3` → `u_det.wv` −1.53, 63 pins |
+| `ra3_rx_all` | flip-flops | −2.34 | **−1.15** | | stopped | `u_det.l80_3` → `u_det.wv` −1.23, 49 pins |
+
+- **Placement's figures are the reset's**: every one of `ra1`'s worst paths there starts at
+  `rst_n`, not yet buffered (it ends at +1.94 ns or more, entry of 2026-11-30).
+- **After the clock tree every run fails in detector A's stage 4**: the threshold's and the
+  rise's sums (`sqd_*3`, `l80_3`) into the run counter, the waiver and `event_o` (16 of
+  the 23 to 41 failing endpoints), then `rx_age` (−0.37 to −0.76) and `dc_block` → detector A
+  (−0.31 to −0.32 in `ra1`, `ra3`).
+- **Where detector A lands** (cell centres from the clock tree's database, `tools/where.tcl` on
+  the server; core 4.93 mm square):
+
+  | Run | `dc_block` | detector A (cells) | its store | its extent |
+  |---|---|---|---|---|
+  | `ra1` | (2302, 4598) | (700, 2381), 74 671 | (492, 2249) | 1.6 × 2.5 mm |
+  | `ra2` | (3815, 4594) | (1245, 4146), 74 393 | (1394, 4679) | 2.7 × 1.5 mm |
+  | `ra3` | (2467, 4879) | (1782, 3170), 89 958 | (2375, 1134), 15 996 flip-flops | 3.1 × 3.9 mm |
+
+  Detector A sits 1.8 to 2.8 mm from its input and is spread over millimetres wherever its
+  store is. Its stage 4 is 5.71 ns in the front alone (`fr2`, +0.34 ns); the whole adds wire.
+
+- **`ra1`'s final**: −0.53 ns, 21 failing endpoints, every one in detector A's stage 4:
+  `wv` −0.53 (9; from `l80_3` and from `sqd_re3` alike), `wv_on` −0.24, `event_o` −0.23,
+  `count` −0.20 (4), `at_run` −0.14, `an1` −0.11 (5, from `dc_block`); hold +0.18 ns, no
+  violation. Everything else meets, `rx_age` included. Kept as `asic-ra1_rx_all-keep`.
+
+**Reading.** Not a matter of where the store goes: since R0-08c one stage of detector A holds
+two wide comparisons and the run and waiver behind them, and in the whole that stage misses by
+about a nanosecond. The fix proposed to the founder is one more register in detector A
+(its event a clock later; the cycle model's `det_latency` 4 → 5 with `rx_front`, `rx_latch` and
+the decision's `clear` moved by an edge); not started until they answer.
+
+**Not shown.** Other seeds; `ra2` and `ra3` after the clock tree (stopped there).
