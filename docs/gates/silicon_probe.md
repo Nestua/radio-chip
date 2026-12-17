@@ -3242,3 +3242,20 @@ about a nanosecond. The fix proposed to the founder is one more register in dete
 the decision's `clear` moved by an edge); not started until they answer.
 
 **Not shown.** Other seeds; `ra2` and `ra3` after the clock tree (stopped there).
+
+## 2026-12-17 · probe · `ra1_rx_all` at the fast corner: hold met (+0.12 ns), setup +1.46 ns or more
+
+`tools/syn/ihp_sg13g2/corner.sh ra1 typ` and `… fast` on the keep copy of `ra1` (entry of
+2026-12-16; main faaf270), as for the nine runs of 2026-12-14: cells at the corner's Liberty
+(the macros' `fast_1p32V_m55C`), the run's own wires. Read, not closed (the probe closes at the
+typical corner only).
+
+| Corner | Setup between flip-flops | From an input | To an output | Hold | Worst hold path |
+|---|---|---|---|---|---|
+| typical | **−0.53** (TNS −6.14) | | | +0.18 | |
+| fast | +1.70 | +1.46 | +3.02 | **+0.12** | `rx_symbol`'s `p4_im` → slot 1's macro |
+
+- `typ` gives the flow's final report again (−0.53, hold +0.18): the read is the run's.
+- Hold at the fast corner is 0.06 ns under the typical, within the nine runs' range (+0.07 to
+  +0.16 ns); the worst is at a macro's pin, as in `ed1`. Detector A's setup miss is a typical-
+  corner matter: at the fast corner every path between flip-flops has 1.70 ns.
