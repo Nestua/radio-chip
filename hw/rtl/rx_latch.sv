@@ -23,20 +23,20 @@
 // a_valid with a_angle, in the order of its requests.
 //
 // Contract: a latch result must be back before its sample is emitted. From the sample's x edge
-// the result is usable CORDIC_ITERS + 8 = 24 clocks later (x to det_a's input: 1; det_a's
-// event, in whose cycle the request is made: 4; the arbiter's register: 1; the CORDIC: 17;
-// the FIFO write: 1), and the sample is emitted D_SAMPLES samples after it: the D_SAMPLES
-// sample periods in between must add up to 24 clocks, so with R clocks per sample at least,
-// D_SAMPLES·R ≥ 24: 3 at R = 8 and 4 at R = 6 (both with nothing to spare), 5 at R = 5; the
-// decision's schedule runs D_SAMPLES = 4 at R = 8.
+// the result is usable CORDIC_ITERS + 9 = 25 clocks later (x to det_a's input: 1; det_a's
+// event, in whose cycle the request is made: 5 since its fifth stage, Q15; the arbiter's
+// register: 1; the CORDIC: 17; the FIFO write: 1), and the sample is emitted D_SAMPLES
+// samples after it: the D_SAMPLES sample periods in between must add up to 25 clocks, so with
+// R clocks per sample at least, D_SAMPLES·R ≥ 25: 5 at R = 5 (with nothing to spare), 4 at
+// R = 7, 3 at R = 9; the decision's schedule runs D_SAMPLES = 4 at R = 8.
 // CHECK_TIMING = 1 stops simulation when the contract is broken; hardware has no
 // such guard: a late result is applied one sample late, and one that arrives after its
 // sample was emitted blocks later latches until the 8-bit tag comes round. Pick D_SAMPLES
 // from the formula, not by trial.
 //
 // out_event is the detection event of the emitted sample (for the LTF search, which lives on
-// the NCO path's samples: rx_search): det_a's flag is kept by the sample's tag from stage 4
-// (4 clocks after the sample's edge) to the emission, inside the contract above.
+// the NCO path's samples: rx_search): det_a's flag is kept by the sample's tag from its
+// output (5 clocks after the sample's edge) to the emission, inside the contract above.
 //
 // Inputs, all the same sample stream, each in its own pipeline stage of det_a:
 //   y_*: det_a's input (dc_block output); c_*: det_a stage 2 (C of that sample); d_valid/event_i:

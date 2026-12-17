@@ -47,7 +47,7 @@ namespace {
 constexpr int kXBits = 12;
 constexpr int kSumBits = 34;
 constexpr int kPBits = 22;
-constexpr long kEventLatency = 4;   // det_a's event, edges after its sample
+constexpr long kEventLatency = 5;   // det_a's event, edges after its sample
 constexpr long kAccLatency = 23;   // the acceptance strobe, edges after sample n + D
 constexpr long kDecLatency = 3;    // dec_valid, edges after sample n + L
 constexpr long kL = 64;            // the decision latency of the vectors

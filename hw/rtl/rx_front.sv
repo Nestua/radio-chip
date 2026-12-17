@@ -6,7 +6,7 @@
 // (hw/tb/decide_chain.sv, which wraps this module and looks inside) for everything between.
 //
 // In: one chain's stream, 12-bit I and Q with a valid, a sample in R clocks, R at least 8
-// (ltf_corr) and D_SAMPLES·R at least 24 (rx_latch). The front never stalls: there is no
+// (ltf_corr) and D_SAMPLES·R at least 25 (rx_latch). The front never stalls: there is no
 // ready.
 //
 // Out: acq_valid for one cycle when an acquisition is applied: the cycle after the third

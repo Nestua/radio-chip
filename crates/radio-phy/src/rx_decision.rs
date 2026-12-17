@@ -27,8 +27,9 @@
 //! ```
 //!
 //! and the result is applied at model sample n + L: detector A's run counter is cleared in
-//! the cycle sample n + L is in its last stage, so the result must be a register's output
-//! in cycle Y(n + L) + det_latency − 1, and in any case within that sample's R cycles (the
+//! the cycle sample n + L is in its fourth stage (`det_a` registers it there and counts with
+//! it in its fifth, Q15), so the result must be a register's output in cycle
+//! Y(n + L) + clear_latency, and in any case within that sample's R cycles (the
 //! hand-off and the gain's hold start with it). With samples exactly R apart that leaves
 //! (L − D)·R − 23 + 3 = 460 cycles at R = 8, D = 4, L = 64.
 //!
@@ -121,10 +122,13 @@ pub struct DecisionTiming {
     /// Cycles from a correlator output to the registered acceptance: the square, the
     /// energy's running sum, the comparison with the maximum (an allowance for step 2: 3).
     pub search_latency: usize,
-    /// Cycles from a sample at detector A's input to its event (`det_a`: 4). The run
-    /// counter's clear is due one cycle before; a latch asks the CORDIC in the event's own
-    /// cycle (`rx_latch`'s request is combinational on it).
+    /// Cycles from a sample at detector A's input to its event (`det_a`: 5 since its fifth
+    /// stage, Q15). A latch asks the CORDIC in the event's own cycle (`rx_latch`'s request is
+    /// combinational on it).
     pub det_latency: usize,
+    /// Cycles from a sample at detector A's input to the cycle `det_a` takes the run
+    /// counter's clear with it (its fourth stage: 3); the decision's result is due then.
+    pub clear_latency: usize,
     /// Words of the history memory (the model's `HISTORY`: 512).
     pub history_depth: usize,
     /// Words of the energy ring (64 + GI + 1 = 81).
@@ -140,7 +144,8 @@ impl Default for DecisionTiming {
             z_latency: 5,
             corr_latency: 15,
             search_latency: 3,
-            det_latency: 4,
+            det_latency: 5,
+            clear_latency: 3,
             history_depth: HISTORY,
             ring_depth: LTF_SYMBOL_LEN + GI_LEN + 1,
         }
@@ -424,7 +429,7 @@ pub fn run_schedule(
         }
         let a = y_clock[n + t.delay_samples] + to_strobe;
         // The run counter's clear, and in any case inside the sample's own period.
-        let deadline = y_clock[due] + (t.det_latency.max(1) - 1).min(period - 1);
+        let deadline = y_clock[due] + t.clear_latency.min(period - 1);
         let budget = deadline.checked_sub(a).ok_or(ScheduleError::Late)?;
         if schedule_len(w, t) > budget {
             return Err(ScheduleError::Late);
