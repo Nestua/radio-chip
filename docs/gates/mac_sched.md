@@ -8,6 +8,7 @@ This journal holds its G0 and, after the founder's review, its gates.
 
 This is a risk point (non-negotiable 9: it shapes what a CE lab will test), so the scheduler
 is not written before the founder approves this G0. The choices marked **(Q14)** are the founder's.
+**Approved by the founder 2026-12-17, as recommended (entry at the end).**
 
 **Where it comes from.**
 - ADR 0009 decisions 7 and 8: video down at 5.2 GHz and 2.4 GHz together, command up at
@@ -88,3 +89,14 @@ acknowledgement, if any, goes up on the command channel.
 - Interference between the drone's own 2.4 GHz transmitter and the ground's uplink receiver
   (ADR 0009 decision 7: another channel; the filter is the radio's).
 - Whether a lab accepts an airborne initiator: `mac_access.md`'s open question, still open.
+
+## 2026-12-17 · decision · the founder approves the G0 as recommended (Q14)
+
+The founder's answer, 2026-12-17: the three choices as recommended above.
+- **a.** Frame period P = **5 ms** at 5.2 GHz (a default; P stays a parameter).
+- **b.** The ground's command uplink at 2.4 GHz as **SCS**: at most 10 % duty in any 50 ms,
+  no CCA.
+- **c.** Both video channels on **the same P, aligned**.
+
+The G1 plan above is now the work: the checker in `crates/radio-mac` against EN 301 893's and
+EN 300 328's clauses, written before the scheduler.
