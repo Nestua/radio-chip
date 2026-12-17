@@ -6361,3 +6361,41 @@ The changes are a few frames of 2000 a cell, larger only in a variant of `rxagc 
 was measured and not chosen (*front + release +40*); no conclusion drawn from these reports
 changes. The detector of R0-08c is the one the
 journals' figures stand for from here on.
+
+## 2026-12-18 · G3 · detector A's fifth stage (Q15)
+
+The founder's answer to Q15, 2026-12-17: yes. The whole receiver missed 160 MHz by about 1 ns
+after the clock tree in three placements (`silicon_probe.md` 2026-12-16, `ra1`–`ra3`), all on
+detector A's stage 4: the threshold's and the rise's wide comparisons and the run, the waiver
+and the event behind them in one clock.
+
+**What changed.**
+- `det_a.sv`: stage 4 registers the two comparisons' results (`f5`, `r5`), their valid (`v4`)
+  and `clear` (`clr5`); the run counter, `at_run`, the waiver and the event are made from them
+  in stage 5. `fire`/`rise`/`event_o` are 5 edges after the sample's (4 before).
+- `clear` is still taken in the cycle sample n is in stage 4 (`clr5` registers it with that
+  sample), so the run's reset stays on the same sample and the decision's deadline,
+  Y(n + L) + 3, does not move. No acquisition and no per-sample output moved: of the vectors only
+  `decide.txt` changed, and only in its schedule's cycles.
+- `rx_latch`'s contract: the latch's CORDIC request is in the event's cycle, a clock later, so
+  D·R ≥ 25 (24 before). The front's default D = 4 at R = 8 keeps 7 clocks. D = 3 at R = 8 and
+  D = 4 at R = 6 no longer meet it: the `latch` gate now runs D = 3 at R = 9 and 16, D = 4 at
+  R = 7 and 8, D = 5 at R = 5 (nothing to spare) and 6; `front`, `search` and `decide` skip
+  D·R < 25 (D = 3 at R = 8). ADR 0006 and ADR 0012 have a note.
+- The cycle model (`rx_decision.rs`): `det_latency` 4 → 5 (the latch's request cycle) and a new
+  `clear_latency` = 3 (the deadline, which used `det_latency − 1`). Its gate's "the latch goes
+  first" case now meets the latch at w = 15 (a back-off of 50 ns; 100 ns before).
+- Testbenches: the event latency in `tb_det` (5), `tb_det_y` (4, from its own reference point),
+  `tb_latch` (5) and `tb_decide` (5).
+
+**Evidence** (branch `r0-08d-det-a-stage5`): `make -C hw det det_y latch front search decide
+decide_t1 handoff rx_top`: 0 mismatches in every build; lint clean;
+`cargo test -p radio-phy --test g2_rx_decision`: 8 passed.
+
+**Test the test.** Before the model change `decide` failed with 10 mismatches (the CORDIC's
+grants one cycle off where a decision met a latch); before the testbench changes `det` and
+`det_y` failed on every sample (the latency). Mutant: stage 5's counter reset on the raw `clear`
+instead of `clr5` (the clear a sample late): `decide` 52 mismatches (`latch` passes: its chain
+clears outside a run). Restored with `cp` + `touch`.
+
+Next: the whole receiver again on the server (`rx_all`, the left-edge placement of `ra1`).

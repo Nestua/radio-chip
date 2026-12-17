@@ -27,16 +27,17 @@
 // < 2^(15 + 4D + 10). Both sides fit CMP_W = 4D + 11 + THETA_SHIFT + 1 bits.
 //
 // Stream: one sample per in_valid, never stalls. Pipeline: products, sums, the squares
-// and P1·P2, compare and count: fire/event_o registered 4 edges after the edge that takes
+// and P1·P2, compare, count: fire/event_o registered 5 edges after the edge that takes
 // the sample. The threshold's sum, its product by the constant and the comparison are one
 // sum of operands in stage 4 (lib/sumge_alone.sv): THETA_NUM·P1·P2 is P1·P2 shifted to each
 // set bit of THETA_NUM, and each square of C is three half-width products of stage 3
 // (c = hi·2^H + lo: hi², lo² and hi·lo), summed there too, since a full-width square a
 // cycle was the front's least margin (silicon_probe.md, 2026-11-30). P1·P2 is likewise two
 // products of stage 3, P1 by each half of P2 (2026-12-07).
-// `clear` resets the counter after the counting of the sample in stage 4, and only on a cycle
-// that stage holds a valid sample (v3): the top level asserts it on the cycle sample n is in
-// stage 4 to express the model's count reset at apply_pending of sample n (step 1 first).
+// `clear` is taken with the sample in stage 4, and only on a cycle that stage holds a valid
+// sample (v3): the top level asserts it on the cycle sample n is in stage 4, and the counter is
+// reset after the counting of that sample in stage 5, to express the model's count reset at
+// apply_pending of sample n (step 1 first). The fifth stage (Q15) left this cycle as it was.
 //
 // c_valid/c_re/c_im expose C(n) of the sample in stage 2 (exact, C_W bits) for the provisional
 // latch (rx_latch): C is updated at the edge that registers v2, so c_valid = v2 holds it.
@@ -402,11 +403,31 @@ module det_a
     // registers alone, so that the threshold's comparison (ge4) meets only the selects: the
     // compare and the OR-reduction were on its path (silicon_probe.md 2026-12-16, fr1: −0.85 ns
     // u_det.sqd_im3 → wv). The same values in every cycle.
+    // Stage 5 (Q15, the founder 2026-12-17): the threshold's and the rise's results are
+    // registered (f5, r5) with their valid (v4) and `clear` (clr5), and the run, the waiver and
+    // the event are made from them a clock later; in the whole receiver the two comparisons
+    // and the run behind them did not fit one clock (silicon_probe.md 2026-12-16, ra1–ra3).
+    logic f5, r5, v4, clr5;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            v4 <= 1'b0;
+        end else begin
+            v4 <= v3;
+        end
+        if (v3) begin
+            f5   <= f4;
+            r5   <= r4;
+            clr5 <= clear;
+        end
+    end
+    // The waiver: samples left after an event (RISE_WAIVER − 1 of them follow it). `wv != 0`
+    // and `count + 1 >= DET_RUN` are registers of their own (wv_on, at_run), chosen by the
+    // same selects as wv's and count's (#185).
     logic [WV_W-1:0] wv;
     logic            wv_on, at_run;
-    logic            cnt4, ev4;
-    assign cnt4 = f4 && (r4 || wv_on);
-    assign ev4  = cnt4 && at_run;
+    logic            cnt5, ev5;
+    assign cnt5 = f5 && (r5 || wv_on);
+    assign ev5  = cnt5 && at_run;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             count   <= '0;
@@ -416,21 +437,21 @@ module det_a
             wv      <= '0;
             wv_on   <= 1'b0;
             at_run  <= DET_RUN <= 1;
-        end else if (v3) begin
-            fire    <= f4;
-            rise    <= r4;
-            event_o <= ev4;
-            if (clear || !cnt4 || ev4) begin
+        end else if (v4) begin
+            fire    <= f5;
+            rise    <= r5;
+            event_o <= ev5;
+            if (clr5 || !cnt5 || ev5) begin
                 count  <= '0;
                 at_run <= DET_RUN <= 1;
             end else begin
                 count  <= count + 1'b1;
                 at_run <= int'(count) + 2 >= DET_RUN;
             end
-            if (clear) begin
+            if (clr5) begin
                 wv    <= '0;
                 wv_on <= 1'b0;
-            end else if (ev4) begin
+            end else if (ev5) begin
                 wv    <= WV_W'(RISE_WAIVER - 1);
                 wv_on <= RISE_WAIVER > 1;
             end else if (wv_on) begin
@@ -439,7 +460,7 @@ module det_a
             end
         end
         if (!rst_n) out_valid <= 1'b0;
-        else        out_valid <= v3;
+        else        out_valid <= v4;
     end
 endmodule
 

@@ -344,10 +344,10 @@ det_y: vectors/det_y.txt
 		$(SRC_det_y) tb/tb_det_y.cpp -o sim_det_y
 	./obj_dir/det_y/sim_det_y vectors/det_y.txt
 
-# Three builds: D_SAMPLES = 3 at R = 8 clocks per sample (and R = 16, the 10 MHz mode), D_SAMPLES
-# = 4 at R = 6 (ADR 0006) and at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 5,
-# the only one with two latches in flight. With the arbiter's register the contract is
-# D_SAMPLES·R ≥ 24: D = 3 at R = 8 and D = 4 at R = 6 meet it with nothing to spare.
+# Three builds: D_SAMPLES = 3 at R = 9 and R = 16 (the 10 MHz mode), D_SAMPLES = 4 at R = 7 and
+# at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 5 and 6, the only ones with two
+# latches in flight. With the arbiter's register and detector A's fifth stage (Q15) the
+# contract is D_SAMPLES·R ≥ 25: D = 5 at R = 5 meets it with nothing to spare.
 # Registers without a reset and the delay line start from random values (rand+reset+2).
 latch: vectors/latch.txt
 	rm -rf obj_dir/latch && mkdir -p obj_dir/latch
@@ -357,11 +357,12 @@ latch: vectors/latch.txt
 		$(SRC_latch) tb/tb_latch.cpp -o sim_latch
 	$(VERILATOR) $(VFLAGS) -GD_SAMPLES=5 --Mdir obj_dir/latch/d5 --top-module latch_chain \
 		$(SRC_latch) tb/tb_latch.cpp -o sim_latch
-	./obj_dir/latch/d3/sim_latch vectors/latch.txt 8 3 +verilator+rand+reset+2
+	./obj_dir/latch/d3/sim_latch vectors/latch.txt 9 3 +verilator+rand+reset+2
 	./obj_dir/latch/d3/sim_latch vectors/latch.txt 16 3 +verilator+rand+reset+2
-	./obj_dir/latch/d4/sim_latch vectors/latch.txt 6 4 +verilator+rand+reset+2
+	./obj_dir/latch/d4/sim_latch vectors/latch.txt 7 4 +verilator+rand+reset+2
 	./obj_dir/latch/d4/sim_latch vectors/latch.txt 8 4 +verilator+rand+reset+2
 	./obj_dir/latch/d5/sim_latch vectors/latch.txt 5 5 +verilator+rand+reset+2
+	./obj_dir/latch/d5/sim_latch vectors/latch.txt 6 5 +verilator+rand+reset+2
 
 # One build per (D_SAMPLES, W): the schedule's default D = 4 with GI − B = 12 (the default
 # back-off), 16 (none: one ring word to spare) and 8; D = 3 and 5 at W = 12. The correlator
@@ -373,6 +374,7 @@ search: vectors/search.txt
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/search/d$${d}w$$w \
 			--top-module search_chain $(SRC_search) tb/tb_search.cpp -o sim_search; \
 		for r in 8 11 16; do \
+			if [ $$((d * r)) -lt 25 ]; then continue; fi; \
 			./obj_dir/search/d$${d}w$$w/sim_search vectors/search.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done
@@ -413,18 +415,21 @@ decide: vectors/decide.txt
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/decide/d$${d}w$$w \
 			--top-module decide_chain $(SRC_decide) tb/tb_decide.cpp -o sim_decide; \
 		for r in 8 11 16; do \
+			if [ $$((d * r)) -lt 25 ]; then continue; fi; \
 			./obj_dir/decide/d$${d}w$$w/sim_decide vectors/decide.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done
 
 # The top level at its pins: only the ADC's samples in, only the acquisitions out, on long
-# streams with nothing reset inside them. The builds and clock rates of `decide`.
+# streams with nothing reset inside them. The builds and clock rates of `decide`, less those
+# that break the latch's contract D·R ≥ 25 (D = 3 at R = 8).
 front: vectors/front.txt
 	rm -rf obj_dir/front && mkdir -p obj_dir/front
 	set -e; for b in $(DECIDE_BUILDS); do d=$${b%.*}; w=$${b#*.}; \
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/front/d$${d}w$$w \
 			--top-module rx_front $(SRC_front) tb/tb_front.cpp -o sim_front; \
 		for r in 8 11 16; do \
+			if [ $$((d * r)) -lt 25 ]; then continue; fi; \
 			./obj_dir/front/d$${d}w$$w/sim_front vectors/front.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done

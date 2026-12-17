@@ -78,7 +78,8 @@ folded unit does not take.
    decision.** Its ports, the cycle of every grant and the cycle of every angle stay as
    they are. One unit shared does not fit without moving D and the schedule: a latch's
    angle is ready 24 clocks after its sample and due D·R after it (32 in the front, 8 to
-   spare; none in the tightest gated builds), and a decision's angle in flight would hold
+   spare; none in the tightest gated builds; 25 and 7 since detector A's fifth stage,
+   2026-12-18, ADR 0006's note), and a decision's angle in flight would hold
    it up to 17; with the decision pre-empted instead, latches 32 clocks apart (R = 8)
    leave it 14 free clocks of the 18 it needs.
 2. **The contract gains one line: a requester's requests are 18 clocks apart at least.**

@@ -26,7 +26,7 @@ namespace {
 constexpr int kXBits = 12;
 constexpr int kYBits = 13;
 constexpr long kYLatency = 0;
-constexpr long kDLatency = 4;
+constexpr long kDLatency = 5;
 
 long sext(uint32_t v, int bits) {
     const uint32_t m = 1u << (bits - 1);

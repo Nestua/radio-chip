@@ -31,7 +31,7 @@ namespace {
 constexpr int kXBits = 12;
 constexpr int kZBits = 12;
 constexpr int kPBits = 22;
-constexpr long kDLatency = 4;
+constexpr long kDLatency = 5;
 constexpr long kSLatency = 1;
 constexpr long kZLatency = 5;
 
