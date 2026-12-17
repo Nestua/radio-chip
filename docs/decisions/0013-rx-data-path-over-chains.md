@@ -98,8 +98,27 @@ deadline, which the radio's delay and turn-around, unknown until R1, may need.
 - Antenna selection (ADR 0009: more antennas than chains, chosen by the MAC) is in front of
   the slices and does not change them.
 
+## Notes, 2026-12-17 (the founder's answers to Q11, Q12 and Q13)
+
+- **One rotator taken in turn stays (Q11).** The table above undercounts it: with one rotator
+  over the T transceivers, SIGNAL's soft pass also waits 48·(T − 1) clocks, so the latency to
+  SIGNAL's verdict is about +1.2 µs at T = 4, not +0.3 µs (option C: +2.4 µs). The SIFS margin
+  goes from about 9 to about 7.8 µs; real time holds to T = 6, and the prototype needs T ≤ 4.
+  A rotator per transceiver (about +0.3 µs) is revisited only if the radio's turn-around,
+  measured at R1, needs the 0.9 µs.
+- **One master chain, chain 0, places the link's window (Q12).** Its front's acquisition places
+  the window for every slice, and its carrier estimate drives every chain's rotator (one
+  reference clock, so one offset, ADR 0009). The other fronts keep their DC removal and their
+  rotator and follow chain 0's hand-off. The MAC puts its chosen antenna on chain 0. The cost:
+  a packet chain 0 misses is lost though another chain might have caught it; the first chain
+  to acquire as the packet's master (an arbiter and a mux of the metadata) can be added later.
+- **The area is accepted as measured (Q13).** The probe of 2026-12-16 (`silicon_probe.md`,
+  #182) gave about 1.0 mm² a chain, about twice this ADR's estimate. A slice per chain stays
+  for the gates and the FPGA prototype; two chains per FFT (option C, decision 5) becomes an
+  R1 area item, to be taken before any MPW.
+
 ## Open
 
-- Which chain's acquisition places the link's window, and what a chain that has not acquired
-  does (the front over N chains: an item for R0-17 or R0-08d).
+- What a chain that has not acquired does while chain 0 has (the front over N chains: an item
+  for R0-17 or R0-08d).
 - The channel store's form (macros or flip-flops) and with it the slice's area.
