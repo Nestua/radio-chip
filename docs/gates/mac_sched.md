@@ -100,3 +100,49 @@ The founder's answer, 2026-12-17: the three choices as recommended above.
 
 The G1 plan above is now the work: the checker in `crates/radio-mac` against EN 301 893's and
 EN 300 328's clauses, written before the scheduler.
+
+## 2026-12-18 · G1 · the scheduler, `radio_mac::sched`, through the checker
+
+**What it is.** `video` schedules one video channel (5.2 GHz under EN 301 893, 2.4 GHz under
+EN 300 328) from given CCA outcomes and a byte queue: a clear CCA in the last slot of the
+previous idle (9 µs at 5 GHz, 18 µs at 2.4 GHz) opens a COT at the period's start, filled with
+whole PPDUs back to back up to `capacity`. A busy CCA leaves the period silent. P changes apply
+at the first frame start that is also 200 ms or more after the last change. `command`
+schedules the ground's command uplink as SCS (Q14 b), with no CCA, and refuses a duty above
+10 % in any 50 ms. The scheduler refuses parameters outside the rules: P, the gap (> 18 µs),
+the declared COT, an origin before the first CCA, mismatched inputs.
+
+**G1** (`crates/radio-mac/tests/g1_sched.rs`, 9 tests):
+- The checker as the reference: 10 000 frame periods per case, for P = 1, 2, 5 and 10 ms, on
+  both bands, 0, 10, 50, 90 and 100 % busy, with a full queue and with a random one. Every
+  timeline passes `check_en301893` / `check_en300328` with no violation.
+- Arithmetic worked by hand in the test: PPDUs per period with 400 µs PPDUs and 16 µs gaps
+  (5 GHz: 2, 4, 11 and 22 at P = 1, 2, 5 and 10 ms, the 100 µs idle binding at 1 ms; 2.4 GHz
+  at 5 ms: 11). A PPDU that just fits (10 × 460.6 µs + 9 × 16 µs = 4 750 µs) and one 1 ns
+  longer (9). The queue's bytes period by period. The video gap after k busy periods,
+  (k + 1)·P − COT, for k = 0 to 4. Both channels' frames identical (Q14 c). A P change at the
+  first boundary after the request and the second one 200 ms later. The command at 4 %, at
+  10 % exactly (passes), and at 10 % + 1 ns (refused).
+- The G0's mutants, each made on a timeline the scheduler produced, each caught by the
+  checker: the idle 1 ns short (`Occupancy`), the CCA after the first PPDU (`CcaMissing`), a
+  19 µs gap (`Gap`), a transmission in a busy period (`CcaBusy`), P changed twice in 100 ms
+  (`FrameChange`), the command at 10 % + 1 ns (`ScsDuty`).
+
+**Test the test**: six mutants of `sched.rs`, every one caught:
+- the 5 GHz COT limit at 96 %: 3 tests fail;
+- the CCA ending 1 ns after the period's start: 3 tests fail;
+- the 200 ms change guard at 100 ms: 1 test fails;
+- transmitting in busy periods: 3 tests fail;
+- the SCS duty bound at 11.1 %: 1 test fails;
+- a 19 µs gap: 4 tests fail.
+
+The file was restored with `cp` + `touch`.
+
+**Found on the way.** At P = 1 ms, 95 % of P (Q14 c) would declare a 2.4 GHz COT of 0.95 ms,
+under EN 300 328's 1 ms floor. Below P ≈ 1.05 ms the declared COT is therefore 1 ms, and the
+5 % idle rule still bounds the COT used to P·100/105. This touches only P = 1 ms, not the 5 ms
+default.
+
+**Not yet.** The PPDU lengths from `radio-phy`'s frame timing per MCS. The test gives 400 µs.
+Wiring them in is the next step, together with the 2.4 GHz command's acknowledgement of video
+frames.
