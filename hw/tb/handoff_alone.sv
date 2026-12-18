@@ -40,10 +40,10 @@ module handoff_alone
         .out_ready, .out_valid, .out_end, .out_kind, .out_first, .out_re, .out_im,
         .out_cfo, .out_tag, .hold, .adc_count, .end_stamp
     );
-    assign p_dc_v  = u_handoff.dc_v;
-    assign p_dc_re = u_handoff.dc_re;
-    assign p_dc_im = u_handoff.dc_im;
-    assign p_fcnt  = u_handoff.fcnt;
+    assign p_dc_v  = u_handoff.u_n.dc_v;
+    assign p_dc_re = u_handoff.u_n.g_slice[0].u_slice.dc_re;
+    assign p_dc_im = u_handoff.u_n.g_slice[0].u_slice.dc_im;
+    assign p_fcnt  = u_handoff.u_n.fcnt;
 endmodule
 
 `default_nettype wire

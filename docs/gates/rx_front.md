@@ -6501,3 +6501,27 @@ The file was restored with `cp` + `touch`. The existing hand-off gates
 (`g2_rx_handoff*.rs`) are unchanged and pass (`check.sh`).
 
 Next: gate 2, `rx_hand_slice` and `rx_handoff_n`, with the vectors from `push_link`.
+
+## 2026-12-18 · G3 (one chain) · `rx_handoff` split into `rx_handoff_n` and `rx_hand_slice`
+
+The first half of gate 2 of the G0 above.
+- **The slice** (`rx_hand_slice.sv`) holds one chain's datapath: the second history (the
+  512-word memory), `rq_word`, the two LTF sums, `dc_estimate`, the offset's subtraction, the
+  rotator's four products and the rounding, and an 8-word buffer of samples.
+- **The control** (`rx_handoff_n.sv`) keeps the rest: the counts and addresses, the tick, the
+  phase and the quarter-wave table (`c2`/`s2` go to every slice), the valid and first-flag
+  pipelines, and the buffer's pointers and flags.
+- **The rail check** reads chain 0's samples: Q16's default.
+- **`rx_handoff.sv`** is now `rx_handoff_n` with NCH = 1, with its ports as they were.
+- **Hierarchical names that changed:**
+  - the testbenches' probes: `u_handoff.u_n.…`;
+  - the placement files: the history's macro is `u_ho.u_n.g_slice\[0\].u_slice.u_hist.…`.
+
+**Evidence** (branch `r0-17-handoff-n`), unchanged to the bit and the cycle:
+- `make -C hw handoff`: 0 mismatches in all six runs;
+- `make -C hw handoff_forced`: 0 of 240 cases differ;
+- `make -C hw rx_top`: 0 mismatches;
+- lint clean, and `scripts/check.sh` green.
+
+Next: the bench over N chains (`handoff_n`, vectors from `push_link`) at 2, 4 and 8 chains,
+with the G0's mutants.

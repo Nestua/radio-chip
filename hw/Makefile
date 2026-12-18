@@ -115,12 +115,12 @@ SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
 SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic_iter.sv rtl/cordic_arb.sv \
                  rtl/nco.sv rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv tb/decide_alone.sv
 SRC_dc_estimate := $(GEN_RTL) $(ALONE) rtl/dc_estimate.sv
-SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/rx_handoff.sv \
+SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv \
                  tb/handoff_alone.sv
-SRC_handoff   := $(SRC_front) rtl/dc_estimate.sv rtl/rx_handoff.sv tb/handoff_chain.sv
+SRC_handoff   := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv tb/handoff_chain.sv
 # The receiver whole: the front's files, the hand-off's, then the data path's that are not the front's.
 SRC_rx_data_n := $(SRC_rx_data)
-SRC_rx_top    := $(SRC_front) rtl/dc_estimate.sv rtl/rx_handoff.sv $(filter-out $(SRC_front),$(SRC_rx_data)) rtl/rx_top.sv
+SRC_rx_top    := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv $(filter-out $(SRC_front),$(SRC_rx_data)) rtl/rx_top.sv
 
 .PHONY: all lint vectors clean $(BLOCKS)
 
