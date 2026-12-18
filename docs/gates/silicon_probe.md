@@ -3317,3 +3317,51 @@ retune" is met.
 
 **Not shown.** Other seeds; the slow corner (read, not closed); the 8-chain whole
 (`rx_top_n`, R0-17) through the flow.
+
+## 2026-12-18 · `rx_handoff_n` over 1, 2 and 8 chains: area (R0-17, the front over N chains)
+
+**The question.** What does the hand-off cost per chain beyond the first? A chain adds a
+history, the LTF sums, the packet's offset estimate, the rotator's products and the
+narrowing (`rx_hand_slice`). #182 measured the data path at about 1.0 mm² per chain
+(entry of 2026-12-16).
+
+**The runs.** `rx_handoff_n` at NCH = 1, 2 and 8, each with a wrapper top fixing NCH. They are
+set up as `rx_data_n_area.sh`'s runs: macros and their files from HL1 (the 512 × 32 history
+macro), 160 MHz, 40 % utilisation.
+- Source: main at 8b0187f (#202), `src-hn1`.
+- Script: `tools/syn/ihp_sg13g2/handoff_n_area.sh`.
+- Runs: `asic-hn1`, `hn2`, `hn8`. `hn8` was stopped after placement. `hn1` and `hn2` ran on
+  into routing, but their timing was not read: the server stopped accepting SSH on
+  2026-12-19 (it answers ping).
+
+| NCH | Area after synthesis | of it the history macros | Design area, placed (`3_4_place_resized`) |
+|---|---|---|---|
+| 1 | 0.70 mm² | 0.15 (1) | 0.69 mm² |
+| 2 | 1.34 mm² | 0.30 (2) | 1.32 mm² |
+| 8 | 5.20 mm² | 1.21 (8) | 5.11 mm² |
+
+**Per chain beyond the first:** 0.64 mm² after synthesis at both N = 2 and over eight; placed,
+0.63 mm². Of it:
+- **0.15 mm²** is the chain's history macro (512 × 32, 24 bits used).
+- **0.33 mm²** is `dc_estimate`'s `*_alone` arithmetic (the modules of slice 1 in `hn2`). Eight
+  products of 0.020 to 0.021 mm² each take the sums back through the CFO's turn, plus the two
+  quotients (0.018 mm² each) and the numerators.
+- 0.06 mm² is the rotator's four products (`smul_alone`, 0.014 mm² each).
+- About 0.10 mm² is the rest: sums, flip-flops, the narrowing and the sample buffer.
+
+**What it means.**
+- Over eight chains the hand-off is 5.1 mm² placed, against 0.7 for one.
+- With #182's data path, a chain beyond the first costs about **1.6 mm²**: about 1.0 for the
+  data path and about 0.63 for the hand-off.
+- **Half of a slice is its offset estimate**, which works once per packet (128 words, then
+  one division). One `dc_estimate` taken in turn by the chains would save about 0.3 mm² per
+  chain beyond the first: about 2.2 mm² at eight. The cost is the stream's start, an
+  estimate per chain later.
+  - Today the start waits for chain 0's estimate (`opens`, the start delay of 19 samples).
+  - N estimates in turn need the sums kept per chain (cheap) and the division and turn
+    repeated N times.
+  - Whether that fits the start delay is to be measured in the cycle model. It is an area
+    option of the kind of ADR 0013's C, and the founder's decision with Q13's.
+- The arithmetic and the gates do not change.
+
+**Not shown.** Timing of the slices (not read, see above); one seed; the typical corner only.
