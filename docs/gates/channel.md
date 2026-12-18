@@ -363,8 +363,10 @@ overstated; `f64::clamp` could panic on a reversed range; silence unlocked the g
 2. R0-09's packet error rate through the model (the data symbols at −10 or −14 dBFS with
    their peaks: the window's upper edge), with R0-09's fixed receiver.
 3. Holding the gain after acquisition (above): who tells the gain control, and when.
-4. A packet within 10 dB of a previous lock level does not unlock the gain by the power (a
-   weak packet after a strong one's lock): the two-packet scenes of R0-08 through this model.
+4. ~~A packet within 10 dB of a previous lock level does not unlock the gain by the power (a
+   weak packet after a strong one's lock): the two-packet scenes of R0-08 through this model.~~
+   Done 2026-12-18 (the entry at the end): under ADR 0008's hold and release the weaker
+   frame a SIFS later is acquired and lost no more often than after one of its own level.
 5. Phase and DC at a gain change remain assumptions until R1's captures; so do the
    detector thresholds, the single detector point and the sample timing.
 
@@ -739,3 +741,48 @@ a parameter) as before.
 The founder (2026-12-14): **TR 36.777's constant K (20 dB LOS, 10 dB NLOS) stays the default;
 an elevation-dependent K(θ) is a parameter** (`taps_with` already takes any K). A measured
 K(θ) fit (Matolak & Sun, IEEE TVT 2017) would be G1-gated if the papers are obtained.
+
+## 2026-12-18 · measurement · R0-07e open item 4: a weaker frame a SIFS after a stronger one's lock
+
+**Question.** Item 4 above asks whether a weak packet after a strong one's lock is lost.
+The gain locked on the strong packet sits 20 to 30 dB low; a packet within 10 dB of the lock
+level does not unlock it by the power.
+
+Since this item was written, ADR 0008, decision 2, as amended, made the front hold the gain
+through a packet and release it at the packet's end. The gain then returns to its maximum.
+So the question is whether that happens in time for a frame a SIFS (16 µs) later.
+
+**Method** (`rxagc release`, `reports/rx_front_agc_release.txt`). Four rows are added to the
+`loop`/`release` rows, last, so the other rows keep their scenes. In each, a 100-octet frame
+20 or 30 dB above the frame comes first, and the frame follows a SIFS after its last sample:
+
+| Rows | Frame |
+|---|---|
+| +20 dB and +30 dB | 54 Mb/s at 30 dB |
+| +20 dB and +30 dB | 6 Mb/s at 10 dB |
+
+The burst `Frame` gains its level, and the same-level rows keep 0 dB. 2 000 scenes a row go
+through the whole loop: `FastAttackAgc`, the integer front, the hand-off and the data path.
+Every other row of the report is unchanged byte for byte (`diff` against the committed
+report).
+
+**Result** (frames lost of 2 000; *the model* is `RxHandoffFixed` at its defaults; *from the
+lock* is the tool's ideal hold):
+
+| Row | From the lock | The model | Acquisitions |
+|---|---|---|---|
+| same level + SIFS + 54 Mb/s 30 dB (existing) | 0 | 3 | 4 000 |
+| +20 dB + SIFS + 54 Mb/s 30 dB | 0 | 3 | 4 000 |
+| +30 dB + SIFS + 54 Mb/s 30 dB | 0 | 1 | 4 000 |
+| +20 dB + SIFS + 6 Mb/s 10 dB | 0 | 0 | 4 000 |
+| +30 dB + SIFS + 6 Mb/s 10 dB | 0 | 0 | 4 000 |
+
+**Reading.**
+- Both frames of every scene are acquired.
+- The few losses at 54 Mb/s are frames whose gain changed inside the frame: the last field
+  of the cell, 3 and 1. The same-level pair has the same cost, so it is not caused by the
+  step down.
+- The release at the strong packet's end puts the gain back to its maximum before the next
+  STF. The hazard item 4 described is closed by ADR 0008's hold and release.
+- What stays open is a weak packet *inside* a strong one's hold (a collision). That is the
+  `under` rows' subject, already measured.

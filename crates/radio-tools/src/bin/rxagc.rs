@@ -124,10 +124,12 @@ enum Burst {
     /// The frame's first 320 samples (its two training fields and nothing after them) at
     /// the stream's start, 280 to 330 samples before the frame itself.
     Preamble,
-    /// A whole frame of 100 octets of zeros at the same rate and level, 650 samples into
-    /// the stream (after the timer of the control's first lock on noise has run out), and
-    /// the frame itself a SIFS (320 samples) after its last sample.
-    Frame,
+    /// A whole frame of 100 octets of zeros at the same rate, `db` above the frame (0: the
+    /// same level), 650 samples into the stream (after the timer of the control's first lock
+    /// on noise has run out), and the frame itself a SIFS (320 samples) after its last sample.
+    Frame {
+        db: f64,
+    },
     /// A weaker frame of the same length (zeros) at the frame's rate or at `weak`, `db` below
     /// the frame, 600 to 650 samples into the stream; the frame itself begins [`UNDER_AT`] samples into it, in its
     /// data.
@@ -258,9 +260,14 @@ fn stream(pt: &Point, agc: &FastAttackAgc, number: u64) -> Stream {
     match pt.burst {
         Burst::None => {}
         Burst::Preamble => x[..320].copy_from_slice(&f[..320]),
-        Burst::Frame => {
+        Burst::Frame { db } => {
             x.truncate(650);
-            x.extend(frame(&[0u8; 100], pt.rate));
+            let a = 10f64.powf(db / 20.0);
+            x.extend(
+                frame(&[0u8; 100], pt.rate)
+                    .iter()
+                    .map(|v| (a * v.0, a * v.1)),
+            );
             x.extend(vec![(0.0, 0.0); 320]);
             lead = x.len();
         }
@@ -933,9 +940,9 @@ fn hold_loop(frames: usize, trials: bool) {
     const IDLE: f64 = -30.0;
     const LOUD: f64 = -5.0;
     // The rows `release` runs: indices into `points`.
-    const TRIED: [usize; 27] = [
+    const TRIED: [usize; 31] = [
         2, 4, 6, 8, 9, 10, 11, 12, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-        32, 33, 34,
+        32, 33, 34, 35, 36, 37, 38,
     ];
     let HandoffConfig {
         clip_window,
@@ -1029,7 +1036,9 @@ fn hold_loop(frames: usize, trials: bool) {
             .join(" ")
     );
     let d = Channel::Tgn(TgnModel::D);
-    let (n, p, f) = (Burst::None, Burst::Preamble, Burst::Frame);
+    let (n, p, f) = (Burst::None, Burst::Preamble, Burst::Frame { db: 0.0 });
+    // R0-07e open item 4: a weaker frame a SIFS after a stronger one's lock.
+    let strong = |db| Burst::Frame { db };
     let (awgn, r54, r6) = (Channel::Awgn, Rate::R54, Rate::R6);
     let under = |db| Burst::Under { db, weak: None };
     let over6 = |db| Burst::Under {
@@ -1038,7 +1047,7 @@ fn hold_loop(frames: usize, trials: bool) {
     };
     let (r12, r24) = (Rate::R12, Rate::R24);
     let hit = |len, db| Burst::Hit { len, db };
-    let points: [(&str, Channel, Rate, f64, Burst, f64); 35] = [
+    let points: [(&str, Channel, Rate, f64, Burst, f64); 39] = [
         ("AWGN 54 Mb/s 25 dB", awgn, r54, 25.0, n, IDLE),
         ("AWGN 54 Mb/s 30 dB", awgn, r54, 30.0, n, IDLE),
         ("AWGN 54 Mb/s 40 dB", awgn, r54, 40.0, n, IDLE),
@@ -1207,6 +1216,39 @@ fn hold_loop(frames: usize, trials: bool) {
             IDLE,
         ),
         ("TGn D 6 Mb/s 50 dB", d, r6, 50.0, n, IDLE),
+        // Last, so that the rows above keep their scenes.
+        (
+            "+20 dB frame + SIFS + 54 Mb/s 30 dB",
+            awgn,
+            r54,
+            30.0,
+            strong(20.0),
+            IDLE,
+        ),
+        (
+            "+30 dB frame + SIFS + 54 Mb/s 30 dB",
+            awgn,
+            r54,
+            30.0,
+            strong(30.0),
+            IDLE,
+        ),
+        (
+            "+20 dB frame + SIFS + 6 Mb/s 10 dB",
+            awgn,
+            r6,
+            10.0,
+            strong(20.0),
+            IDLE,
+        ),
+        (
+            "+30 dB frame + SIFS + 6 Mb/s 10 dB",
+            awgn,
+            r6,
+            10.0,
+            strong(30.0),
+            IDLE,
+        ),
     ];
     // The offsets of `dc` on the frames of the 2nd, 11th and 13th rows: (name, index of the
     // row in `points`, per index, before the gain at the largest).
