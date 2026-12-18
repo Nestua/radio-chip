@@ -16,7 +16,7 @@ VERILATOR ?= verilator
 VFLAGS    := --cc --exe --build -Wall --x-assign unique --x-initial unique lint.vlt
 RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
-VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_track_n rx_deint rx_signal rx_octets rx_data rx_data_n rx_top
+VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff handoff_n fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_track_n rx_deint rx_signal rx_octets rx_data rx_data_n rx_top
 # Vectors with no block of their own name: the CORDIC's, replayed by `cordic_iter` and
 # `cordic_arb` (the pipelined block they were made for went with ADR 0012).
 VEC_ONLY  := cordic
@@ -69,6 +69,7 @@ TOP_handoff   := handoff_chain
 TOP_rx_top    := rx_top
 TOP_dc_estimate := dc_estimate
 TOP_handoff_forced := handoff_alone
+TOP_handoff_n := handoff_n_chain
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
 SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv
@@ -118,6 +119,7 @@ SRC_dc_estimate := $(GEN_RTL) $(ALONE) rtl/dc_estimate.sv
 SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv \
                  tb/handoff_alone.sv
 SRC_handoff   := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv tb/handoff_chain.sv
+SRC_handoff_n := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv tb/handoff_n_chain.sv
 # The receiver whole: the front's files, the hand-off's, then the data path's that are not the front's.
 SRC_rx_data_n := $(SRC_rx_data)
 SRC_rx_top    := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv $(filter-out $(SRC_front),$(SRC_rx_data)) rtl/rx_top.sv
@@ -452,6 +454,19 @@ handoff: vectors/handoff.txt
 	done; \
 	for b in $(HANDOFF_RUNS); do w=$${b%.*}; r=$${b#*.}; \
 		./obj_dir/handoff/w$$w/sim_handoff vectors/handoff.txt $$r 4 $$w +verilator+rand+reset+2; \
+	done
+
+# The hand-off over chains (R0-17): tb_handoff.cpp built for NCH = 2, 4 and 8 on
+# handoff_n_chain.sv, every segment of handoff_n.txt (W = 12) at the clock it was written for.
+handoff_n: vectors/handoff_n.txt
+	rm -rf obj_dir/handoff_n && mkdir -p obj_dir/handoff_n
+	set -e; for n in 2 4 8; do \
+		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=4 -GW=12 -GNCH=$$n -CFLAGS -DNCH=$$n \
+			--Mdir obj_dir/handoff_n/n$$n --top-module handoff_n_chain $(SRC_handoff_n) \
+			tb/tb_handoff.cpp -o sim_handoff; \
+		for r in 8 11; do \
+			./obj_dir/handoff_n/n$$n/sim_handoff vectors/handoff_n.txt $$r 4 12 +verilator+rand+reset+2; \
+		done; \
 	done
 
 # The hand-off alone with its acquisitions forced: a declaration 1 to 80 samples before

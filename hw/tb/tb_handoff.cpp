@@ -34,6 +34,17 @@
 // a reader that takes nothing (a mark waiting, the buffer full). After a segment, a
 // reset: nothing may come out. The RTL's own checks ($error) abort the run. Exit code
 // 0 = passed.
+//
+// Over chains (R0-17, gate 2 of the G0 of 2026-12-18 in docs/gates/rx_front.md): built with
+// -DNCH=k (k = 2, 4, 8) on hw/tb/handoff_n_chain.sv and vectors/handoff_n.txt, every segment
+// also carries chains 1 … 7's ADC samples (Y lines, chain 0's front unchanged) and their
+// samples in every sample beat (Z lines, from RxHandoffFixed::push_link): chain c < NCH is
+// driven and its out_re/out_im compared in every beat taken, and, with the reader's answer
+// turned round, does not follow out_ready either. Everything else is chain 0's, as above.
+
+#ifndef NCH
+#define NCH 1
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -45,7 +56,13 @@
 #include <string>
 #include <vector>
 
+#if NCH > 1
+#include "Vhandoff_n_chain.h"
+using Dut = Vhandoff_n_chain;
+#else
 #include "Vhandoff_chain.h"
+using Dut = Vhandoff_chain;
+#endif
 #include "verilated.h"
 
 namespace {
@@ -54,6 +71,36 @@ constexpr int kXBits = 12;
 constexpr int kZBits = 13;
 constexpr int kPBits = 22;
 constexpr long kTick = 7;   // cycles from a sample to its tick
+
+// Chain c's field of `bits` bits in a packed port of NCH fields: an integer or a VlWide.
+template <typename T>
+void put_chain(T& w, int c, int bits, uint64_t v) {
+    const int b = c * bits;
+    const T m = static_cast<T>(((1ull << bits) - 1) << b);
+    w = static_cast<T>((w & ~m) | ((static_cast<T>(v) << b) & m));
+}
+template <std::size_t N>
+void put_chain(VlWide<N>& w, int c, int bits, uint64_t v) {
+    for (int i = 0; i < bits; ++i) {
+        const int bit = c * bits + i;
+        const uint32_t m = 1u << (bit % 32);
+        if ((v >> i) & 1) w[bit / 32] |= m;
+        else w[bit / 32] &= ~m;
+    }
+}
+template <typename T>
+uint64_t get_chain(const T& w, int c, int bits) {
+    return (static_cast<uint64_t>(w) >> (c * bits)) & ((1ull << bits) - 1);
+}
+template <std::size_t N>
+uint64_t get_chain(const VlWide<N>& w, int c, int bits) {
+    uint64_t v = 0;
+    for (int i = 0; i < bits; ++i) {
+        const int bit = c * bits + i;
+        v |= static_cast<uint64_t>((w[bit / 32] >> (bit % 32)) & 1) << i;
+    }
+    return v;
+}
 
 long long sext(uint64_t v, int bits) {
     const uint64_t m = 1ull << (bits - 1);
@@ -83,6 +130,7 @@ uint64_t digest(uint64_t h, long cycle, const long long f[5]) {
 struct Sample {
     long xr = 0, xi = 0;
     int hold = 0;
+    long yr[7] = {0, 0, 0, 0, 0, 0, 0}, yi[7] = {0, 0, 0, 0, 0, 0, 0};   // chains 1 … 7
 };
 
 struct Strobe {
@@ -103,12 +151,16 @@ struct Segment {
     std::map<long, long> stamps;                      // the cycle a stamp is first seen in
     std::vector<std::pair<long, long>> away;
     std::vector<Beat> beats;
+    int chains = 1;                                    // N lines; 1 without
+    size_t y_next = 0;                                 // the next Y line's sample
+    std::vector<std::vector<long>> z;                  // per sample beat: re, im of chains 1 …
     long end = 0, count = 0;
     uint64_t hash = 0;
 };
 
 struct Gate {
-    Vhandoff_chain dut;
+    Dut dut;
+    long chain_samples = 0;                            // samples of chains 1 … compared
     long mismatches = 0, beats = 0, marks = 0, firsts = 0, strobes = 0, hold_cycles = 0, cycles = 0;
     long offsets = 0, away_cycles = 0, valid_waiting = 0, stamps = 0, stamp_cycles = 0, wraps = 0;
     long resets_in_flight = 0, after_reset = 0;
@@ -143,7 +195,7 @@ struct Gate {
     // cycles after the last of them (the whole segment: to its end); compares when `check`;
     // a reader that takes nothing when `deaf`. Returns the last cycle played.
     long play(const Segment& s, size_t samples, bool check, long more = 3, bool deaf = false) {
-        size_t next = 0, beat = 0;
+        size_t next = 0, beat = 0, zbeat = 0;
         long x_next = s.r, last_x = -1;   // X(0) = R (no idle before the first sample)
         int hold = 0;
         long hold_from = -1;              // the cycle the tick of the latest sample is in
@@ -162,8 +214,12 @@ struct Gate {
             // inputs of cycle c
             if (next < samples && c == x_next) {
                 dut.in_valid = 1;
-                dut.in_re = static_cast<uint32_t>(s.s[next].xr) & ((1u << kXBits) - 1);
-                dut.in_im = static_cast<uint32_t>(s.s[next].xi) & ((1u << kXBits) - 1);
+                put_chain(dut.in_re, 0, kXBits, static_cast<uint64_t>(s.s[next].xr));
+                put_chain(dut.in_im, 0, kXBits, static_cast<uint64_t>(s.s[next].xi));
+                for (int k = 1; k < NCH; ++k) {
+                    put_chain(dut.in_re, k, kXBits, static_cast<uint64_t>(s.s[next].yr[k - 1]));
+                    put_chain(dut.in_im, k, kXBits, static_cast<uint64_t>(s.s[next].yi[k - 1]));
+                }
                 hold_from = c + kTick;
                 hold_next = s.s[next].hold;
                 last_x = c;
@@ -174,8 +230,10 @@ struct Gate {
                 x_next = c + s.r + idle;
             } else {
                 dut.in_valid = 0;
-                dut.in_re = 0x7ff;  // garbage while idle
-                dut.in_im = 0x800;
+                for (int k = 0; k < NCH; ++k) {   // garbage while idle
+                    put_chain(dut.in_re, k, kXBits, 0x7ff);
+                    put_chain(dut.in_im, k, kXBits, 0x800);
+                }
             }
             const auto st = s.stamps.find(c);
             if (st != s.stamps.end()) stamp = st->second;
@@ -206,12 +264,20 @@ struct Gate {
             dut.out_ready = !ready;
             dut.eval();
             const int v_other = dut.out_valid, e_other = dut.out_end;
-            const long long re_other = dut.out_re, im_other = dut.out_im;
+            uint64_t re_other[NCH], im_other[NCH];
+            for (int k = 0; k < NCH; ++k) {
+                re_other[k] = get_chain(dut.out_re, k, kZBits);
+                im_other[k] = get_chain(dut.out_im, k, kZBits);
+            }
             dut.out_ready = ready;
             dut.eval();
             if (check) {
                 if (dut.out_valid != v_other) fail("out_valid follows out_ready", c, dut.out_valid, v_other);
-                if (dut.out_valid && (dut.out_end != e_other || dut.out_re != re_other || dut.out_im != im_other))
+                bool same = dut.out_end == e_other;
+                for (int k = 0; k < NCH; ++k)
+                    same = same && get_chain(dut.out_re, k, kZBits) == re_other[k] &&
+                           get_chain(dut.out_im, k, kZBits) == im_other[k];
+                if (dut.out_valid && !same)
                     fail("the pins follow out_ready", c, dut.out_end, e_other);
                 if (dut.out_valid && dut.out_end && dut.out_first) fail("out_first on a mark", c, 1, 0);
                 valid_waiting += dut.out_valid && !ready;
@@ -244,8 +310,22 @@ struct Gate {
                         f[1] = dut.out_kind;
                     } else {
                         f[0] = dut.out_first ? 1 : 0;
-                        f[1] = sext(dut.out_re, kZBits);
-                        f[2] = sext(dut.out_im, kZBits);
+                        f[1] = sext(get_chain(dut.out_re, 0, kZBits), kZBits);
+                        f[2] = sext(get_chain(dut.out_im, 0, kZBits), kZBits);
+                        if (NCH > 1) {
+                            if (zbeat >= s.z.size()) {
+                                fail("a sample beat beyond the other chains' vectors", c, 0, 0);
+                            } else {
+                                for (int k = 1; k < NCH; ++k) {
+                                    const long long zr = sext(get_chain(dut.out_re, k, kZBits), kZBits);
+                                    const long long zi = sext(get_chain(dut.out_im, k, kZBits), kZBits);
+                                    if (zr != s.z[zbeat][2 * (k - 1)]) fail("chain's I", c, zr, s.z[zbeat][2 * (k - 1)]);
+                                    if (zi != s.z[zbeat][2 * (k - 1) + 1]) fail("chain's Q", c, zi, s.z[zbeat][2 * (k - 1) + 1]);
+                                    ++chain_samples;
+                                }
+                            }
+                            ++zbeat;
+                        }
                         if (dut.out_first) {
                             f[3] = sext(dut.out_cfo, kPBits);
                             f[4] = dut.out_tag;
@@ -396,6 +476,18 @@ int main(int argc, char** argv) {
             s.beats.push_back(b);
         } else if (a == "end") {
             if (!(f >> s.end >> s.count >> s.hash)) return bad();
+        } else if (a == "N") {
+            if (!(f >> s.chains) || s.chains < NCH) return bad();
+        } else if (a == "Y") {
+            if (s.y_next >= s.s.size()) return bad();
+            Sample& x = s.s[s.y_next++];
+            for (int k = 0; k < s.chains - 1; ++k)
+                if (!(f >> x.yr[k] >> x.yi[k])) return bad();
+        } else if (a == "Z") {
+            std::vector<long> z(2 * static_cast<size_t>(s.chains - 1));
+            for (auto& v : z)
+                if (!(f >> v)) return bad();
+            s.z.push_back(z);
         } else {
             return bad();
         }
@@ -407,6 +499,10 @@ int main(int argc, char** argv) {
     for (const auto& s : segments) {
         ++index;
         if (s.w != w || s.r != r) continue;
+        if (NCH > 1 && (s.chains < NCH || s.y_next != s.s.size())) {
+            std::cerr << s.label << ": the vectors do not carry " << NCH << " chains\n";
+            return 2;
+        }
         ++run_segments;
         samples += static_cast<long>(s.s.size());
         g.run(s, index);
@@ -414,7 +510,8 @@ int main(int argc, char** argv) {
     }
     // A run of one segment has had no reset in flight: the segment again, with them.
     if (run_segments == 1) g.run(*only, index + 3);
-    std::printf("handoff G3 (R = %d, D = %d, W = %d): %ld segments, %ld samples, %ld cycles, %ld beats "
+    std::printf("handoff G3 (%d chains, %ld of their samples beyond chain 0's) ", NCH, g.chain_samples);
+    std::printf("(R = %d, D = %d, W = %d): %ld segments, %ld samples, %ld cycles, %ld beats "
                 "(%ld streams, %ld marks), %ld offsets, %ld verdict strobes, %ld stamps (compared in %ld cycles), "
                 "the count wrapped %ld times, hold up in %ld cycles, the reader "
                 "away in %ld, a beat waiting for the reader in %ld, %ld resets in flight, %ld mismatches\n",
@@ -422,7 +519,7 @@ int main(int argc, char** argv) {
                 g.stamps, g.stamp_cycles, g.wraps, g.hold_cycles, g.away_cycles, g.valid_waiting,
                 g.resets_in_flight, g.mismatches);
     if (run_segments == 0 || g.beats == 0 || g.firsts == 0 || g.marks == 0 || g.hold_cycles == 0 || g.offsets == 0 ||
-        g.stamps == 0) {
+        g.stamps == 0 || (NCH > 1 && g.chain_samples == 0)) {
         std::cerr << "nothing compared — refusing to pass an empty gate\n";
         return 1;
     }

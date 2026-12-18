@@ -6525,3 +6525,58 @@ The first half of gate 2 of the G0 above.
 
 Next: the bench over N chains (`handoff_n`, vectors from `push_link`) at 2, 4 and 8 chains,
 with the G0's mutants.
+
+## 2026-12-18 · G3 · the hand-off over 2, 4 and 8 chains (`make -C hw handoff_n`)
+
+The second half of gate 2 of the G0 above.
+
+**Vectors** (`rvec handoff_n` → `hw/vectors/handoff_n.txt`): three segments of the front's
+stream at W = 12:
+- R = 8 with the always-ready reader;
+- R = 8 with the slow one;
+- R = 11 with the random one.
+
+Chain 0 is as in `handoff`, with cycles and beats from `run_handoff`. Chains 1 … 7 are chain
+0's ADC samples turned by c quarter turns, scaled, offset by (37c, −23c) and dithered,
+clamped to the ADC's range. Their expected samples in every sample beat come from
+`RxHandoffFixed::push_link`, run beside the one-chain model on the same verdicts and reader.
+rvec refuses to write a segment where chain 0 of `push_link` differs from the one-chain model
+in any period.
+
+**Bench:** `tb_handoff.cpp` built with `-DNCH=k` on `handoff_n_chain.sv`.
+- Chain 0 is held to everything `handoff` holds it to: beats in their cycles, the hold, the
+  offset's probe, the count and the stamp.
+- Every other chain's I and Q is compared in every beat taken.
+- No chain's pins follow `out_ready`.
+- With NCH = 1 the bench is the `handoff` gate as before.
+
+**Result:** 0 mismatches in all six runs:
+
+| Chains | R | Other chains' samples compared |
+|---|---|---|
+| 2 | 8 | 4 600 |
+| 2 | 11 | 9 376 |
+| 4 | 8 | 13 800 |
+| 4 | 11 | 28 128 |
+| 8 | 8 | 32 200 |
+| 8 | 11 | 65 632 |
+
+`make -C hw handoff` is unchanged: 0 mismatches.
+
+**Test the test.** Mutants of `rx_handoff_n`'s slice instantiation, on chains c ≥ 1 only. Every
+one fails:
+
+| Mutant | Mismatches |
+|---|---|
+| The read address one off | 9 168 |
+| The quarter-wave table a stage early (`tc`/`ts` for `c2`/`s2`) | 8 693 |
+| The buffer read one beat ahead | 9 141 |
+| No offset estimate | 9 200 |
+| The input Q's lowest bit flipped | 5 910 |
+
+The G0's "chain 0's offset" mutant, as first written (chain 0's Q into a slice), was caught by
+lint as an unused input before it could run, so the LSB flip replaces it. The file was
+restored with `cp` + `touch`.
+
+Next: gate 3, `rx_top_n` (`rx_front`, `rx_handoff_n` and `rx_data_n`) against the closed loop
+over N chains.
