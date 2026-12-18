@@ -37,4 +37,4 @@ row [expr {$y1 - $e - $h}] R0 [list \
   {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m} \
   {u_data.u_n.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
   [list $w32 $w32 $w32 $w22] $x0 $x1 $g
-pm {u_ho.u_hist.g_macro512.u_m} [expr {$x0 + $e}] [expr {($y0 + $y1 - 219.77) / 2.0}] R0
+pm {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} [expr {$x0 + $e}] [expr {($y0 + $y1 - 219.77) / 2.0}] R0

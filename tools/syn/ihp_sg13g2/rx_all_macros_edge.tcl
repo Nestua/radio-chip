@@ -33,7 +33,7 @@ proc row {y top o names widths heights x0 x1 g} {
   }
 }
 row [expr {$y0 + $e}] 0 MX [list \
-  {u_ho.u_hist.g_macro512.u_m} \
+  {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} \
   {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} \
   {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m} \
   {u_data.u_n.u_deint.u_bank0.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank0.g_macros.g22\[0\].u_m}] \
