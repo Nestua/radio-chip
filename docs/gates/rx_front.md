@@ -6469,3 +6469,35 @@ patient): a clipping ADC is not receiving the packet the hold was raised for.
 
 **Open (ADR 0013):** a chain other than 0 has no acquisition of its own. If chain 0 misses a
 packet, the link loses it (the cost the founder accepted with Q12).
+
+## 2026-12-18 · G1 · the hand-off over N chains in the model: `RxHandoffFixed::push_link`
+
+Gate 1 of the G0 above. `RxHandoffFixed::new_link(…, chains)` keeps a history per chain and,
+at chain 0's acquisition, each chain's offset from its own two long symbols (chain 0's T1 and
+CFO word). `push_link` turns every chain's sample by chain 0's phase of that sample. The
+control (front, tick, hold, rail check, marks, pace) is chain 0's. `push` is now `step` with
+no other chain.
+
+**Gate** (`crates/radio-phy/tests/g2_rx_handoff_link.rs`, 3 tests):
+- **Each chain is the hand-off of its own samples.** At 2, 4 and 8 chains, each chain with
+  its own gain, angle, noise and DC, three packets per run (±33 ppm): chain c's stream of
+  every packet equals `handoff_fixed` of chain c's ADC samples from chain 0's T1 window with
+  chain 0's CFO word. `handoff_fixed` is the batch hand-off, gated by hand and against the
+  float chain.
+- **At one chain, `push_link` is `push`:** beat for beat, hold for hold and acquisition for
+  acquisition, with a reader away one period in seven.
+- **The control is chain 0's alone:** with the other chains noise, a full-scale square wave
+  (every sample on a rail) or a copy of chain 0, the acquisitions, the hold, and every beat's
+  period, first flag and mark are the same. The default of Q16 holds: other chains' rails do
+  not release.
+
+**Test the test:** four mutants, each failing one test:
+- the other chains with chain 0's offset;
+- their phase taken after chain 0's step;
+- their address one off;
+- their offset's window one sample off.
+
+The file was restored with `cp` + `touch`. The existing hand-off gates
+(`g2_rx_handoff*.rs`) are unchanged and pass (`check.sh`).
+
+Next: gate 2, `rx_hand_slice` and `rx_handoff_n`, with the vectors from `push_link`.

@@ -1478,6 +1478,32 @@ pub struct HandoffStep {
     pub beats: Vec<HandoffBeat>,
 }
 
+/// One beat of [`RxHandoffFixed::push_link`]: a [`HandoffBeat`] with a sample per chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandoffLinkBeat {
+    /// Chain c's sample in `z[c]`, each [`handoff_fixed`] of its own ADC's stream from chain
+    /// 0's T1 window with chain 0's CFO word; `first` as [`HandoffBeat::Sample`]'s.
+    Sample {
+        /// The samples, chain 0 first.
+        z: Vec<IQ>,
+        /// The packet's CFO word and tag, on a stream's first sample only.
+        first: Option<HandoffStart>,
+    },
+    /// The end or abort mark; a beat of its own.
+    End(HandoffEnd),
+}
+
+/// What one sample period of [`RxHandoffFixed::push_link`] gave.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandoffLinkStep {
+    /// Chain 0's acquisition declared at this sample.
+    pub acquired: Option<FixedAcquisition>,
+    /// The hold on the gain control after this sample.
+    pub hold: bool,
+    /// The beats handed on in this period, in order.
+    pub beats: Vec<HandoffLinkBeat>,
+}
+
 /// A declared packet whose samples are being handed on.
 #[derive(Debug, Clone, Copy)]
 struct Replay {
@@ -1535,6 +1561,10 @@ pub struct RxHandoffFixed {
     front: RxFrontFixed,
     pace: HandoffConfig,
     x: Ring<(i16, i16)>,
+    /// The histories of chains 1 … N − 1 (R0-17: chain 0 the master, its front alone).
+    others: Vec<Ring<(i16, i16)>>,
+    /// Their offsets for the open packet, from their own long symbols at chain 0's T1.
+    others_dc: Vec<IQ>,
     replay: Option<Replay>,
     hold: bool,
     /// Whether the hold is given up by the patient rule. It means something only while
@@ -1553,6 +1583,8 @@ impl RxHandoffFixed {
             front: RxFrontFixed::new(cfg, fx),
             pace,
             x: Ring::new(ADC_HISTORY, (0, 0)),
+            others: Vec::new(),
+            others_dc: Vec::new(),
             replay: None,
             hold: false,
             patient: false,
@@ -1560,6 +1592,31 @@ impl RxHandoffFixed {
             mark: None,
             opened: 0,
         }
+    }
+
+    /// A receiver over `chains` chains (at least 1) in the idle state: chain 0's front places
+    /// every chain's window and turns out its CFO; each chain keeps its own history and its
+    /// own packet's offset (the G0 of 2026-12-18, `docs/gates/rx_front.md`).
+    pub fn new_link(cfg: RxConfig, fx: FixedRxConfig, pace: HandoffConfig, chains: usize) -> Self {
+        let n = chains.max(1) - 1;
+        Self {
+            others: (0..n).map(|_| Ring::new(ADC_HISTORY, (0, 0))).collect(),
+            others_dc: vec![(0, 0); n],
+            ..Self::new(cfg, fx, pace)
+        }
+    }
+
+    /// Processes the next ADC sample of every chain, chain 0 first (as many as
+    /// [`RxHandoffFixed::new_link`] was given; otherwise nothing is done). The control —
+    /// acquisitions, the hold, the rail check, the marks and the pace — is chain 0's.
+    pub fn push_link(&mut self, x: &[(i16, i16)], room: usize) -> HandoffLinkStep {
+        let Some((&x0, rest)) = x.split_first() else {
+            return HandoffLinkStep::default();
+        };
+        if rest.len() != self.others.len() {
+            return HandoffLinkStep::default();
+        }
+        self.step(x0, rest, room)
     }
 
     /// The hold on the gain control as it stands.
@@ -1608,12 +1665,37 @@ impl RxHandoffFixed {
 
     /// Processes the next ADC sample; the reader takes at most `room` beats in its period.
     pub fn push(&mut self, x: (i16, i16), room: usize) -> HandoffStep {
+        // A receiver made by `new_link` with more chains takes their samples as zeros.
+        let rest = vec![(0, 0); self.others.len()];
+        let step = self.step(x, &rest, room);
+        HandoffStep {
+            acquired: step.acquired,
+            hold: step.hold,
+            beats: step
+                .beats
+                .into_iter()
+                .map(|b| match b {
+                    HandoffLinkBeat::Sample { z, first } => HandoffBeat::Sample {
+                        z: z.first().copied().unwrap_or_default(),
+                        first,
+                    },
+                    HandoffLinkBeat::End(e) => HandoffBeat::End(e),
+                })
+                .collect(),
+        }
+    }
+
+    /// One sample period: chain 0's sample `x` and the others' `rest` (as many as `others`).
+    fn step(&mut self, x: (i16, i16), rest: &[(i16, i16)], room: usize) -> HandoffLinkStep {
         let fx = self.front.fx;
         if !fx.is_valid() {
-            return HandoffStep::default();
+            return HandoffLinkStep::default();
         }
         let n = self.front.n;
         self.x.put(n, x);
+        for (h, &v) in self.others.iter_mut().zip(rest) {
+            h.put(n, v);
+        }
         let acquired = self.front.push(x);
         if self.replay.is_some_and(|r| n >= r.hold_end) {
             self.hold = false;
@@ -1652,7 +1734,7 @@ impl RxHandoffFixed {
         let mut budget = room.min(self.pace.rate);
         if budget > 0 {
             if let Some(m) = self.mark.take() {
-                beats.push(HandoffBeat::End(m));
+                beats.push(HandoffLinkBeat::End(m));
                 budget -= 1;
             }
         }
@@ -1662,7 +1744,7 @@ impl RxHandoffFixed {
             };
             if r.read >= r.last {
                 // The hold went down HANDOFF_TAIL samples before the stream's last.
-                beats.push(HandoffBeat::End(HandoffEnd::Packet));
+                beats.push(HandoffLinkBeat::End(HandoffEnd::Packet));
                 self.replay = None;
                 break;
             }
@@ -1673,13 +1755,28 @@ impl RxHandoffFixed {
                 cfo_phase: r.cfo_phase,
                 packet: r.packet,
             });
+            // Every chain is turned by chain 0's phase of this sample.
+            let phase = r.phase;
+            let mut z = Vec::with_capacity(1 + self.others.len());
             let v = remove_dc(self.x.get(r.read), r.dc);
-            let z = turn(v, &mut r.phase, r.cfo_phase, Y_BITS, &fx, &self.front.nco);
+            z.push(turn(
+                v,
+                &mut r.phase,
+                r.cfo_phase,
+                Y_BITS,
+                &fx,
+                &self.front.nco,
+            ));
+            for (h, &dc) in self.others.iter().zip(&self.others_dc) {
+                let mut p = phase;
+                let v = remove_dc(h.get(r.read), dc);
+                z.push(turn(v, &mut p, r.cfo_phase, Y_BITS, &fx, &self.front.nco));
+            }
             r.read += 1;
             budget -= 1;
-            beats.push(HandoffBeat::Sample { z, first });
+            beats.push(HandoffLinkBeat::Sample { z, first });
         }
-        HandoffStep {
+        HandoffLinkStep {
             acquired,
             hold: self.hold,
             beats,
@@ -1706,6 +1803,11 @@ impl RxHandoffFixed {
         // field of 128 samples and a valid configuration.
         let field: Vec<(i16, i16)> = (0..PAIR_LEN).map(|k| self.x.get(a.fft_start + k)).collect();
         let dc = ltf_dc_offset_fixed(&field, 0, a.cfo_phase, &self.front.fx).unwrap_or_default();
+        // Each other chain's offset from its own long symbols, at chain 0's T1 and CFO.
+        for (h, d) in self.others.iter().zip(self.others_dc.iter_mut()) {
+            let field: Vec<(i16, i16)> = (0..PAIR_LEN).map(|k| h.get(a.fft_start + k)).collect();
+            *d = ltf_dc_offset_fixed(&field, 0, a.cfo_phase, &self.front.fx).unwrap_or_default();
+        }
         let hold_end = packet_end(a.fft_start, MAX_DATA_SYMBOLS, self.front.b);
         self.opened = self.opened.wrapping_add(1);
         self.replay = Some(Replay {
