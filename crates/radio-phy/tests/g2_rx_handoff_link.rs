@@ -1,0 +1,266 @@
+//! Gate for the hand-off over N chains (R0-17, the G0 of 2026-12-18 in `docs/gates/rx_front.md`;
+//! the founder's Q12: chain 0 the master): `RxHandoffFixed::push_link`.
+//!
+//! References:
+//! - every chain's stream is [`handoff_fixed`] of that chain's own ADC samples from chain 0's
+//!   T1 window, with chain 0's CFO word: the batch hand-off, gated on its own in
+//!   `g2_rx_front.rs` by hand and against the float chain;
+//! - at one chain, `push_link` is `push`, beat for beat and hold for hold;
+//! - the control (acquisitions, hold, marks, the beats' periods) is chain 0's alone: the
+//!   other chains' samples never change it.
+
+#![allow(clippy::unwrap_used)]
+
+use radio_phy::channel::{awgn, frequency_offset, mean_power, resample, Rng};
+use radio_phy::ofdm::IfftConfig;
+use radio_phy::ppdu::{build_ppdu, Rate};
+use radio_phy::rx_front::RxConfig;
+use radio_phy::rx_front_fixed::{
+    handoff_fixed, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig,
+    HandoffLinkBeat, HandoffStart, RxHandoffFixed, SignalVerdict, ADC_FULL_SCALE, IQ,
+};
+
+type C = (f64, f64);
+
+const FS: f64 = 20e6;
+const CARRIER: f64 = 5.8e9;
+/// Samples from the FFT window of T1 to the end of SIGNAL's window.
+const SIGNAL_END: usize = 128 + 80;
+
+/// Frames of random octets at −12 dBFS and `snr_db` behind `lead` samples of noise and `gap`
+/// after each, the transmitter's clock off by `ppm`, received on `chains` antennas: each
+/// chain its own complex gain, its own noise and its own DC offset at the ADC.
+fn scene(
+    chains: usize,
+    snr_db: f64,
+    frames: &[(Rate, usize)],
+    lead: usize,
+    gap: usize,
+    ppm: f64,
+    seed: u64,
+) -> Vec<Vec<(i16, i16)>> {
+    let tx = IfftConfig::tx_default();
+    let scale = 1.0 / f64::from(1u32 << tx.data.frac_bits());
+    let mut rng = Rng::new(seed);
+    let mut x = vec![(0.0, 0.0); lead];
+    let mut p = 1.0;
+    for &(rate, octets) in frames {
+        let psdu: Vec<u8> = (0..octets).map(|_| (rng.next_u64() & 0xff) as u8).collect();
+        let f: Vec<C> = build_ppdu(&psdu, rate, 0x5d, &tx)
+            .unwrap()
+            .iter()
+            .map(|s| (s.re as f64 * scale, s.im as f64 * scale))
+            .collect();
+        p = mean_power(&f);
+        x.extend_from_slice(&f);
+        x.extend(vec![(0.0, 0.0); gap]);
+    }
+    let x = if ppm == 0.0 { x } else { resample(&x, ppm) };
+    let x = frequency_offset(&x, ppm * 1e-6 * CARRIER, FS, 2.0);
+    let gain = f64::from(ADC_FULL_SCALE) * 10f64.powf(-12.0 / 20.0) / p.sqrt();
+    (0..chains)
+        .map(|c| {
+            // Chain c: a gain of 0.6 to 1.0 at an angle of 1.1·c rad, its own noise and DC.
+            let (a, th) = (1.0 - 0.4 * (c as f64 / 8.0), 1.1 * c as f64);
+            let (gr, gi) = (a * th.cos(), a * th.sin());
+            let y: Vec<C> = x
+                .iter()
+                .map(|s| (s.0 * gr - s.1 * gi, s.0 * gi + s.1 * gr))
+                .collect();
+            let y = awgn(&y, snr_db, p * a * a, &mut rng);
+            let dc = 10f64.powf((-20.0 - 2.0 * c as f64) / 20.0) / gain * f64::from(ADC_FULL_SCALE);
+            let (dr, di) = ((0.7 * c as f64).cos(), (0.7 * c as f64).sin());
+            let y: Vec<C> = y.iter().map(|s| (s.0 - dr * dc, s.1 + di * dc)).collect();
+            to_adc(&y, gain)
+        })
+        .collect()
+}
+
+/// What a run over N chains gave.
+#[derive(Default)]
+struct LinkLog {
+    acquired: Vec<FixedAcquisition>,
+    hold: Vec<bool>,
+    beats: Vec<(usize, HandoffLinkBeat)>,
+}
+
+/// Pushes the chains' samples through `push_link`, the reader taking `room(n)` in period n
+/// and the decoder's verdict, with `symbols` data symbols, 180 samples after SIGNAL's window
+/// of each acquisition.
+fn run_link(adc: &[Vec<(i16, i16)>], room: impl Fn(usize) -> usize, symbols: usize) -> LinkLog {
+    let fx = FixedRxConfig::default();
+    let pace = HandoffConfig::default();
+    let mut rx = RxHandoffFixed::new_link(RxConfig::new(FS), fx, pace, adc.len());
+    let mut log = LinkLog::default();
+    for n in 0..adc[0].len() {
+        let x: Vec<(i16, i16)> = adc.iter().map(|c| c[n]).collect();
+        let step = rx.push_link(&x, room(n));
+        assert_eq!(step.hold, rx.hold());
+        log.acquired.extend(step.acquired);
+        log.hold.push(step.hold);
+        log.beats.extend(step.beats.into_iter().map(|b| (n, b)));
+        if let Some(a) = log.acquired.last() {
+            if n == a.fft_start + SIGNAL_END + 180 {
+                let tag = log
+                    .beats
+                    .iter()
+                    .rev()
+                    .find_map(|b| match &b.1 {
+                        HandoffLinkBeat::Sample { first: Some(s), .. } => Some(s.packet),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                rx.signal(
+                    tag,
+                    Some(SignalVerdict {
+                        data_symbols: symbols,
+                        patient: false,
+                    }),
+                );
+            }
+        }
+    }
+    log
+}
+
+/// The streams of every packet: for each first beat, chain c's samples up to the next mark.
+fn packets(log: &LinkLog, chains: usize) -> Vec<(HandoffStart, Vec<Vec<IQ>>)> {
+    let mut out: Vec<(HandoffStart, Vec<Vec<IQ>>)> = Vec::new();
+    let mut open = false;
+    for (_, b) in &log.beats {
+        match b {
+            HandoffLinkBeat::Sample { z, first } => {
+                assert_eq!(z.len(), chains);
+                if let Some(s) = first {
+                    out.push((*s, vec![Vec::new(); chains]));
+                    open = true;
+                }
+                if open {
+                    let last = out.last_mut().unwrap();
+                    for (c, v) in z.iter().enumerate() {
+                        last.1[c].push(*v);
+                    }
+                }
+            }
+            HandoffLinkBeat::End(_) => open = false,
+        }
+    }
+    out
+}
+
+/// 100 octets at 54 Mb/s: four data symbols.
+const SHORT: (Rate, usize) = (Rate::R54, 100);
+
+#[test]
+fn each_chain_is_the_hand_off_of_its_own_samples_at_chain_0s_acquisition() {
+    let fx = FixedRxConfig::default();
+    for (chains, seed, ppm) in [(2usize, 1u64, 12.5), (4, 2, -33.0), (8, 3, 0.3)] {
+        let adc = scene(
+            chains,
+            30.0,
+            &[SHORT, (Rate::R12, 300), SHORT],
+            700,
+            900,
+            ppm,
+            seed,
+        );
+        let log = run_link(&adc, |_| usize::MAX, 4);
+        assert_eq!(log.acquired.len(), 3, "{chains} chains");
+        let streams = packets(&log, chains);
+        assert_eq!(streams.len(), 3);
+        for (a, (start, per_chain)) in log.acquired.iter().zip(&streams) {
+            assert_eq!(start.cfo_phase, a.cfo_phase);
+            for (c, got) in per_chain.iter().enumerate() {
+                let want = handoff_fixed(&adc[c][a.fft_start..], 0, a.cfo_phase, &fx).unwrap();
+                assert!(got.len() > 300, "chain {c}: {} samples", got.len());
+                assert_eq!(got[..], want[..got.len()], "{chains} chains, chain {c}");
+            }
+        }
+        // The chains differ: chain 1's stream is not chain 0's.
+        assert_ne!(streams[0].1[0], streams[0].1[1]);
+    }
+}
+
+#[test]
+fn at_one_chain_push_link_is_push() {
+    let fx = FixedRxConfig::default();
+    let pace = HandoffConfig::default();
+    let adc = scene(1, 25.0, &[SHORT, (Rate::R6, 60), SHORT], 500, 700, 20.0, 9);
+    let mut one = RxHandoffFixed::new(RxConfig::new(FS), fx, pace);
+    let mut link = RxHandoffFixed::new_link(RxConfig::new(FS), fx, pace, 1);
+    // A reader that is sometimes away, so the pace and the marks are exercised.
+    let room = |n: usize| if n % 7 == 3 { 0 } else { 3 };
+    for (n, &x) in adc[0].iter().enumerate() {
+        let a = one.push(x, room(n));
+        let b = link.push_link(&[x], room(n));
+        assert_eq!(a.acquired, b.acquired, "push {n}");
+        assert_eq!(a.hold, b.hold, "push {n}");
+        let mapped: Vec<HandoffBeat> = b
+            .beats
+            .iter()
+            .map(|x| match x {
+                HandoffLinkBeat::Sample { z, first } => HandoffBeat::Sample {
+                    z: z[0],
+                    first: *first,
+                },
+                HandoffLinkBeat::End(e) => HandoffBeat::End(*e),
+            })
+            .collect();
+        assert_eq!(a.beats, mapped, "push {n}");
+        if n % 401 == 0 {
+            one.signal(
+                1,
+                Some(SignalVerdict {
+                    data_symbols: 4,
+                    patient: false,
+                }),
+            );
+            link.signal(
+                1,
+                Some(SignalVerdict {
+                    data_symbols: 4,
+                    patient: false,
+                }),
+            );
+        }
+    }
+}
+
+#[test]
+fn the_control_is_chain_0s_alone() {
+    // The same chain 0 with other chains of noise, of a full-scale square wave, or of chain
+    // 0 itself: the acquisitions, the hold and the beats' periods and marks are the same.
+    let base = scene(1, 30.0, &[SHORT, SHORT], 600, 800, -8.0, 4);
+    let n = base[0].len();
+    let noise: Vec<(i16, i16)> = (0..n)
+        .map(|k| (((k * 37) % 61) as i16 - 30, ((k * 11) % 53) as i16 - 26))
+        .collect();
+    let rail: Vec<(i16, i16)> = (0..n)
+        .map(|k| {
+            let v = if k % 2 == 0 {
+                ADC_FULL_SCALE - 1
+            } else {
+                -ADC_FULL_SCALE
+            };
+            (v as i16, v as i16)
+        })
+        .collect();
+    let control = |log: &LinkLog| {
+        let marks: Vec<(usize, Option<HandoffStart>, bool)> = log
+            .beats
+            .iter()
+            .map(|(k, b)| match b {
+                HandoffLinkBeat::Sample { first, .. } => (*k, *first, false),
+                HandoffLinkBeat::End(_) => (*k, None, true),
+            })
+            .collect();
+        (log.acquired.clone(), log.hold.clone(), marks)
+    };
+    let room = |k: usize| if k.is_multiple_of(5) { 1 } else { 8 };
+    let alone = control(&run_link(&base, room, 4));
+    assert!(!alone.0.is_empty());
+    for other in [noise, rail, base[0].clone()] {
+        let adc = vec![base[0].clone(), other.clone(), other];
+        assert_eq!(control(&run_link(&adc, room, 4)), alone);
+    }
+}
