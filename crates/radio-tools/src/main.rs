@@ -39,8 +39,8 @@ use radio_phy::rx_front::{
 use radio_phy::rx_front_fixed::{
     cordic_angle, cordic_table, detector_a_trace_fixed, detector_a_trace_waiver,
     detector_trace_fixed, latest_start, ltf_corr, ltf_taps, nco_mix, nco_table, to_adc,
-    FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, HandoffEnd, RxFrontFixed,
-    RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, Y_BITS,
+    FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, HandoffEnd, HandoffLinkBeat,
+    RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, Y_BITS,
 };
 use radio_phy::rx_handoff::{dc_offset_of_sums, run_handoff, HandoffReader, HandoffTiming};
 use radio_phy::rx_ofdm_fixed::{fft64_twiddles, fft64_window_fixed, FixedOfdmConfig};
@@ -3512,6 +3512,39 @@ fn handoff_segment(
     digest: bool,
     c: &mut HandoffCover,
 ) -> io::Result<HandoffOutcome> {
+    handoff_segment_n(
+        out,
+        label,
+        x,
+        &[],
+        w,
+        period,
+        pattern,
+        away,
+        reader,
+        digest,
+        c,
+    )
+}
+
+/// [`handoff_segment`] over 1 + `others.len()` chains (R0-17, chain 0 the master): chain 0 as
+/// there, and after the segment's `end` line the other chains' ADC samples (`Y`, one line a
+/// sample) and their beats' samples (`Z`, one line a sample beat, in the beats' order), from
+/// `RxHandoffFixed::push_link` run beside the one-chain model and held to it on chain 0.
+#[allow(clippy::too_many_arguments)]
+fn handoff_segment_n(
+    out: Option<&mut dyn Write>,
+    label: &str,
+    x: &[(i16, i16)],
+    others: &[Vec<(i16, i16)>],
+    w: usize,
+    period: usize,
+    pattern: u32,
+    away: &[(usize, usize)],
+    reader: &mut dyn HandoffReader,
+    digest: bool,
+    c: &mut HandoffCover,
+) -> io::Result<HandoffOutcome> {
     let cfg = search_config(w);
     let fx = FixedRxConfig::default();
     let pace = HandoffConfig::default();
@@ -3527,7 +3560,9 @@ fn handoff_segment(
         rate: usize::MAX,
         ..pace
     };
-    let mut model = RxHandoffFixed::new(cfg, fx, free);
+    let mut model = RxHandoffFixed::new(cfg.clone(), fx, free);
+    let mut link = RxHandoffFixed::new_link(cfg, fx, free, 1 + others.len());
+    let mut link_z: Vec<Vec<IQ>> = Vec::new();
     let (mut b, mut v) = (0, 0);
     let mismatch = |what: &str, n: usize| {
         io::Error::other(format!(
@@ -3539,9 +3574,35 @@ fn handoff_segment(
     for (n, &s) in x.iter().enumerate() {
         while let Some(strobe) = run.verdicts.get(v).filter(|strobe| strobe.before <= n) {
             model.signal(strobe.packet, strobe.verdict);
+            link.signal(strobe.packet, strobe.verdict);
             v += 1;
         }
         let step = model.push(s, run.room[n]);
+        if !others.is_empty() {
+            let xs: Vec<(i16, i16)> = std::iter::once(s)
+                .chain(others.iter().map(|o| o[n]))
+                .collect();
+            let ls = link.push_link(&xs, run.room[n]);
+            let same = ls.hold == step.hold
+                && ls.acquired == step.acquired
+                && ls.beats.len() == step.beats.len()
+                && ls.beats.iter().zip(&step.beats).all(|(l, o)| match (l, o) {
+                    (
+                        HandoffLinkBeat::Sample { z, first },
+                        HandoffBeat::Sample { z: z0, first: f0 },
+                    ) => z.first() == Some(z0) && first == f0,
+                    (HandoffLinkBeat::End(a), HandoffBeat::End(b)) => a == b,
+                    _ => false,
+                });
+            if !same {
+                return Err(mismatch("chain 0 of push_link", n));
+            }
+            for l in ls.beats {
+                if let HandoffLinkBeat::Sample { z, .. } = l {
+                    link_z.push(z[1..].to_vec());
+                }
+            }
+        }
         let end = run.ticks.get(n + 1).copied().unwrap_or(run.end);
         let from = b;
         while run.beats.get(b).is_some_and(|beat| beat.0 <= end) {
@@ -3638,6 +3699,20 @@ fn handoff_segment(
         }
     }
     writeln!(out, "end {} {} {h}", run.end, run.beats.len())?;
+    if !others.is_empty() {
+        writeln!(out, "N {}", 1 + others.len())?;
+        for n in 0..x.len() {
+            let row: Vec<String> = others
+                .iter()
+                .map(|o| format!("{} {}", o[n].0, o[n].1))
+                .collect();
+            writeln!(out, "Y {}", row.join(" "))?;
+        }
+        for z in &link_z {
+            let row: Vec<String> = z.iter().map(|v| format!("{} {}", v.0, v.1)).collect();
+            writeln!(out, "Z {}", row.join(" "))?;
+        }
+    }
 
     c.samples += x.len();
     c.acquisitions += outcome.acquired.len();
@@ -4257,6 +4332,77 @@ fn handoff_scripted(out: &mut dyn Write, c: &mut HandoffCover) -> io::Result<()>
 /// beats. Cycles count from the reset's release; sample n is at the pins in cycle
 /// X(n) = X(n − 1) + R + the testbenches' idle clocks ([`tb_idle`]), X(−1) = 0, and the
 /// reader is ready by [`handoff_ready`].
+/// Chain `c` ≥ 1 of the hand-off's gate over chains: chain 0's ADC samples turned by `c`
+/// quarter turns, scaled by (9 − c mod 3)/8, with an offset of (37·c, −23·c) and a small
+/// pattern, clamped to the ADC's range: other values in every slice, the same packets.
+fn handoff_other_chain(x: &[(i16, i16)], c: usize) -> Vec<(i16, i16)> {
+    let lim = ADC_FULL_SCALE;
+    let ci = c as i32;
+    x.iter()
+        .enumerate()
+        .map(|(n, &(re, im))| {
+            let (re, im) = (i32::from(re), i32::from(im));
+            let (r, i) = match c % 4 {
+                0 => (re, im),
+                1 => (-im, re),
+                2 => (-re, -im),
+                _ => (im, -re),
+            };
+            let d = ((n * (2 * c + 1)) % 17) as i32 - 8;
+            let k = 9 - ci % 3;
+            (
+                (r * k / 8 + 37 * ci + d).clamp(-lim, lim - 1) as i16,
+                (i * k / 8 - 23 * ci - d).clamp(-lim, lim - 1) as i16,
+            )
+        })
+        .collect()
+}
+
+/// The hand-off over eight chains (R0-17, gate 2 of the G0 of 2026-12-18): segments of the
+/// front's stream at W = 12, chain 0 as in `handoff`, chains 1 … 7 from
+/// [`handoff_other_chain`]; a build of NCH chains checks the first NCH.
+fn handoff_n_vectors(out: &mut impl Write) -> io::Result<()> {
+    writeln!(
+        out,
+        "# rvec handoff_n — generated, do not edit. Regenerate: make -C hw vectors"
+    )?;
+    writeln!(
+        out,
+        "# handoff's segment format; after its end line: N <chains>; Y <re im of chains 1…> per sample; Z <re im of chains 1…> per sample beat"
+    )?;
+    let mut c = HandoffCover {
+        spare: usize::MAX,
+        ..HandoffCover::default()
+    };
+    for (pattern, period, frames) in [(0u32, 8usize, 4usize), (3, 8, 3), (2, 11, 4)] {
+        let x = front_stream(frames, 0x4A0E_0000 + u64::from(pattern))?;
+        let others: Vec<Vec<(i16, i16)>> = (1..8).map(|k| handoff_other_chain(&x, k)).collect();
+        let label = format!("chains8_p{pattern}_r{period}");
+        let mut reader = VectorReader {
+            pattern,
+            symbols: 2,
+            due: Vec::new(),
+            streams: 0,
+            taken: 0,
+            tag: 0,
+        };
+        handoff_segment_n(
+            Some(out),
+            &label,
+            &x,
+            &others,
+            12,
+            period,
+            pattern,
+            &[],
+            &mut reader,
+            false,
+            &mut c,
+        )?;
+    }
+    Ok(())
+}
+
 fn handoff_vectors(out: &mut impl Write) -> io::Result<()> {
     writeln!(
         out,
@@ -4553,6 +4699,7 @@ fn main() -> ExitCode {
         "decide" => decide_vectors(&mut out),
         "front" => front_vectors(&mut out),
         "handoff" => handoff_vectors(&mut out),
+        "handoff_n" => handoff_n_vectors(&mut out),
         "dc_estimate" => dc_estimate_vectors(&mut out),
         "viterbi" => viterbi_vectors(&mut out),
         "fft64" => fft64_vectors(&mut out),
