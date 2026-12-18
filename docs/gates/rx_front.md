@@ -6723,3 +6723,49 @@ of 40, at 0 dB 37, and the link's sensitivity stops there. The combining is wort
 A search over the link, for example detector A's metric summed over the chains, would move
 the limit. That is a PHY architecture decision, a risk point, and the founder's to take.
 Q17 in the founder's questions carries the options, with the recommendation first.
+
+## 2026-12-18 · R0-08c · open question 6: detector A searching only inside the TDMA slot's window
+
+**Question.** In the TDMA mode the receiver knows when its slot begins: R0-18's 5 ms frame
+and the scheduler's timeline. Searching only inside a window around that time spends the
+1 false-event-a-second budget on a fraction of the samples. How far can the threshold drop,
+and what does it buy?
+
+**Method** (`rxfront slot`, `reports/rx_front_slot.txt`). The shipped rule keeps its window,
+run and rise: L 48, run 8, ρ 2 dB, θ 0.425 at full duty.
+- **Phase 1:** 400 M samples of ±8.3 MHz filtered noise. For each D, the lowest θ on a 0.005
+  grid at or below 2.5·10⁻⁸·D events a sample: the budget with the margin of 2, spent on one
+  sample in D.
+- **Phase 2:** `rise`'s 4 000 frames a point, with the same seeds. The window opens 200 to 400
+  samples before the STF. Pd is a first event within 80 samples of the STF start. *early* is
+  a first event before the STF: in hardware, a search that runs and fails while the packet
+  passes.
+
+**Result.** Pd (*early* in brackets where not zero):
+
+| D (window in a 5 ms frame) | θ | AWGN −4 dB | −2 dB | 0 dB | 2 dB | TGn D 6 dB |
+|---|---|---|---|---|---|---|
+| 1 (always searching; shipped) | 0.425 | 0.023 | 0.230 | 0.820 | 0.997 | 0.976 |
+| 10 (500 µs) | 0.370 | 0.055 | 0.383 | 0.914 | 1.000 | 0.983 |
+| 100 (50 µs) | 0.300 | 0.115 | 0.521 | 0.949 | 1.000 | 0.988 |
+| 250 (20 µs) | 0.265 | 0.147 (0.0003) | 0.558 | 0.955 (0.0003) | 1.000 | 0.989 |
+| 1000 (5 µs) | 0.200 | 0.191 (0.0005) | 0.587 (0.0003) | 0.956 (0.0013) | 1.000 | 0.989 |
+
+**Reading.**
+- A 20 µs window lowers θ from 0.425 to 0.265.
+  - Pd at −2 dB more than doubles, from 0.23 to 0.56.
+  - At 0 dB Pd goes from 0.82 to 0.955.
+  - That is about 1 to 1.5 dB of acquisition sensitivity.
+- Beyond D ≈ 100 the gain flattens. At 0 dB Pd stops near 0.955: detector A's window and
+  its run, not the threshold, then limit the plateau. *Early* events appear, but stay
+  ≤ 0.13 %.
+- It bears on Q17's limit, chain 0's acquisition. Inside the slot, the gain comes for free:
+  one threshold value, no new hardware beyond making θ settable.
+- The whole-frame θ stays for the Wi-Fi profiles and for the TDMA mode before it has the
+  frame's timing (acquisition of the link).
+
+**What it takes.** θ² is a constant in `det_a` today (11840/2¹⁶). A per-mode threshold
+makes it a register written by the MAC: the default stays 0.425, and in the slot 0.265. The
+MAC also needs a "search enable" that gates the window. That is a change to the front's
+interface and to the TDMA profile's acquisition rule: an architecture point for the founder
+(Q18). Nothing is changed here; the measurement closes open question 6's "re-measure".

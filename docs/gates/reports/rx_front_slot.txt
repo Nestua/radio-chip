@@ -1,0 +1,17 @@
+# cargo run --release -p radio-tools --bin rxfront -- slot 400   (2026-12-18, branch r0-08c-slot, 10 threads)
+# rxfront slot: detector A (L 48, run 8, rise 2 dB) searching one part in D of the time, the budget 1 FA/s
+# phase 1: 10 threads x 40 M samples of ±8.3 MHz noise; θ = lowest on a 0.005 grid with events/sample <= 2.5e-8·D (margin 2)
+# D      window/5 ms   θ       events/sample  (n = 399814000)
+  1       5000.0 µs   0.425   2.0e-8  (shipped θ; this run's rate at the grid's θ)
+  10       500.0 µs   0.370   2.3e-7
+  100       50.0 µs   0.300   2.3e-6
+  250       20.0 µs   0.265   5.9e-6
+  1000       5.0 µs   0.200   2.4e-5
+
+# phase 2: 4000 frames per point (`rise`'s seeds); Pd within 80 samples of the STF start; early = first event before the STF
+# D      θ       AWGN 0 dB: Pd   early | AWGN 2 dB: Pd   early | AWGN 4 dB: Pd   early |TGn D 6 dB: Pd   early |TGn D 9 dB: Pd   early |AWGN −2 dB: Pd   early |AWGN −4 dB: Pd   early
+  1      0.425       0.8195 0.0000 |      0.9972 0.0000 |      1.0000 0.0000 |      0.9760 0.0000 |      0.9982 0.0000 |      0.2303 0.0000 |      0.0230 0.0000
+  10     0.370       0.9137 0.0000 |      0.9998 0.0000 |      1.0000 0.0000 |      0.9830 0.0000 |      0.9988 0.0000 |      0.3830 0.0000 |      0.0553 0.0000
+  100    0.300       0.9490 0.0000 |      1.0000 0.0000 |      1.0000 0.0000 |      0.9882 0.0000 |      0.9992 0.0000 |      0.5210 0.0000 |      0.1145 0.0000
+  250    0.265       0.9547 0.0003 |      1.0000 0.0000 |      1.0000 0.0000 |      0.9885 0.0000 |      0.9992 0.0000 |      0.5580 0.0000 |      0.1467 0.0003
+  1000   0.200       0.9555 0.0013 |      0.9998 0.0003 |      0.9992 0.0008 |      0.9892 0.0000 |      0.9990 0.0003 |      0.5873 0.0003 |      0.1908 0.0005
