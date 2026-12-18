@@ -6399,3 +6399,73 @@ instead of `clr5` (the clear a sample late): `decide` 52 mismatches (`latch` pas
 clears outside a run). Restored with `cp` + `touch`.
 
 Next: the whole receiver again on the server (`rx_all`, the left-edge placement of `ra1`).
+
+## 2026-12-18 · G0 · the front over N chains, chain 0 the master (R0-17, Q12)
+
+**Decided.** The founder answered Q12 on 2026-12-17, as recommended (ADR 0013, notes of
+2026-12-17). Chain 0, where the MAC puts its chosen antenna, places the link's window. Its
+carrier estimate drives every chain's rotator: one reference clock gives one offset (ADR 0009).
+The other chains follow chain 0's hand-off. The data path (`rx_data_n`) already takes N
+lockstep streams with one set of metadata (gate 4).
+
+**What runs per chain.**
+
+| Part | Chain 0 | Chains 1 … N − 1 |
+|---|---|---|
+| `rx_front` (DC blocker, detector A, latch, NCO, search, decision) | yes, as today | none |
+| The second history (the ADC's samples, sample n at n mod HISTORY) | yes | yes, written in the same cycles: one ADC clock for all |
+| The packet's DC offset from its two long training symbols (`dc_estimate`) | yes | yes, its own, at chain 0's addresses and cycles |
+| The replay: offset out, CFO turned out, narrowed to 13 bits | yes | yes, chain 0's CFO word and phase, its own offset |
+| The tick: declarations, verdict, marks, overrun, hold | yes | none: chain 0's |
+| The rail check and the hold's release | chain 0's (**Q16**) | none (**Q16**) |
+
+**The split** follows `rx_channel` / `rx_symbol` (ADR 0013, decision 4):
+- `rx_handoff` becomes its control, unchanged, plus a slice: `rx_hand_slice`, holding the
+  history, the LTF sums, `dc_estimate`, the rotator and the narrowing.
+- A new top, `rx_handoff_n` (NCH a parameter, 1 to 8), runs one control and N slices in
+  lockstep.
+- Its out stream is `rx_data_n`'s in: one valid, ready, end, kind, first and tag, and N
+  samples.
+- `rx_top_n` joins `rx_front` (chain 0), `rx_handoff_n` and `rx_data_n` at their pins, as
+  `rx_top` does.
+- With N = 1 everything is today's `rx_handoff` and `rx_top`, to the bit and the cycle. Their
+  committed vectors and G3 gates stand.
+
+**The model.**
+- `RxHandoffFixed` gains `push_link`: N ADC samples a step. Chain 0's sample goes through the
+  front as today. Every chain's sample goes into its own history. Each beat carries N samples,
+  each less its own chain's offset and turned by chain 0's phase.
+- `run_handoff`'s cycles do not change: the control is chain 0's alone.
+- The closed loop over N chains is `run_handoff` with `RxDataSchedule::new_link` as its reader.
+
+**Gates, in order.**
+1. **Model G1 (composition).**
+   - Chain c's stream from `push_link` equals that of a single-chain `RxHandoffFixed` fed
+     chain c's samples with chain 0's acquisitions forced (the existing forced-acquisition
+     path, `handoff_forced`'s).
+   - At N = 1, `push_link` equals `push`.
+   - Over N chains, the PER of the closed loop at least that of chain 0 alone (MRC gain, ADR
+     0013's `rxlink` runs).
+2. **G3 `rx_handoff_n`:**
+   - at 1 chain, unchanged;
+   - at 2, 4 and 8 chains, against `push_link` (every beat) and `run_handoff` (every cycle).
+3. **G3 `rx_top_n`** at 2, 4 and 8 chains, against the closed loop: every event and its
+   cycle.
+4. **Mutants:**
+   - a slice reading one address off;
+   - a slice with chain 0's offset;
+   - a slice's phase not reset at the window;
+   - the slices' streams one beat apart.
+
+**Q16 (to the founder, a default taken): the rail check over N chains.** The hand-off gives up
+a packet's hold when its ADC clips (2 of 4 samples on a rail; 24 of 32 once SIGNAL said
+patient): a clipping ADC is not receiving the packet the hold was raised for.
+- **Default, recommended:** chain 0's rails only. The hold and its release belong to the
+  master, and a clipping chain c only spoils its own share of the combined sum, which MRC
+  weights by its channel.
+- **Alternative:** any chain's rails. This is safer against one chain overdriven by a nearby
+  transmitter, but one bad antenna can then end every packet.
+- **Changing it later:** an OR over the slices' flags. It is local to `rx_handoff_n`.
+
+**Open (ADR 0013):** a chain other than 0 has no acquisition of its own. If chain 0 misses a
+packet, the link loses it (the cost the founder accepted with Q12).
