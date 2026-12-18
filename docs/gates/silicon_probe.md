@@ -3259,3 +3259,61 @@ typical corner only).
 - Hold at the fast corner is 0.06 ns under the typical, within the nine runs' range (+0.07 to
   +0.16 ns); the worst is at a macro's pin, as in `ed1`. Detector A's setup miss is a typical-
   corner matter: at the fast corner every path between flip-flops has 1.70 ns.
+
+## 2026-12-18 · probe · the whole with detector A's fifth stage (#192): **closes**, +0.22 and +0.10 ns, hold met at the typical and fast corners
+
+**Runs.**
+- `rq1_rx_all` and `rq2_rx_all`: the RTL of main after #192 (`src-rq1`), seed 2.
+- Detector A's macros on the left edge (`rx_all_macros_edge2.tcl`, the default), as `ra1`.
+- `rx_all.sh`'s defaults otherwise.
+- 16 threads each, started 2026-12-17 23:23 server time.
+
+The two runs differ only in the placement's random start.
+
+| Run | Placement | Clock tree | Global route | Final, setup | Hold, typical | Fast corner: setup / hold |
+|---|---|---|---|---|---|---|
+| `ra1_rx_all` (before #192, entry above) | −2.64 | −0.84 | −1.08 | −0.53 | +0.18 | +1.46 / +0.12 |
+| `rq1_rx_all` | −1.97 | −0.82 | −0.40 | **+0.22** | +0.15 | +1.82 / +0.15 |
+| `rq2_rx_all` | −2.65 | −0.96 | −0.20 | **+0.10** | +0.02 | +1.62 / +0.08 |
+
+Hold and the fast corner are from `tools/syn/ihp_sg13g2/corner.sh <run> typ|fast` on the keep
+copies. `typ` reproduces the flow's final: +0.22 and +0.10.
+
+Other figures, the same in both runs:
+- synthesised area 9.81 mm²;
+- power 1.06 and 1.05 W (internal, switching, leakage at the flow's defaults);
+- 0 failing endpoints.
+
+**Where the margin is now.**
+- **`rq1`'s worst paths are still detector A's** (+0.22 to +0.38 ns):
+  - `sqd_re3` → `f5` (the threshold's comparison, now a register of its own);
+  - `dc_block`'s output → `a_im1`, `an1` (+0.27, +0.30);
+  - `l80_3` → `r5` (+0.31).
+- **In `rq2`**, `l80_3` → `r5` is +0.10, and `u_ho.end_stamp` → `rx_age` +0.12 (58 pins).
+  Behind them come the Viterbi's metric and the tracker's output at +0.24.
+- **Detector A's stage 4 no longer sets the clock.** Its two comparisons end in `f5`/`r5`.
+  The run, the waiver and the event are a stage later. The ~1 ns it missed by in
+  `ra1`..`ra3` is gone.
+- **`rx_age`**: after the clock tree `rq1` showed −1.03 at that output. It is combinational
+  `adc_count − end_stamp` to the pin, with the launch clock arriving at 3.47 ns against the
+  2.0 ns `OUT_CLOCK_LATENCY`. It ends at +0.12 in `rq2` and better in `rq1`. Registering it
+  (a cycle later; the model's `rx_end_age` and `rx_top`'s vectors would move) is no longer
+  needed for closure. It is left as it is, and noted.
+- **The thinnest hold** is `rq2`'s +0.02 at the typical corner: `dc_block`'s `out_re` into the
+  decision's history macro, whose library hold is 0.55 ns. At the fast corner it is +0.08.
+  `rq1`'s +0.15 is the NCO's `y1_im` → `y2_im`. No violation in either run, at either corner.
+
+**Kept.**
+- `asic-rq1_rx_all-keep` and `asic-rq2_rx_all-keep` (1.7 GB each; final database, SPEF,
+  reports, logs, set-up).
+- Both runs' working directories are removed (13 GB each; standing permission for own runs
+  after keep copies). /data at 94 %, 57 GB free.
+
+**Reading.** With #192 the whole receiver (`rx_all`: front, hand-off and data path, one
+chain) closes 160 MHz at the typical corner in two placements of two, with hold met at the
+typical and fast corners. That is the probe's sign-off rule (founder, 2026-12-14: typical
+only on IHP 130; slow and fast read, not closed). R0-08d's "`det_a`'s timing fixed with its
+retune" is met.
+
+**Not shown.** Other seeds; the slow corner (read, not closed); the 8-chain whole
+(`rx_top_n`, R0-17) through the flow.
