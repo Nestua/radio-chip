@@ -145,7 +145,7 @@
 use crate::modulation::Modulation;
 use crate::ppdu::Rate;
 use crate::rx_data_fixed::{LinkBeat, RxDataEnd, RxDataEvent, RxDataFixed};
-use crate::rx_front_fixed::{HandoffBeat, HandoffConfig, SignalVerdict};
+use crate::rx_front_fixed::{HandoffBeat, HandoffConfig, SignalVerdict, IQ};
 use crate::rx_handoff::{HandoffReader, HandoffRun};
 use crate::rx_ofdm::RxOfdmConfig;
 use crate::rx_ofdm_fixed::{scale_constant, FixedOfdmConfig};
@@ -407,6 +407,8 @@ pub struct RxDataSchedule {
     ratio_known: bool,
     /// The link's transceivers T (1 on one chain).
     ntx: usize,
+    /// Made by [`RxDataSchedule::new_link`]: beats go to the model as [`LinkBeat`]s.
+    link: bool,
     packet: Option<Packet>,
     /// A mark was taken: nothing more until this cycle has passed.
     wait_until: Option<usize>,
@@ -430,6 +432,7 @@ impl RxDataSchedule {
         Some(Self {
             model: RxDataFixed::new(cfg, fx, pace, ratio)?,
             ntx: 1,
+            link: false,
             cfg,
             fx,
             t,
@@ -459,6 +462,7 @@ impl RxDataSchedule {
         let mut s = Self::new(cfg, fx, pace, ratio, t)?;
         s.model = RxDataFixed::new_link(cfg, fx, pace, ratio, transceiver)?;
         s.ntx = transceiver.iter().max().map_or(1, |&m| m + 1);
+        s.link = true;
         Some(s)
     }
 
@@ -1170,6 +1174,21 @@ impl HandoffReader for RxDataSchedule {
 
     fn beat(&mut self, clock: usize, beat: &HandoffBeat) {
         self.take(clock, *beat);
+    }
+
+    /// A link's beat (`run_handoff_link`): chain 0's sample and the others' as one
+    /// [`LinkBeat`] to a schedule made by [`RxDataSchedule::new_link`].
+    fn link_beat(&mut self, clock: usize, beat: &HandoffBeat, others: &[IQ]) {
+        match beat {
+            HandoffBeat::Sample { z, first } if !others.is_empty() => {
+                let zs = std::iter::once(*z).chain(others.iter().copied()).collect();
+                self.take_link(clock, &LinkBeat::Sample { zs, first: *first });
+            }
+            HandoffBeat::End(e) if self.link => {
+                self.take_link(clock, &LinkBeat::End(*e));
+            }
+            _ => self.take(clock, *beat),
+        }
     }
 
     fn verdict(&mut self, clock: usize) -> Option<(u8, Option<SignalVerdict>)> {

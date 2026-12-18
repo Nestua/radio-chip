@@ -6580,3 +6580,44 @@ restored with `cp` + `touch`.
 
 Next: gate 3, `rx_top_n` (`rx_front`, `rx_handoff_n` and `rx_data_n`) against the closed loop
 over N chains.
+
+## 2026-12-18 · G1 · the closed loop over a link: `run_handoff_link` (gate 3's reference)
+
+The G0 says the closed loop over N chains is `run_handoff` with `RxDataSchedule::new_link`
+as its reader. `run_handoff` handed on chain 0's samples only, so it gains a link form.
+
+**The model.**
+- `run_handoff_link(x, others, …)` is `run_handoff` carrying chains 1 … N − 1.
+  - Every cycle, beat and decision is chain 0's, as before.
+  - Each other chain sums its own history at chain 0's estimate addresses, makes its own
+    offset with `offset_of_sums`, and turns each word by a copy of chain 0's phase of that
+    word.
+  - Its samples travel with chain 0's through the rotator's flight and the buffer, and are
+    dropped with them.
+- `run_handoff` is now `run_handoff_link` with no other chains.
+- `HandoffReader` gains `link_beat(clock, beat, others)`. By default it is `beat`.
+  `RxDataSchedule` takes a link beat as one `LinkBeat` when it was made by `new_link`.
+
+**The gate:** `the_closed_loop_over_a_link_carries_push_links_samples`, in
+`g2_rx_handoff_link.rs`. It runs three frames (12, 36 and 6 Mb/s) at 18 dB and 12 ppm,
+each chain with its own gain, noise and DC. The maps are [0 1], [0 0 1 1] and
+[0 1 2 3 0 1 2 3]. The data path takes T ≤ 6: on 8 transceivers its schedule reports
+CORDIC requests out of order, as `rx_data.md` says it would. The test holds:
+- no violation of the schedule, and every frame `Decoded`;
+- the beats and cycles, and the hold, equal `run_handoff` on chain 0 alone with a reader
+  answering as the link's did, cycle for cycle;
+- every sample beat's N samples equal `RxHandoffFixed::push_link`'s, given the run's room
+  and verdicts (more than 1 000 sample beats each).
+
+The reference is `push_link`, which is G1 against the batch `handoff_fixed` (above) and the
+gate `handoff_n` holds the RTL to.
+
+**Test the test.** Each mutant of `run_handoff_link` fails the gate:
+- chain 0's offset in another chain's turn;
+- another chain's replay one word off;
+- another chain's sums one word off.
+
+`g2_rx_data_schedule`, `g2_rx_data_schedule_link` and the vectors are unchanged
+(`check.sh`).
+
+Next: `rvec rx_top_n` from this loop, and `rx_top_n.sv` with its G3.
