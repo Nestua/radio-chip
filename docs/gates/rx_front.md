@@ -6685,3 +6685,41 @@ byte for byte.
 
 **The G0's gates are done:** 1 (model), 2 (`handoff_n`), 3 (`rx_top_n`) and the mutants.
 The rail check over N chains stays on Q16's default, chain 0 only, until the founder answers.
+## 2026-12-18 · G1/measurement · the closed loop over a link decodes at least chain 0's frames; the acquisition then sets the limit (Q17)
+
+This is the G0's gate 1, third clause: over N chains, the closed loop's PER is at least chain
+0's alone. #195 did not cover it. It can be run now that the closed loop exists over a link
+(`run_handoff_link`, above).
+
+**The run.** 40 scenes of one 6 Mb/s frame of 60 octets at 10 ppm. Each chain has its own
+gain (1 to 0.65), angle, noise at the stated SNR and DC (`scene` in
+`g2_rx_handoff_link.rs`). The closed loop runs over the first N chains, with the map
+alternating 0, 1, … (T = 2 from two chains on). A frame is right when it ends `Decoded` with
+every octet equal to the PSDU's. A frame is acquired when chain 0's front acquires.
+
+| SNR | 1 chain | 2 chains | 4 chains | 8 chains | acquired |
+|---|---|---|---|---|---|
+| −2 dB | 0 | 0 | 7 | 8 | 8 |
+| 0 dB | 3 | 20 | 37 | 37 | 37 |
+| 2 dB | 30 | 38 | 40 | 40 | 40 |
+| 4 dB | 40 | 40 | 40 | 40 | 40 |
+
+(`cargo test --release -p radio-phy --test g2_rx_handoff_link measure -- --ignored --nocapture`.)
+
+**The gate:** `over_a_link_the_closed_loop_decodes_at_least_chain_0s_frames`. At 0 and 2 dB:
+- no fewer frames are right with each doubling of the chains;
+- the acquisitions are the same at every N;
+- from four chains on, every acquired frame is right;
+- at 0 dB, four chains get at least 20 more frames right than one (they get 34 more).
+
+Mutant: every chain is handed chain 0's samples (no diversity). Both this gate and the
+`push_link` gate fail; the file was restored with `cp` + `touch`.
+
+**Finding (Q17 to the founder).** From four chains on, the data path decodes every frame
+the front acquires. The front searches chain 0 alone (Q12). At −2 dB it acquires 8 frames
+of 40, at 0 dB 37, and the link's sensitivity stops there. The combining is worth about
+4 dB in the data path at 4 chains, but cannot reach below chain 0's detection.
+
+A search over the link, for example detector A's metric summed over the chains, would move
+the limit. That is a PHY architecture decision, a risk point, and the founder's to take.
+Q17 in the founder's questions carries the options, with the recommendation first.
