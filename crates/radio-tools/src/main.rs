@@ -4718,6 +4718,7 @@ fn main() -> ExitCode {
         "rx_data" => rx_data_vec::write(&mut out),
         "rx_data_n" => rx_data_vec::write_n(&mut out),
         "rx_top" => rx_top_vec::write(&mut out),
+        "rx_top_n" => rx_top_vec::write_n(&mut out),
         "rx-track-pkg" => rx_track_vec::package(&mut out),
         _ => {
             eprintln!(

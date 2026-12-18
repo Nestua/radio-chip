@@ -15,11 +15,11 @@ use radio_phy::ppdu::Rate;
 use radio_phy::rx_data::{rx_end_ages, DataTiming, RxDataSchedule};
 use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
 use radio_phy::rx_front_fixed::{FixedRxConfig, HandoffConfig};
-use radio_phy::rx_handoff::{run_handoff, HandoffTiming};
+use radio_phy::rx_handoff::{run_handoff_link, HandoffTiming};
 use radio_phy::rx_ofdm::RxOfdmConfig;
 use radio_phy::rx_ofdm_fixed::{clock_ratio, FixedOfdmConfig};
 
-use crate::rx_data_vec::{adc, adc_seed_zero, kind, rate_code, why};
+use crate::rx_data_vec::{adc, adc_link, adc_seed_zero, kind, rate_code, why};
 use crate::{handoff_rails, search_config, tb_idle};
 
 const FS: f64 = 20e6;
@@ -39,17 +39,44 @@ struct Cover {
 }
 
 fn one(out: &mut impl Write, c: &mut Cover, label: &str, x: &[(i16, i16)]) -> io::Result<()> {
+    one_link(out, c, label, &[x.to_vec()], &[])
+}
+
+/// A run over a link: `xs[c]` is chain c's ADC, `map[c]` its transceiver. An empty map is
+/// `rx_top`'s run (one chain, `RxDataSchedule::new`, no X line); otherwise an X line after R
+/// (`X <N> <T> <map…>`) and each x line carries the N chains' samples, chain 0 first.
+fn one_link(
+    out: &mut impl Write,
+    c: &mut Cover,
+    label: &str,
+    xs: &[Vec<(i16, i16)>],
+    map: &[usize],
+) -> io::Result<()> {
     let ratio = clock_ratio(FS, CARRIER_HZ);
-    let mut s = RxDataSchedule::new(
-        RxOfdmConfig::default(),
-        FixedOfdmConfig::default(),
-        HandoffConfig::default(),
-        ratio,
-        DataTiming::default(),
-    )
+    let mut s = if map.is_empty() {
+        RxDataSchedule::new(
+            RxOfdmConfig::default(),
+            FixedOfdmConfig::default(),
+            HandoffConfig::default(),
+            ratio,
+            DataTiming::default(),
+        )
+    } else {
+        RxDataSchedule::new_link(
+            RxOfdmConfig::default(),
+            FixedOfdmConfig::default(),
+            HandoffConfig::default(),
+            ratio,
+            DataTiming::default(),
+            map,
+        )
+    }
     .ok_or_else(|| io::Error::other("schedule"))?;
-    let run = run_handoff(
+    let x = &xs[0];
+    let others: Vec<&[(i16, i16)]> = xs[1..].iter().map(Vec::as_slice).collect();
+    let run = run_handoff_link(
         x,
+        &others,
         &search_config(W),
         &FixedRxConfig::default(),
         &HandoffConfig::default(),
@@ -65,8 +92,17 @@ fn one(out: &mut impl Write, c: &mut Cover, label: &str, x: &[(i16, i16)]) -> io
         )));
     }
     writeln!(out, "R {label} {}", ratio.unwrap_or(0))?;
-    for &(re, im) in x {
-        writeln!(out, "x {re} {im}")?;
+    if !map.is_empty() {
+        let t = map.iter().max().map_or(1, |m| m + 1);
+        let m: Vec<String> = map.iter().map(usize::to_string).collect();
+        writeln!(out, "X {} {t} {}", map.len(), m.join(" "))?;
+    }
+    for n in 0..x.len() {
+        let row: Vec<String> = xs
+            .iter()
+            .map(|v| format!("{} {}", v[n].0, v[n].1))
+            .collect();
+        writeln!(out, "x {}", row.join(" "))?;
     }
     // The hold: a register showing each tick's result from the cycle after the tick.
     let mut held = false;
@@ -211,6 +247,78 @@ pub fn write(out: &mut impl Write) -> io::Result<()> {
     {
         return Err(io::Error::other(format!(
             "rx_top: too little covered: ends {:?}, {} ages",
+            c.ends, c.ages
+        )));
+    }
+    Ok(())
+}
+
+/// `rvec rx_top_n`: the receiver over a link (`hw/rtl/rx_top_n.sv`, R0-17 gate 3 of the G0 of
+/// 2026-12-18), from the closed loop of `run_handoff_link` with `RxDataSchedule::new_link`.
+/// The format is `rx_top`'s with an X line (N, T, the map) and N pairs on an x line. For
+/// N = 2, 4 and 8 (maps of T 2, 2 and 4): frames at four rates, a weak frame, a stronger
+/// frame inside a long one, and chain 0 clipping.
+pub fn write_n(out: &mut impl Write) -> io::Result<()> {
+    writeln!(
+        out,
+        "# rvec rx_top_n — generated, do not edit. Regenerate: make -C hw vectors"
+    )?;
+    writeln!(
+        out,
+        "# rx_top's format; X <N> <T> <transceiver of chain 0> …: the link; x <re im> per chain, chain 0 first"
+    )?;
+    let mut c = Cover::default();
+    let maps: [&[usize]; 3] = [&[0, 1], &[0, 0, 1, 1], &[0, 1, 2, 3, 0, 1, 2, 3]];
+    for (k, map) in maps.into_iter().enumerate() {
+        let n = map.len();
+        let base = 0x71_0000 + 0x1000 * k as u64;
+        for (i, &r) in [Rate::R6, Rate::R18, Rate::R36, Rate::R54]
+            .iter()
+            .enumerate()
+        {
+            let xs = adc_link(
+                r,
+                40 + 17 * i,
+                28.0,
+                20.0 - 13.0 * i as f64,
+                base + i as u64,
+                n,
+            )?;
+            one_link(out, &mut c, &format!("n{n}_rate{}", rate_code(r)), &xs, map)?;
+        }
+        let xs = adc_link(Rate::R6, 30, 1.0, 5.0, base + 0x100, n)?;
+        one_link(out, &mut c, &format!("n{n}_weak"), &xs, map)?;
+        // A frame 20 dB stronger inside a long one's data, on every chain.
+        let a = adc_link(Rate::R6, 150, 28.0, 0.0, base + 0x200, n)?;
+        let b = adc_link(Rate::R24, 40, 28.0, 5.0, base + 0x201, n)?;
+        let at = 400 + 320 + 80 * 20;
+        let xs: Vec<Vec<(i16, i16)>> = a
+            .iter()
+            .zip(&b)
+            .map(|(a, b)| {
+                let mut x: Vec<(i16, i16)> = a.iter().map(|&(re, im)| (re / 10, im / 10)).collect();
+                x.resize(x.len().max(at + b.len() - 400), (0, 0));
+                for (k, &(re, im)) in b[400..].iter().enumerate() {
+                    let y = &mut x[at + k];
+                    *y = (y.0.saturating_add(re), y.1.saturating_add(im));
+                }
+                x
+            })
+            .collect();
+        one_link(out, &mut c, &format!("n{n}_stronger_inside"), &xs, map)?;
+        // Chain 0 clipping in a 6 Mb/s frame's data: its rails end the hold (Q16's default).
+        let mut xs = adc_link(Rate::R6, 60, 28.0, 0.0, base + 0x300, n)?;
+        xs[0] = handoff_rails(&xs[0], 400 + 400 + 80 * 4, 24);
+        one_link(out, &mut c, &format!("n{n}_rails"), &xs, map)?;
+    }
+    writeln!(
+        out,
+        "# cover: {} runs, {} samples, ends {:?}, {} octets, {} ages",
+        c.runs, c.samples, c.ends, c.octets, c.ages
+    )?;
+    if c.ends[0] < 12 || c.ages < 12 || c.octets == 0 || c.holds == 0 {
+        return Err(io::Error::other(format!(
+            "rx_top_n: too little covered: ends {:?}, {} ages",
             c.ends, c.ages
         )));
     }

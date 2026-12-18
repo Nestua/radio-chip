@@ -7,6 +7,16 @@
 // cycles carry garbage. Every rx_start, octet and rx_end must be out in its cycle with its
 // fields, rx_age_valid exactly with the ends that carry an age and rx_age its value, and no
 // other cycle may show one, to the run's last cycle; hold in every cycle as the H lines give it. Exit code 0 = gate passed.
+//
+// Over a link (R0-17, gate 3 of the G0 of 2026-12-18): built with -DNCH=k on rx_top_n.sv, it
+// replays hw/vectors/rx_top_n.txt (rvec rx_top_n, from run_handoff_link with
+// RxDataSchedule::new_link): the runs whose X line names k chains, every chain's sample at the
+// pins in sample n's cycle (garbage on all while idle), xcvr set to the X line's map before
+// the run's reset. The checks are the same.
+
+#ifndef NCH
+#define NCH 1
+#endif
 
 #include <cstdint>
 #include <cstdio>
@@ -17,10 +27,33 @@
 #include <string>
 #include <vector>
 
+#if NCH > 1
+#include "Vrx_top_n.h"
+using Dut = Vrx_top_n;
+#else
 #include "Vrx_top.h"
+using Dut = Vrx_top;
+#endif
 #include "verilated.h"
 
 namespace {
+// Chain c's field of `bits` bits in a packed port: an integer or a VlWide.
+template <typename T>
+void put_chain(T& w, int c, int bits, uint64_t v) {
+    const int b = c * bits;
+    const T m = static_cast<T>(((1ull << bits) - 1) << b);
+    w = static_cast<T>((w & ~m) | ((static_cast<T>(v) << b) & m));
+}
+template <std::size_t N>
+void put_chain(VlWide<N>& w, int c, int bits, uint64_t v) {
+    for (int i = 0; i < bits; ++i) {
+        const int bit = c * bits + i;
+        const uint32_t m = 1u << (bit % 32);
+        if ((v >> i) & 1) w[bit / 32] |= m;
+        else w[bit / 32] &= ~m;
+    }
+}
+
 constexpr int kXBits = 12;
 constexpr long kR = 8;
 
@@ -31,7 +64,9 @@ struct Run {
     std::string label;
     unsigned ratio = 0;
     long last = 0;
-    std::vector<std::pair<int, int>> x;
+    int chains = 1;
+    std::vector<int> map;
+    std::vector<std::vector<std::pair<int, int>>> x;   // per sample, chain 0 first
     std::map<long, Start> starts;
     std::map<long, Octet> octets;
     std::map<long, End> ends;
@@ -66,10 +101,15 @@ int main(int argc, char** argv) {
         if (runs.empty()) continue;
         Run& r = runs.back();
         long c;
-        if (t == "x") {
-            int re, im;
-            ss >> re >> im;
-            r.x.emplace_back(re, im);
+        if (t == "X") {
+            int tx = 0;
+            ss >> r.chains >> tx;
+            r.map.assign(static_cast<size_t>(r.chains), 0);
+            for (auto& m : r.map) ss >> m;
+        } else if (t == "x") {
+            std::vector<std::pair<int, int>> v(static_cast<size_t>(r.chains));
+            for (auto& q : v) ss >> q.first >> q.second;
+            r.x.push_back(v);
         } else if (t == "T") {
             Start s{};
             ss >> c >> s.rate >> s.length;
@@ -91,10 +131,11 @@ int main(int argc, char** argv) {
         }
     }
 
-    Vrx_top dut;
+    Dut dut;
     long hold_cycles = 0, ran = 0, mismatches = 0, events = 0, ages = 0, samples = 0, total_cycles = 0;
     for (const Run& r : runs) {
         if (!only.empty() && r.label != only) continue;
+        if (r.chains != NCH) continue;
         ++ran;
         long run_bad = 0;
         auto bad = [&](long c, const char* what, long long rtl, long long gold) {
@@ -106,6 +147,9 @@ int main(int argc, char** argv) {
         dut.rst_n = 0;
         dut.in_valid = 0;
         dut.ratio = r.ratio;
+#if NCH > 1
+        for (int k = 0; k < NCH; ++k) put_chain(dut.xcvr, k, 3, static_cast<uint64_t>(r.map[k]));
+#endif
         for (int i = 0; i < 3; ++i) {
             dut.clk = 0;
             dut.eval();
@@ -120,8 +164,10 @@ int main(int argc, char** argv) {
             dut.clk = 0;
             if (next < r.x.size() && c == x_next) {
                 dut.in_valid = 1;
-                dut.in_re = static_cast<uint32_t>(r.x[next].first) & ((1u << kXBits) - 1);
-                dut.in_im = static_cast<uint32_t>(r.x[next].second) & ((1u << kXBits) - 1);
+                for (int k = 0; k < NCH; ++k) {
+                    put_chain(dut.in_re, k, kXBits, static_cast<uint64_t>(r.x[next][k].first));
+                    put_chain(dut.in_im, k, kXBits, static_cast<uint64_t>(r.x[next][k].second));
+                }
                 ++next;
                 ++samples;
                 long idle = 0;
@@ -130,8 +176,10 @@ int main(int argc, char** argv) {
                 x_next = c + kR + idle;
             } else {
                 dut.in_valid = 0;
-                dut.in_re = 0x7ff;  // garbage while idle
-                dut.in_im = 0x800;
+                for (int k = 0; k < NCH; ++k) {   // garbage while idle
+                    put_chain(dut.in_re, k, kXBits, 0x7ff);
+                    put_chain(dut.in_im, k, kXBits, 0x800);
+                }
             }
             dut.eval();
 
@@ -191,8 +239,8 @@ int main(int argc, char** argv) {
     }
     dut.final();
 
-    std::printf("rx_top G3: %ld runs, %ld samples, %ld cycles, %ld held, %ld events, %ld ages, %ld mismatches\n",
-                ran, samples, total_cycles, hold_cycles, events, ages, mismatches);
+    std::printf("rx_top G3 (%d chains): %ld runs, %ld samples, %ld cycles, %ld held, %ld events, %ld ages, %ld mismatches\n",
+                NCH, ran, samples, total_cycles, hold_cycles, events, ages, mismatches);
     if (ran == 0 || events == 0 || hold_cycles == 0 || (only.empty() && ages == 0)) {
         std::cerr << "nothing checked — refusing to pass an empty gate\n";
         return 1;

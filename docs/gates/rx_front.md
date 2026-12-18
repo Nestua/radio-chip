@@ -6621,3 +6621,67 @@ gate `handoff_n` holds the RTL to.
 (`check.sh`).
 
 Next: `rvec rx_top_n` from this loop, and `rx_top_n.sv` with its G3.
+
+## 2026-12-18 · G3 · the receiver over a link: `rx_top_n` at 2, 4 and 8 chains (gate 3)
+
+**The RTL.** `hw/rtl/rx_top_n.sv` (parameters NCH, NTX, D_SAMPLES, W) is `rx_top` with
+`rx_handoff_n` and `rx_data_n`:
+- chain 0's ADC feeds the front;
+- every chain's ADC feeds the hand-off's slices;
+- `xcvr[c]` is `rx_data_n`'s map;
+- the joins are `rx_top`'s.
+
+`rx_top.sv` is unchanged.
+
+**The vectors** (`rvec rx_top_n` → `hw/vectors/rx_top_n.txt`, 2.2 MB) come from the closed
+loop of `run_handoff_link` with `RxDataSchedule::new_link` (gated above). The format is
+`rx_top`'s, plus an X line (N, T and the map) and N pairs on each x line. The maps are
+[0 1], [0 0 1 1] and [0 1 2 3 0 1 2 3], with T of 2, 2 and 4.
+
+Each map has seven runs:
+- frames at 6, 18, 36 and 54 Mb/s, at 28 dB and from +20 to −19 ppm;
+- a 6 Mb/s frame at 1 dB, which decodes over the link;
+- a frame 20 dB stronger inside a long one, which aborts the first;
+- chain 0 clipping 24 samples in a 6 Mb/s frame's data (Q16's default: chain 0's rails).
+
+`adc_link` makes the chains from one transmission and one clock. Each chain has its own
+gain, its own angle, its own noise and its own DC.
+
+Cover: 21 runs, 21 decoded, 3 aborted, 1 350 octets, 21 ages. `rx_top.txt` is unchanged
+byte for byte.
+
+**The bench** is `tb_rx_top.cpp` built with `-DNCH=k`. It replays the runs with k chains:
+- every chain's sample at the pins in its cycle, and garbage on all of them while idle;
+- the map set before reset;
+- the same checks as `rx_top`: every event in its cycle with its fields, the age, and the
+  hold in every cycle.
+
+**Evidence** (`make -C hw rx_top_n`):
+
+| NCH | NTX | runs | samples | cycles | events | mismatches |
+|---|---|---|---|---|---|---|
+| 2 | 2 | 7 | 18 920 | 160 839 | 466 | 0 |
+| 4 | 2 | 7 | 18 920 | 160 839 | 466 | 0 |
+| 8 | 4 | 7 | 18 920 | 160 839 | 466 | 0 |
+
+`make -C hw rx_top` (one chain, the same bench at NCH = 1): 21 runs, 2 439 events,
+0 mismatches.
+
+**Mutants.** Each was restored with `cp` + `touch`, and `cmp` confirmed the restore.
+
+| Mutant | Result |
+|---|---|
+| The last chain's beats conjugated into the data path | 6 381 mismatches |
+| The map rotated by a chain (`{xcvr[0], xcvr[NCH-1:1]}`) | survives at every N: equivalent here, see below |
+| One input bit of chains ≥ 1 flipped in the hand-off | survives: below the pins' resolution, see below |
+
+- **The rotated map is equivalent in these scenes.** All chains share one oscillator, and
+  no transceiver has a phase of its own. Which chains share a transceiver therefore changes
+  no decoded bit, and a rotation keeps T, which sets the schedule. `rx_data_n`'s G3 gates
+  the map itself: its "T taken as NTX" mutant gave 5 604 mismatches.
+- **The one-bit mutant is caught one level down.** The receiver's pins carry decoded octets
+  and their cycles. One LSB on one chain at 28 dB changes neither. `handoff_n` gates the
+  hand-off's samples bit for bit, and caught the same mutant with 5 910 mismatches.
+
+**The G0's gates are done:** 1 (model), 2 (`handoff_n`), 3 (`rx_top_n`) and the mutants.
+The rail check over N chains stays on Q16's default, chain 0 only, until the founder answers.

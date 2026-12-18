@@ -16,7 +16,7 @@ VERILATOR ?= verilator
 VFLAGS    := --cc --exe --build -Wall --x-assign unique --x-initial unique lint.vlt
 RVEC      := cargo run -q --release -p radio-tools --bin rvec --
 # Blocks gated on rvec vectors; `ram` is gated against a reference model in its testbench.
-VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff handoff_n fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_track_n rx_deint rx_signal rx_octets rx_data rx_data_n rx_top
+VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y latch search search_alone decide decide_t1 front dc_estimate handoff handoff_n fft64 rx_channel rx_channel_n rx_symbol rx_symbol_n rx_track rx_track_n rx_deint rx_signal rx_octets rx_data rx_data_n rx_top rx_top_n
 # Vectors with no block of their own name: the CORDIC's, replayed by `cordic_iter` and
 # `cordic_arb` (the pipelined block they were made for went with ADR 0012).
 VEC_ONLY  := cordic
@@ -67,6 +67,7 @@ TOP_decide_t1 := decide_alone
 TOP_front     := rx_front
 TOP_handoff   := handoff_chain
 TOP_rx_top    := rx_top
+TOP_rx_top_n  := rx_top_n
 TOP_dc_estimate := dc_estimate
 TOP_handoff_forced := handoff_alone
 TOP_handoff_n := handoff_n_chain
@@ -123,6 +124,7 @@ SRC_handoff_n := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_han
 # The receiver whole: the front's files, the hand-off's, then the data path's that are not the front's.
 SRC_rx_data_n := $(SRC_rx_data)
 SRC_rx_top    := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv $(filter-out $(SRC_front),$(SRC_rx_data)) rtl/rx_top.sv
+SRC_rx_top_n  := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv $(filter-out $(SRC_front),$(SRC_rx_data_n)) rtl/rx_top_n.sv
 
 .PHONY: all lint vectors clean $(BLOCKS)
 
@@ -310,6 +312,17 @@ rx_top: vectors/rx_top.txt
 	$(VERILATOR) $(VFLAGS) -O3 --Mdir obj_dir/rx_top --top-module rx_top \
 		$(SRC_rx_top) tb/tb_rx_top.cpp -o sim_rx_top
 	./obj_dir/rx_top/sim_rx_top vectors/rx_top.txt +verilator+rand+reset+2
+
+# The receiver over a link (R0-17): tb_rx_top.cpp built per NCH on rx_top_n, each build
+# replaying the runs of rx_top_n.txt with its N (maps of T 2, 2 and 4).
+RX_TOP_N := 2.2 4.2 8.4
+rx_top_n: vectors/rx_top_n.txt
+	rm -rf obj_dir/rx_top_n && mkdir -p obj_dir/rx_top_n
+	set -e; for b in $(RX_TOP_N); do n=$${b%.*}; t=$${b#*.}; \
+		$(VERILATOR) $(VFLAGS) -O3 -GNCH=$$n -GNTX=$$t -CFLAGS -DNCH=$$n --Mdir obj_dir/rx_top_n/n$$n \
+			--top-module rx_top_n $(SRC_rx_top_n) tb/tb_rx_top.cpp -o sim_rx_top; \
+		./obj_dir/rx_top_n/n$$n/sim_rx_top vectors/rx_top_n.txt +verilator+rand+reset+2; \
+	done
 
 # The iterative CORDIC (the data path's, and the front's two behind cordic_arb), one
 # micro-rotation a clock: the CORDIC's vectors, one at a time,
