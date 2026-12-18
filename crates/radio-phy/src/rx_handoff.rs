@@ -186,6 +186,12 @@ pub trait HandoffReader {
     fn ready(&mut self, clock: usize) -> bool;
     /// The beat taken in cycle `clock`.
     fn beat(&mut self, _clock: usize, _beat: &HandoffBeat) {}
+    /// The beat taken in cycle `clock` on a link ([`run_handoff_link`]): `others` holds
+    /// chains 1 … N − 1's samples of a sample beat, in the chains' order (empty for a mark
+    /// and on one chain). By default the beat alone, to [`HandoffReader::beat`].
+    fn link_beat(&mut self, clock: usize, beat: &HandoffBeat, _others: &[IQ]) {
+        self.beat(clock, beat);
+    }
     /// The verdict strobe of cycle `clock`: the tag and what [`RxHandoffFixed::signal`]
     /// takes.
     ///
@@ -427,9 +433,13 @@ enum Offset {
 /// Everything a tick or a beat changes.
 struct Machine {
     open: Option<Open>,
-    /// Words on their way through the rotator, with the cycle each is at the pins.
-    flight: VecDeque<(usize, HandoffBeat)>,
-    buffer: VecDeque<HandoffBeat>,
+    /// Words on their way through the rotator, with the cycle each is at the pins, and the
+    /// other chains' samples of the same word (R0-17).
+    flight: VecDeque<(usize, HandoffBeat, Vec<IQ>)>,
+    buffer: VecDeque<(HandoffBeat, Vec<IQ>)>,
+    /// The other chains' LTF sums and offsets of the open packet, chain 1 first.
+    other_sums: Vec<(IQ, IQ)>,
+    other_dc: Vec<IQ>,
     mark: Option<HandoffEnd>,
     hold: bool,
     patient: bool,
@@ -483,6 +493,38 @@ pub fn run_handoff(
     idle: &dyn Fn(usize) -> usize,
     reader: &mut dyn HandoffReader,
 ) -> Result<HandoffRun, ScheduleError> {
+    run_handoff_link(x, &[], cfg, fx, pace, t, idle, reader)
+}
+
+/// [`run_handoff`] over a link (R0-17, chain 0 the master: `docs/gates/rx_front.md`,
+/// 2026-12-18): `x` is chain 0's ADC, `others[k]` chain k + 1's, as long. The cycles, the
+/// beats and the run are chain 0's alone, as [`run_handoff`] gives them; each sample beat
+/// also carries every other chain's sample of the same word, its history read at chain 0's
+/// addresses, less its own offset (from its own sums at chain 0's window), turned by chain
+/// 0's phase — [`RxHandoffFixed::push_link`]'s samples — to [`HandoffReader::link_beat`].
+///
+/// # Errors
+/// As [`run_handoff`]; [`ScheduleError::Late`] also for a chain shorter than `x`.
+///
+/// [`RxHandoffFixed::push_link`]: crate::rx_front_fixed::RxHandoffFixed::push_link
+#[allow(clippy::too_many_arguments)]
+pub fn run_handoff_link(
+    x: &[(i16, i16)],
+    others: &[&[(i16, i16)]],
+    cfg: &RxConfig,
+    fx: &FixedRxConfig,
+    pace: &HandoffConfig,
+    t: &HandoffTiming,
+    idle: &dyn Fn(usize) -> usize,
+    reader: &mut dyn HandoffReader,
+) -> Result<HandoffRun, ScheduleError> {
+    if others.iter().any(|o| o.len() < x.len()) {
+        return Err(ScheduleError::Late);
+    }
+    let other = |k: usize, n: usize| -> IQ {
+        let (re, im) = others[k][n];
+        (i64::from(re), i64::from(im))
+    };
     if !fx.is_valid() {
         return Ok(HandoffRun::default());
     }
@@ -523,6 +565,8 @@ pub fn run_handoff(
         slot: None,
         kept: false,
         fft: None,
+        other_sums: vec![((0, 0), (0, 0)); others.len()],
+        other_dc: vec![(0, 0); others.len()],
     };
     let mut run = HandoffRun {
         ticks: ticks[..x.len()].to_vec(),
@@ -538,7 +582,7 @@ pub fn run_handoff(
     for c in 0..=end {
         // The words whose rotation and buffer register end here are at the pins.
         while m.flight.front().is_some_and(|f| f.0 <= c) {
-            m.buffer.extend(m.flight.pop_front().map(|f| f.1));
+            m.buffer.extend(m.flight.pop_front().map(|f| (f.1, f.2)));
         }
         let occupied = m.flight.len() + m.buffer.len();
         run.buffered = run.buffered.max(occupied);
@@ -555,7 +599,7 @@ pub fn run_handoff(
             (Some(mark), _) => Some(HandoffBeat::End(mark)),
             (None, Some(o)) if o.taken >= o.last => Some(HandoffBeat::End(HandoffEnd::Packet)),
             (None, Some(o)) => {
-                let beat = m.buffer.front().copied();
+                let beat = m.buffer.front().map(|b| b.0);
                 // A sample of a period that has begun, a reader that would take it, and
                 // nothing at the pins: the pipeline is not a beat a clock.
                 if beat.is_none() && ready && period_of.is_some_and(|n| o.taken <= n) {
@@ -567,7 +611,11 @@ pub fn run_handoff(
         };
         if let (true, Some(beat)) = (ready, at_pins) {
             run.beats.push((c, beat));
-            reader.beat(c, &beat);
+            let rest: &[IQ] = match beat {
+                HandoffBeat::Sample { .. } => m.buffer.front().map_or(&[], |b| b.1.as_slice()),
+                HandoffBeat::End(_) => &[],
+            };
+            reader.link_beat(c, &beat, rest);
             match beat {
                 HandoffBeat::End(_) if m.mark.is_some() => m.mark = None,
                 HandoffBeat::End(_) => m.drop_stream(),
@@ -602,6 +650,19 @@ pub fn run_handoff(
                 } else {
                     (first, add(second))
                 };
+                // The other chains read the same address of their own histories.
+                for (k, sums) in m.other_sums.iter_mut().enumerate() {
+                    let w = other(k, o.fft_start + i);
+                    let s = if i < LTF_SYMBOL_LEN {
+                        &mut sums.0
+                    } else {
+                        &mut sums.1
+                    };
+                    *s = (s.0 + w.0, s.1 + w.1);
+                    if i + 1 == PAIR_LEN {
+                        m.other_dc[k] = offset_of_sums(sums.0, sums.1, o.cfo_phase, fx, &table);
+                    }
+                }
                 o.dc = if i + 1 == PAIR_LEN {
                     Offset::Known {
                         dc: offset_of_sums(first, second, o.cfo_phase, fx, &table),
@@ -626,6 +687,24 @@ pub fn run_handoff(
                     cfo_phase: o.cfo_phase,
                     packet: o.packet,
                 });
+                // Every chain turned by chain 0's phase of this word.
+                let rest: Vec<IQ> = m
+                    .other_dc
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &dc_k)| {
+                        let (re, im) = others[k][o.fetched];
+                        let mut phase = o.phase;
+                        turn(
+                            remove_dc((re, im), dc_k),
+                            &mut phase,
+                            o.cfo_phase,
+                            Y_BITS,
+                            fx,
+                            &table,
+                        )
+                    })
+                    .collect();
                 let z = turn(
                     remove_dc(v, dc),
                     &mut o.phase,
@@ -649,7 +728,7 @@ pub fn run_handoff(
                     });
                 }
                 m.flight
-                    .push_back((c + through, HandoffBeat::Sample { z, first }));
+                    .push_back((c + through, HandoffBeat::Sample { z, first }, rest));
                 o.fetched += 1;
             }
             _ => {}
@@ -687,6 +766,7 @@ pub fn run_handoff(
                 }
                 m.opened = m.opened.wrapping_add(1);
                 m.fft = Some(a.fft_start);
+                m.other_sums.fill(((0, 0), (0, 0)));
                 let hold_end = packet_end(a.fft_start, MAX_DATA_SYMBOLS, backoff);
                 m.open = Some(Open {
                     packet: m.opened,

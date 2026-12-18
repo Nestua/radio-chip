@@ -20,6 +20,12 @@ use radio_phy::rx_front_fixed::{
     HandoffLinkBeat, HandoffStart, RxHandoffFixed, SignalVerdict, ADC_FULL_SCALE, IQ,
 };
 
+use radio_phy::rx_data::{DataTiming, RxDataSchedule};
+use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
+use radio_phy::rx_handoff::{run_handoff, run_handoff_link, HandoffReader, HandoffTiming};
+use radio_phy::rx_ofdm::RxOfdmConfig;
+use radio_phy::rx_ofdm_fixed::{clock_ratio, FixedOfdmConfig};
+
 type C = (f64, f64);
 
 const FS: f64 = 20e6;
@@ -262,5 +268,161 @@ fn the_control_is_chain_0s_alone() {
     for other in [noise, rail, base[0].clone()] {
         let adc = vec![base[0].clone(), other.clone(), other];
         assert_eq!(control(&run_link(&adc, room, 4)), alone);
+    }
+}
+
+/// Records every link beat a reader takes and passes it on.
+struct Recorder<'a> {
+    inner: &'a mut RxDataSchedule,
+    beats: Vec<(usize, HandoffBeat, Vec<IQ>)>,
+    ready: std::collections::BTreeSet<usize>,
+    strobes: std::collections::BTreeMap<usize, (u8, Option<SignalVerdict>)>,
+}
+
+impl HandoffReader for Recorder<'_> {
+    fn ready(&mut self, clock: usize) -> bool {
+        let r = self.inner.ready(clock);
+        if r {
+            self.ready.insert(clock);
+        }
+        r
+    }
+    fn link_beat(&mut self, clock: usize, beat: &HandoffBeat, others: &[IQ]) {
+        self.beats.push((clock, *beat, others.to_vec()));
+        self.inner.link_beat(clock, beat, others);
+    }
+    fn verdict(&mut self, clock: usize) -> Option<(u8, Option<SignalVerdict>)> {
+        let v = self.inner.verdict(clock);
+        if let Some(v) = v {
+            self.strobes.insert(clock, v);
+        }
+        v
+    }
+}
+
+/// A reader answering as a recorded one did, cycle for cycle.
+struct Replay {
+    ready: std::collections::BTreeSet<usize>,
+    strobes: std::collections::BTreeMap<usize, (u8, Option<SignalVerdict>)>,
+}
+
+impl HandoffReader for Replay {
+    fn ready(&mut self, clock: usize) -> bool {
+        self.ready.contains(&clock)
+    }
+    fn verdict(&mut self, clock: usize) -> Option<(u8, Option<SignalVerdict>)> {
+        self.strobes.get(&clock).copied()
+    }
+}
+
+/// The closed loop over a link (`run_handoff_link` with `RxDataSchedule::new_link` as its
+/// reader, gate 3's reference): its cycles are `run_handoff`'s on chain 0 alone, and every
+/// sample beat carries what `push_link` hands on for the other chains, beat for beat, given the
+/// same room and the same verdicts.
+#[test]
+fn the_closed_loop_over_a_link_carries_push_links_samples() {
+    let ratio = clock_ratio(FS, CARRIER);
+    let cfg = RxConfig::new(FS);
+    let fx = FixedRxConfig::default();
+    let pace = HandoffConfig::default();
+    let t = HandoffTiming::default();
+    let idle = |n: usize| usize::from(n % 5 == 4) + 2 * usize::from(n % 13 == 12);
+    // The maps: T of 2, 2 and 4 (the data path takes T ≤ 6; docs/gates/rx_data.md).
+    let maps: [&[usize]; 3] = [&[0, 1], &[0, 0, 1, 1], &[0, 1, 2, 3, 0, 1, 2, 3]];
+    for (map, seed) in maps.into_iter().zip(71u64..) {
+        let chains = map.len();
+        let adc = scene(
+            chains,
+            18.0,
+            &[(Rate::R12, 60), (Rate::R36, 200), (Rate::R6, 30)],
+            400,
+            300,
+            12.0,
+            seed,
+        );
+        let others: Vec<&[(i16, i16)]> = adc[1..].iter().map(Vec::as_slice).collect();
+        let mut s = RxDataSchedule::new_link(
+            RxOfdmConfig::default(),
+            FixedOfdmConfig::default(),
+            pace,
+            ratio,
+            DataTiming::default(),
+            map,
+        )
+        .unwrap();
+        let mut rec = Recorder {
+            inner: &mut s,
+            beats: Vec::new(),
+            ready: Default::default(),
+            strobes: Default::default(),
+        };
+        let run =
+            run_handoff_link(&adc[0], &others, &cfg, &fx, &pace, &t, &idle, &mut rec).unwrap();
+        let (beats, ready, strobes) = (rec.beats, rec.ready, rec.strobes);
+        assert!(
+            s.violations().is_empty(),
+            "{chains} chains: {:?}",
+            s.violations()
+        );
+        let decoded = s
+            .events()
+            .iter()
+            .filter(|e| matches!(e.1, RxDataEvent::End(RxDataEnd::Decoded)))
+            .count();
+        assert_eq!(decoded, 3, "{chains} chains: every frame decoded");
+
+        // Chain 0 alone, the reader answering as the link's did: the same cycles and beats.
+        let mut one = Replay { ready, strobes };
+        let alone = run_handoff(&adc[0], &cfg, &fx, &pace, &t, &idle, &mut one).unwrap();
+        assert_eq!(
+            alone.beats, run.beats,
+            "{chains} chains: chain 0's beats and cycles"
+        );
+        assert_eq!(alone.hold, run.hold);
+        let link: Vec<(usize, HandoffBeat)> = beats.iter().map(|b| (b.0, b.1)).collect();
+        assert_eq!(link, run.beats);
+
+        // push_link with the run's room and verdicts, free pace (the clocks set the pace).
+        let free = HandoffConfig {
+            rate: usize::MAX,
+            ..pace
+        };
+        let mut m = RxHandoffFixed::new_link(cfg.clone(), fx, free, chains);
+        let mut want: Vec<Vec<IQ>> = Vec::new();
+        let mut v = 0;
+        for n in 0..adc[0].len() {
+            while let Some(st) = run.verdicts.get(v).filter(|st| st.before <= n) {
+                m.signal(st.packet, st.verdict);
+                v += 1;
+            }
+            let xs: Vec<(i16, i16)> = adc.iter().map(|c| c[n]).collect();
+            for b in m.push_link(&xs, run.room[n]).beats {
+                if let HandoffLinkBeat::Sample { z, .. } = b {
+                    want.push(z);
+                }
+            }
+        }
+        let got: Vec<Vec<IQ>> = beats
+            .iter()
+            .filter_map(|(_, b, o)| match b {
+                HandoffBeat::Sample { z, .. } => {
+                    assert_eq!(o.len(), chains - 1);
+                    Some(std::iter::once(*z).chain(o.iter().copied()).collect())
+                }
+                HandoffBeat::End(_) => {
+                    assert!(o.is_empty());
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            got.len() > 1000,
+            "{chains} chains: {} sample beats",
+            got.len()
+        );
+        assert_eq!(got.len(), want.len(), "{chains} chains: sample beats");
+        for (k, (g, w)) in got.iter().zip(&want).enumerate() {
+            assert_eq!(g, w, "{chains} chains, sample beat {k}");
+        }
     }
 }
