@@ -84,6 +84,44 @@ pub(crate) fn adc(
     Ok(to_adc(&x, gain))
 }
 
+/// [`adc`] received on `chains` antennas (R0-17): one transmission and one clock (the
+/// offset `ppm` common), chain c with a gain of 1 − 0.05c at an angle of 1.1c rad, its own
+/// noise at `snr` and its own DC of (−20 − 2c) dBFS; chain 0 is `adc`'s scene at that gain.
+pub(crate) fn adc_link(
+    rate: Rate,
+    octets: usize,
+    snr: f64,
+    ppm: f64,
+    seed: u64,
+    chains: usize,
+) -> io::Result<Vec<Vec<(i16, i16)>>> {
+    let mut rng = Rng::new(seed);
+    let psdu: Vec<u8> = (0..octets).map(|_| (rng.next_u64() & 0xff) as u8).collect();
+    let f = frame(&psdu, rate, 1 + (rng.next_u64() % 127) as u8)?;
+    let p = mean_power(&f);
+    let mut x = vec![(0.0, 0.0); 400];
+    x.extend_from_slice(&f);
+    x.extend(vec![(0.0, 0.0); 600]);
+    let x = if ppm == 0.0 { x } else { resample(&x, ppm) };
+    let x = frequency_offset(&x, ppm * 1e-6 * CARRIER_HZ, FS, 2.0 * PI * rng.uniform());
+    let gain = f64::from(ADC_FULL_SCALE) * 10f64.powf(-15.0 / 20.0) / p.sqrt();
+    Ok((0..chains)
+        .map(|c| {
+            let (a, th) = (1.0 - 0.05 * c as f64, 1.1 * c as f64);
+            let (gr, gi) = (a * th.cos(), a * th.sin());
+            let y: Vec<(f64, f64)> = x
+                .iter()
+                .map(|v| (v.0 * gr - v.1 * gi, v.0 * gi + v.1 * gr))
+                .collect();
+            let y = awgn(&y, snr, p * a * a, &mut rng);
+            let dc = 10f64.powf((-20.0 - 2.0 * c as f64) / 20.0) / gain * f64::from(ADC_FULL_SCALE);
+            let (dr, di) = ((0.7 * c as f64).cos(), (0.7 * c as f64).sin());
+            let y: Vec<(f64, f64)> = y.iter().map(|v| (v.0 - dr * dc, v.1 + di * dc)).collect();
+            to_adc(&y, gain)
+        })
+        .collect())
+}
+
 /// A frame sent with a seed of 0 (SERVICE and the PSDU clear: the receiver finds no seed),
 /// after 400 samples of silence, at −15 dBFS and 30 dB, through the ADC.
 pub(crate) fn adc_seed_zero(rate: Rate, octets: usize, seed: u64) -> io::Result<Vec<(i16, i16)>> {
