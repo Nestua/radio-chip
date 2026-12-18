@@ -426,3 +426,98 @@ fn the_closed_loop_over_a_link_carries_push_links_samples() {
         }
     }
 }
+
+/// Frames decoded right (Decoded, every octet the PSDU's) by the closed loop over the first
+/// `chains` chains of `trials` scenes of one 6 Mb/s frame of 60 octets at `snr_db`.
+fn link_frames_right(chains: usize, snr_db: f64, trials: u64) -> (usize, usize) {
+    let ratio = clock_ratio(FS, CARRIER);
+    let cfg = RxConfig::new(FS);
+    let fx = FixedRxConfig::default();
+    let pace = HandoffConfig::default();
+    let t = HandoffTiming::default();
+    let idle = |_: usize| 0;
+    let (mut right, mut acquired) = (0, 0);
+    for seed in 0..trials {
+        let seed = 0x9e00 + seed;
+        let adc = scene(8, snr_db, &[(Rate::R6, 60)], 500, 400, 10.0, seed);
+        let mut rng = Rng::new(seed);
+        let psdu: Vec<u8> = (0..60).map(|_| (rng.next_u64() & 0xff) as u8).collect();
+        let map: Vec<usize> = (0..chains).map(|c| c % 2).collect();
+        let others: Vec<&[(i16, i16)]> = adc[1..chains].iter().map(Vec::as_slice).collect();
+        let mut s = if chains == 1 {
+            RxDataSchedule::new(
+                RxOfdmConfig::default(),
+                FixedOfdmConfig::default(),
+                pace,
+                ratio,
+                DataTiming::default(),
+            )
+        } else {
+            RxDataSchedule::new_link(
+                RxOfdmConfig::default(),
+                FixedOfdmConfig::default(),
+                pace,
+                ratio,
+                DataTiming::default(),
+                &map,
+            )
+        }
+        .unwrap();
+        let run = run_handoff_link(&adc[0], &others, &cfg, &fx, &pace, &t, &idle, &mut s).unwrap();
+        acquired += usize::from(run.acquired.iter().any(Option::is_some));
+        assert!(s.violations().is_empty());
+        let octets: Vec<u8> = s
+            .events()
+            .iter()
+            .filter_map(|e| match e.1 {
+                RxDataEvent::Octet { octet, .. } => Some(octet),
+                _ => None,
+            })
+            .collect();
+        let decoded = s
+            .events()
+            .iter()
+            .any(|e| matches!(e.1, RxDataEvent::End(RxDataEnd::Decoded)));
+        right += usize::from(decoded && octets == psdu);
+    }
+    (right, acquired)
+}
+
+#[test]
+#[ignore = "measurement: prints the closed loop's frames right over 1, 2, 4, 8 chains"]
+fn measure_link_frames_right() {
+    for snr in [-2.0, 0.0, 2.0, 4.0] {
+        let r: Vec<(usize, usize)> = [1, 2, 4, 8]
+            .iter()
+            .map(|&n| link_frames_right(n, snr, 40))
+            .collect();
+        println!("snr {snr:5.1} dB: (right, acquired) of 40 over 1, 2, 4, 8 chains: {r:?}");
+    }
+}
+
+/// The G0's gate 1, third clause: over a link the closed loop decodes at least what chain 0
+/// alone does, and more where chain 0 alone fails (MRC's gain behind one acquisition). At
+/// 0 dB: no fewer frames right with each doubling of the chains, at least 20 more of 40 on
+/// four chains than on one, and from four chains on every frame chain 0 acquires is right
+/// (the acquisition, chain 0's alone, is then the limit: Q12's cost, Q17).
+#[test]
+fn over_a_link_the_closed_loop_decodes_at_least_chain_0s_frames() {
+    for snr in [0.0, 2.0] {
+        let r: Vec<(usize, usize)> = [1, 2, 4, 8]
+            .iter()
+            .map(|&n| link_frames_right(n, snr, 40))
+            .collect();
+        for w in r.windows(2) {
+            assert!(w[1].0 >= w[0].0, "{snr} dB: {r:?}");
+        }
+        assert!(
+            r.iter().all(|x| x.1 == r[0].1),
+            "{snr} dB: one acquisition for all: {r:?}"
+        );
+        assert_eq!(r[2].0, r[2].1, "{snr} dB, 4 chains: {r:?}");
+        assert_eq!(r[3].0, r[3].1, "{snr} dB, 8 chains: {r:?}");
+        if snr == 0.0 {
+            assert!(r[2].0 >= r[0].0 + 20, "{snr} dB: {r:?}");
+        }
+    }
+}
