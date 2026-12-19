@@ -3365,3 +3365,50 @@ macro), 160 MHz, 40 % utilisation.
 - The arithmetic and the gates do not change.
 
 **Not shown.** Timing of the slices (not read, see above); one seed; the typical corner only.
+
+## 2026-12-19 · R0-14 (a): the Tiny Tapeout harness, first two blocks, G3 through the pins
+
+**What.** `hw/asic/tt/tt_probe.sv` puts the scrambler and the convolutional encoder behind the
+shuttle tile's pins: 8 inputs, 8 outputs, 8 bidirectional pins with their enables, `ena`,
+`clk` and `rst_n`.
+- **Inputs.** `ui_in[1:0]` selects the block. `ui_in[2]`, `[3]` and `[4]` are `in_valid`,
+  `in_bit`, and load/clear. `uio_in[6:0]` is the scrambler's seed; the bidirectional pins are
+  inputs only.
+- **Outputs.** `uo_out[0]` is `out_valid`; `uo_out[1]` and `[2]` are the data bits.
+- **Pin registers.** Every pin is registered once before the blocks. The latency is two
+  cycles, pin to pin.
+- **The selector.** The output selector follows the select that went in with the outputs'
+  inputs, a cycle late. A change of block on the pins therefore never shows one block's last
+  bit as the other's.
+- **Not here yet.** The submission top, named by the shuttle's rule, is a wrapper added with
+  (b). The remaining pins are reserved for the blocks R0-14 lists next (CORDIC, `round_sat`,
+  Viterbi) and the ring oscillators.
+
+**The gate.** `make -C hw tt_probe` (`hw/tb/tb_tt_probe.cpp`) drives the committed vectors
+through the pins only, as (c) will drive a returned chip.
+- The inputs are `scrambler.txt` (127 seeds × 256 bits) and `conv_encoder.txt` (65 lines).
+- The session also changes block back to back with a bit in flight (scrambler → encoder →
+  scrambler), and runs a select of no block with every other pin high.
+- Checked on every step: `out_valid` (low wherever no bit is due), the data bits, the
+  reserved outputs (low) and the bidirectional pins (never driven).
+- Result: 127 + 65 vectors, 68 858 bits, 51 344 steps, **0 mismatches**.
+- `verilator -Wall` lint is clean (`tt_probe` is in `BLOCKS`).
+
+**The test tested.** Each mutant was restored with `cp` + `touch`.
+
+| Mutant | Mismatches |
+|---|---|
+| encoder's A and B swapped on the pins | 8 841 |
+| seed pins rotated | 16 256 |
+| encoder's clear not wired | 266 |
+| scrambler's bit also on `uo_out[2]` | 16 208 |
+| selector on the undelayed select | 2 |
+
+The undelayed select first survived, at 0 mismatches. The session then always idled before
+changing block, so the back-to-back changes were added; the 2 are exactly those two changes.
+
+**Not shown.** No area or timing: the open flow runs on the build server, which has not
+accepted SSH since 2026-12-19. The harness's flops (8 + 7 + 2) and the two blocks are a few
+hundred cells, which should fit one tile (0.016 mm²); that is to be measured. No ring
+oscillator yet: a combinational loop needs the flow's and the lint's waivers, which is its
+own entry.

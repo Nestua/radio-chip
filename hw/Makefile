@@ -20,8 +20,9 @@ VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y la
 # Vectors with no block of their own name: the CORDIC's, replayed by `cordic_iter` and
 # `cordic_arb` (the pipelined block they were made for went with ADR 0012).
 VEC_ONLY  := cordic
-# `handoff_forced` holds the hand-off to itself.
-BLOCKS    := ram sumge det_ge narrow cordic_arb cordic_iter handoff_forced $(VEC_BLOCKS)
+# `handoff_forced` holds the hand-off to itself. `tt_probe` is the silicon probe's Tiny Tapeout
+# harness (R0-14), replaying the scrambler's and the encoder's vectors through its pins.
+BLOCKS    := ram sumge det_ge narrow cordic_arb cordic_iter handoff_forced tt_probe $(VEC_BLOCKS)
 # Generated SystemVerilog (rvec).
 GEN_RTL   := rtl/gen/rx_front_rom_pkg.sv
 GEN_FFT   := rtl/gen/fft64_rom_pkg.sv
@@ -40,6 +41,7 @@ TOP_det_y     := det_a
 TOP_narrow    := narrow_bank
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
+TOP_tt_probe  := tt_probe
 TOP_viterbi   := viterbi
 TOP_fft64     := fft64
 TOP_rx_channel := channel_chain
@@ -78,6 +80,7 @@ SRC_det_y     := $(SRC_det_ge)
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
+SRC_tt_probe  := rtl/scrambler.sv rtl/conv_encoder.sv asic/tt/tt_probe.sv
 SRC_viterbi   := rtl/viterbi.sv
 SRC_fft64     := $(GEN_FFT) $(ALONE) rtl/fft64.sv
 SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv tb/channel_chain.sv
@@ -187,6 +190,14 @@ conv_encoder: vectors/conv_encoder.txt
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/conv_encoder --top-module conv_encoder \
 		$(SRC_conv_encoder) tb/tb_conv_encoder.cpp -o sim_conv_encoder
 	./obj_dir/conv_encoder/sim_conv_encoder vectors/conv_encoder.txt
+
+# The Tiny Tapeout harness (asic/tt/tt_probe.sv, R0-14 (a)): both blocks' vectors through the
+# tile's pins only, as R0-14 (c) will drive a returned chip; two cycles pin to pin.
+tt_probe: vectors/scrambler.txt vectors/conv_encoder.txt
+	rm -rf obj_dir/tt_probe && mkdir -p obj_dir/tt_probe
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/tt_probe --top-module tt_probe \
+		$(SRC_tt_probe) tb/tb_tt_probe.cpp -o sim_tt_probe
+	./obj_dir/tt_probe/sim_tt_probe vectors/scrambler.txt vectors/conv_encoder.txt
 
 # The FFT, R2SDF: every bin of every window against fft64_window_fixed, gaps, chains, skids,
 # drops; the last bin's cycle.
