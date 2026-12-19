@@ -129,7 +129,7 @@ SRC_rx_data_n := $(SRC_rx_data)
 SRC_rx_top    := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv $(filter-out $(SRC_front),$(SRC_rx_data)) rtl/rx_top.sv
 SRC_rx_top_n  := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv $(filter-out $(SRC_front),$(SRC_rx_data_n)) rtl/rx_top_n.sv
 
-.PHONY: all lint vectors clean $(BLOCKS)
+.PHONY: all lint vectors clean tt_probe_gl $(BLOCKS)
 
 all: lint $(BLOCKS)
 
@@ -199,6 +199,18 @@ tt_probe: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt vect
 		$(SRC_tt_probe) tb/tb_tt_probe.cpp -o sim_tt_probe
 	./obj_dir/tt_probe/sim_tt_probe vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt \
 		vectors/round_sat.txt
+
+# The same gate on the harness's routed netlist (R0-14 (a): "the RTL's own G3 vectors through
+# the gate-level netlist"). Not in BLOCKS: the netlist comes from the open flow on the build
+# server (tools/syn/ihp_sg13g2/gl_netlist.sh), not from this tree. Zero-delay; lint off for the
+# generated netlist only. Usage: make -C hw tt_probe_gl GL=/path/to/tt_probe_gl.v
+tt_probe_gl: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt vectors/round_sat.txt
+	@test -n "$(GL)" || { echo "give GL=<path to tt_probe_gl.v>"; exit 2; }
+	rm -rf obj_dir/tt_probe_gl && mkdir -p obj_dir/tt_probe_gl
+	$(VERILATOR) --cc --exe --build -Wno-fatal -Wno-lint -Wno-style --x-assign unique --x-initial unique \
+		--Mdir obj_dir/tt_probe_gl --top-module tt_probe $(GL) tb/tb_tt_probe.cpp -o sim_tt_probe_gl
+	./obj_dir/tt_probe_gl/sim_tt_probe_gl vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt \
+		vectors/round_sat.txt +verilator+rand+reset+2
 
 # The FFT, R2SDF: every bin of every window against fft64_window_fixed, gaps, chains, skids,
 # drops; the last bin's cycle.

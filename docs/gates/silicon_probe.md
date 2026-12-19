@@ -3520,3 +3520,88 @@ G1, G2 and G3 for a block the radio does not use. That is not worth a probe tile
   the same rate, probably two to four tiles: to be measured.
 - The ring oscillators. Both need the build server, which has not accepted SSH since
   2026-12-19.
+
+## 2026-12-19 · `rx_handoff_n` at 1 and 2 chains: timing (closes the area entry's "not shown")
+
+The area entry of 2026-12-18 left the slices' timing unread: the build server stopped
+accepting SSH. Its firewall allows SSH from a list of addresses only, and this machine had
+moved off them. The runs had finished meanwhile. Re-timed with `corner.sh` from keep copies
+(`asic-hn1-keep`, `asic-hn2-keep`; symlinked as `asic-hn{1,2}_rx_all-keep`, the name the
+script reads). Same source and set-up as the area entry: 160 MHz, macros from HL1, one seed.
+
+| Run | Setup, typical | Hold, typical | Setup, fast | Hold, fast |
+|---|---|---|---|---|
+| `hn1` (1 chain) | +0.78 ns | **−0.03 ns** | +2.67 ns | −0.00 ns |
+| `hn2` (2 chains) | +0.53 ns | +0.04 ns | +2.51 ns | +0.04 ns |
+
+- **Setup closes** at both chain counts, with 0.5 to 0.8 ns at the typical corner.
+- **Hold misses by 0.03 ns at one chain.** The path runs from the read pointer (`rd_ptr[4]`)
+  into the history macro's address pins (`u_hist.g_macro512.u_m`); arrival 0.93 ns, required
+  0.97 ns. It is the same kind of path as `rq2`'s worst hold in the whole receiver (+0.02 ns,
+  into the decision's history macro): the macros' hold requirement on their address pins, which
+  the flow's hold repair barely meets. In the whole receiver both placements met it (rq1/rq2
+  entry). Nothing is changed for a block run alone at one seed; it is a point to watch when
+  the product's flow signs off hold at real corners.
+- `hn8` was stopped after placement (area only). Its logs and reports are kept in
+  `asic-hn8-keep`. The three working directories were removed after the keeps; `/data` has
+  49 GB free.
+
+## 2026-12-19 · R0-14 (a): the Tiny Tapeout harness through the open flow, and its routed netlist through the G3 vectors
+
+**The run.** `tt_probe` (the scrambler, the encoder, the CORDIC and `round_sat` behind the
+tile's pins, entries above) went through the same flow, image and platform as this journal's
+other runs.
+- Clock: 20 ns (50 MHz). The shuttle's clock is a few to a few tens of MHz, so 160 MHz is not
+  the question here.
+- No macros; 40 % utilisation; one seed.
+- Source: main at 9d67398, `src-tt1`. Script: `tools/syn/ihp_sg13g2/tt_probe_flow.sh`.
+- Run `asic-tt1`, kept as `asic-tt1-keep` (13 MB).
+
+| | |
+|---|---|
+| Cells after synthesis | 3 623 (0.049 mm²), 253 flip-flops |
+| Design area, placed | 0.048 mm² (core 0.12 mm² at 40 %) |
+| Setup / hold, typical | +14.06 / +0.25 ns |
+| Setup / hold, slow (1.08 V, 125 °C) | +11.84 / +0.40 ns |
+| Setup / hold, fast | +14.71 / +0.17 ns |
+| Routing | 0 DRC violations, 0 antenna violations |
+| Power (flow's estimate, typical, default activity) | 2.0 mW |
+
+- **Timing.** The worst path is from a pin into the CORDIC (the 20 % input delay). The worst
+  register path is the CORDIC's input word into its micro-rotation, +14.88 ns: the harness
+  would close near 170 MHz at the typical corner. Timing is not a question for the probe.
+- **Area.** 0.048 mm² of cells is three of the 0.016 mm² tiles this journal has used, before
+  the tile's own utilisation. Two by two tiles is the likely order, to be set with (b) from
+  the shuttle's rules for its tile size on this PDK.
+
+**The netlist through the G3 vectors** (R0-14 (a)'s reference column, "the RTL's own G3
+vectors through the gate-level netlist").
+- **Making the netlist.** `tools/syn/ihp_sg13g2/gl_netlist.sh tt1 tt_probe` writes the routed
+  netlist from `6_final.odb` with OpenROAD. Yosys then gives the standard cells functional
+  models from the typical Liberty, flattens the netlist and writes plain gates.
+  - Cells whose Liberty has no function are skipped; the clock-gating latch `sg13g2_lgcp_1` is
+    the one that stopped the first try.
+  - `hierarchy -check` would refuse a netlist that used a skipped cell. This one uses none.
+- **The gate.** `make -C hw tt_probe_gl GL=<netlist>` runs the same testbench and vectors as
+  `make -C hw tt_probe`, with random initial register values.
+- **Result:** 127 + 65 + 6 196 + 4 096 vectors, 692 282 bits, 323 362 steps, **0 mismatches**.
+- **Scope.** Zero delay: the check is the netlist's function after synthesis, placement, clock
+  tree, repair and routing; timing is the table's. The target is outside `BLOCKS`, because CI
+  has no flow to make the netlist.
+
+**The test tested.** Mutants of the netlist file, each built from a copy:
+
+| Mutant | Mismatches |
+|---|---|
+| `uo_out[0]` and `[1]` exchanged | 46 030 |
+| AND turned OR at netlist line 9 747 | 7 441 |
+| … at line 11 534 | 244 |
+| … at line 13 243 | 810 |
+| … at line 14 778 | 210 |
+| … at line 16 406 | 7 710 |
+
+The five gate mutants are at evenly spaced places among the netlist's 3 237 AND assignments:
+1/10, 3/10, 5/10, 7/10 and 9/10 of the way through the list.
+
+**Left for R0-14 (a).** The ring oscillators (ADR 0014, proposed, waits for the founder).
+**(b)**, the submission, is a risk point: the founder's decision, after an independent review.
