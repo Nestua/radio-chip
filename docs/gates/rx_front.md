@@ -6905,3 +6905,71 @@ sign-tap B useless. Where in between does B stop losing? That sets B's cost.
 
 **Nothing is changed.** The detector's taps stay as the model has them. Choosing 2 or 3 bits
 goes with Q22.
+
+## 2026-12-19 · R0-08c · a threshold that follows the noise: m̄ + k·σ holds the budget behind narrower filters, the mean alone does not
+
+**Question.** The backlog's "adaptive threshold from the noise floor". Detector A's metric
+is normalised by power, so the noise's *level* does not move it. Its *colour* does: behind
+a channel filter narrower than the ±8.3 MHz the threshold was set on, neighbouring samples
+correlate, the idle metric rises, and the events grow (`tailbw`: ×5 at ±7.5 MHz). Can a
+threshold computed from the idle metric hold the 1 FA/s budget whatever the filter?
+
+**Method** (`rxfront adapt 400`, build server, 408 M noise samples per filter, 4 008
+frames a point).
+- **Filters:** the tool's 65-tap low-pass at ±8.3, 7.5, 6.5 and 5 MHz.
+- **The rule:** the shipped one, L 48, run 8, 2 dB rise.
+- **Phase 1, per filter:**
+  - the idle metric's mean m̄ and standard deviation σ over all samples;
+  - the lowest θ on a 0.005 grid within 2.5·10⁻⁸ events a sample (1 FA/s with the margin
+    of 2).
+- **Two adaptive rules,** both reading 0.425 at ±8.3 MHz:
+  - the mean shift, θ = 0.425 + (m̄ − m̄₀);
+  - θ = m̄ + k·σ, with k = (0.425 − m̄₀)/σ₀ = 3.98.
+  - m̄ and σ are taken as known: long averages. The hardware's estimator is not modelled.
+- **Phase 2:** the frame and white noise both go through the filter. The SNR is the one
+  before the filter, so a narrower filter also removes noise.
+
+**Phase 1.** The rate is in events a sample; the budget with the margin is 2.5·10⁻⁸, 1 FA/s
+is 5·10⁻⁸.
+
+| Filter | m̄ | σ | θ needed | rate at 0.425 | mean shift: θ, rate | m̄ + kσ: θ, rate |
+|---|---|---|---|---|---|---|
+| ±8.3 MHz | 0.1395 | 0.0718 | 0.425 | 2.2·10⁻⁸ | 0.425, 2.2·10⁻⁸ | 0.425, 2.2·10⁻⁸ |
+| ±7.5 MHz | 0.1469 | 0.0756 | 0.465 | 9.6·10⁻⁸ (×4) | 0.432, 6.4·10⁻⁸ | 0.447, 3.9·10⁻⁸ |
+| ±6.5 MHz | 0.1570 | 0.0805 | 0.495 | 4.1·10⁻⁷ (×16) | 0.443, 1.9·10⁻⁷ | 0.477, 3.7·10⁻⁸ |
+| ±5 MHz | 0.1791 | 0.0913 | 0.585 | 6.3·10⁻⁶ (×250) | 0.465, 2.0·10⁻⁶ | 0.542, 1.0·10⁻⁷ |
+
+**Phase 2** (Pd within 80 samples of the STF start):
+
+| Filter | SNR | θ 0.425 | mean shift | m̄ + kσ | the filter's own θ |
+|---|---|---|---|---|---|
+| ±8.3 MHz | 0 dB | 0.945 | 0.945 | 0.945 | 0.945 |
+| ±7.5 MHz | 0 dB | 0.922 | 0.912 | 0.887 | 0.845 |
+| ±6.5 MHz | 0 dB | 0.923 | 0.900 | 0.830 | 0.773 |
+| ±6.5 MHz | 2 dB | 0.9995 | 0.999 | 0.996 | 0.993 |
+| ±5 MHz | 0 dB | 0.817 | 0.729 | 0.468 | 0.309 |
+| ±5 MHz | 2 dB | 0.993 | 0.980 | 0.886 | 0.779 |
+
+At 4 dB every rule finds ≥ 0.99 behind every filter.
+
+**Reading.**
+- **The mean alone does not follow the tail.** A narrower filter raises the idle metric's
+  mean by 0.007 to 0.04. The θ the budget needs rises by 0.04 to 0.16, 4 to 4.5 times as
+  much. The mean shift leaves ×2.6 to ×80 the budget.
+- **m̄ + k·σ follows it.** One k, set at ±8.3 MHz, keeps the rate within 1 FA/s at ±7.5
+  and ±6.5 MHz (×1.5 the budget with the margin, inside the margin). At ±5 MHz it is
+  ×4, i.e. 2 FA/s. Its θ stays below each filter's own (0.447 against 0.465, 0.542 against
+  0.585): it spends the margin, not Pd.
+- **What it costs in Pd** is what the filter costs, not the rule. At 2 dB every rule stays
+  ≥ 0.996 down to ±6.5 MHz. Below that the filter itself cuts the STF's outer tones (they
+  reach ±8.1 MHz): at ±5 MHz even the threshold held at 0.425 loses Pd.
+- **When it matters.**
+  - The design's filter is ±8.3 MHz, and today's θ is set for it.
+  - Adaptation matters only if the analog filter differs: another RFIC, or a filter set
+    narrower for adjacent-channel rejection. Or if the noise is not white: interference,
+    open question 4, not measured here.
+  - For a known filter, a θ per filter setting, chosen at calibration (this table's "θ
+    needed"), does the same with no estimator. That needs only the settable θ of Q18.
+- **The hardware it would take.** Online tracking needs running means of m and m² over the
+  idle metric, frozen during packets, and a square root or a σ² comparison. A small block,
+  but a change to the detector's rule: a PHY architecture point (Q23). Nothing is changed.
