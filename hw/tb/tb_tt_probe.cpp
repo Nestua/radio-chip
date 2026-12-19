@@ -21,9 +21,14 @@ struct Step {
     bool due = false;        // an output bit is due for this step
     int b1 = 0, b2 = -1;     // uo_out[1], and uo_out[2] (-1: not checked)
     std::string where;
+    int want = -1;           // if ≥ 0: the whole of uo_out, exactly (the CORDIC's views)
 };
 
 constexpr uint8_t VALID = 1u << 2, BIT = 1u << 3, CTL = 1u << 4;
+// The CORDIC (select 2): its two 35-bit inputs shifted in a byte at a time, its angle read a
+// byte at a time through the views on ui_in[6:5].
+constexpr uint8_t SEL_CORDIC = 2, VIEW_LO = 1u << 5, VIEW_HI = 2u << 5;
+constexpr int CORDIC_IN = 35, CORDIC_BYTES = 9, CORDIC_WAIT = 20;
 
 void tick(Vtt_probe& dut) {
     dut.clk = 0;
@@ -59,11 +64,13 @@ bool read_lines(const char* path, std::vector<std::vector<std::string>>& out, si
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     if (argc < 3) {
-        std::cerr << "usage: sim_tt_probe <scrambler.txt> <conv_encoder.txt>\n";
+        std::cerr << "usage: sim_tt_probe <scrambler.txt> <conv_encoder.txt> <cordic.txt>\n";
         return 2;
     }
-    std::vector<std::vector<std::string>> scr, conv;
-    if (!read_lines(argv[1], scr, 3) || !read_lines(argv[2], conv, 3)) return 2;
+    std::vector<std::vector<std::string>> scr, conv, cor;
+    if (argc < 4 || !read_lines(argv[1], scr, 3) || !read_lines(argv[2], conv, 3) ||
+        !read_lines(argv[3], cor, 3))
+        return 2;
 
     // The whole session as pin steps: each block's vectors, an idle step between lines, and
     // two between blocks (the block select changes on the pins with nothing in flight).
@@ -122,10 +129,44 @@ int main(int argc, char** argv) {
     }
     scr_line(scr[scr.size() > 1 ? 1 : 0], "back to back: scrambler again");
     idle(0, 2);
+    // The CORDIC: per vector, nine bytes shifted in ({re, im}, 35 bits each, most significant
+    // byte first), a start, the status while busy and when done, then the angle's two bytes.
+    long angles = 0;
+    for (size_t k = 0; k < cor.size(); ++k) {
+        const auto& v = cor[k];
+        const __int128 re = std::stoll(v[0]), im = std::stoll(v[1]);
+        const long angle = std::stol(v[2]);
+        const unsigned __int128 mask = (static_cast<unsigned __int128>(1) << CORDIC_IN) - 1;
+        const unsigned __int128 word =
+            ((static_cast<unsigned __int128>(re) & mask) << CORDIC_IN) |
+            (static_cast<unsigned __int128>(im) & mask);
+        const std::string tag = "cordic " + v[0] + " " + v[1];
+        for (int b = CORDIC_BYTES - 1; b >= 0; --b) {
+            steps.push_back({static_cast<uint8_t>(SEL_CORDIC | CTL),
+                             static_cast<uint8_t>(word >> (8 * b)), false, 0, -1, "shift"});
+        }
+        steps.push_back({static_cast<uint8_t>(SEL_CORDIC | VALID), 0, false, 0, -1, "start"});
+        for (int w = 0; w < CORDIC_WAIT; ++w) {
+            Step s{SEL_CORDIC, 0, false, 0, -1, tag + " wait " + std::to_string(w)};
+            if (w == 0) s.want = 0x02;                 // busy, not done
+            if (w == CORDIC_WAIT - 1) s.want = 0x01;   // done, not busy
+            steps.push_back(s);
+        }
+        const unsigned a = static_cast<unsigned>(angle) & 0xffffu;
+        Step lo{static_cast<uint8_t>(SEL_CORDIC | VIEW_LO), 0, false, 0, -1, tag + " angle lo"};
+        lo.want = static_cast<int>(a & 0xffu);
+        Step hi{static_cast<uint8_t>(SEL_CORDIC | VIEW_HI), 0, false, 0, -1, tag + " angle hi"};
+        hi.want = static_cast<int>(a >> 8);
+        steps.push_back(lo);
+        steps.push_back(hi);
+        bits += 16;
+        ++angles;
+    }
+    idle(0, 2);
     // A select of no block: the outputs stay low whatever the other pins do.
     for (int i = 0; i < 8; ++i) {
-        steps.push_back({static_cast<uint8_t>(2 | VALID | BIT | CTL), 0x7f, false, 0, -1,
-                         "no block"});
+        steps.push_back({static_cast<uint8_t>(3 | VALID | BIT | CTL | VIEW_HI), 0xff, false, 0,
+                         -1, "no block"});
     }
     idle(3, 2);
 
@@ -159,21 +200,28 @@ int main(int argc, char** argv) {
         const int rest = dut.uo_out >> 3;
         // With no bit due a block's data outputs hold their last value: only out_valid and
         // the reserved pins are checked, except under a select of no block (all low).
-        bool bad = valid != (s.due ? 1 : 0) || rest != 0;
-        if (s.due) bad = bad || b1 != s.b1 || b2 != (s.b2 < 0 ? 0 : s.b2);
-        if (s.where == "no block") bad = bad || dut.uo_out != 0;
+        bool bad;
+        if (s.want >= 0) {
+            bad = dut.uo_out != s.want;
+        } else if (s.ui % 4 == SEL_CORDIC) {
+            bad = false;  // the CORDIC's status between the checked steps
+        } else {
+            bad = valid != (s.due ? 1 : 0) || rest != 0;
+            if (s.due) bad = bad || b1 != s.b1 || b2 != (s.b2 < 0 ? 0 : s.b2);
+            if (s.where == "no block") bad = bad || dut.uo_out != 0;
+        }
         if (bad) {
             if (mismatches < 10) {
-                std::fprintf(stderr, "%s: uo_out=%02x want valid=%d b1=%d b2=%d\n",
-                             s.where.c_str(), dut.uo_out, s.due, s.b1, s.b2);
+                std::fprintf(stderr, "%s: uo_out=%02x want valid=%d b1=%d b2=%d uo=%d\n",
+                             s.where.c_str(), dut.uo_out, s.due, s.b1, s.b2, s.want);
             }
             ++mismatches;
         }
         ++checked;
     }
-    std::printf("tt_probe G3: %zu scrambler + %zu encoder vectors, %ld bits, %ld steps, "
-                "%ld mismatches\n",
-                scr.size(), conv.size(), bits, checked, mismatches);
+    std::printf("tt_probe G3: %zu scrambler + %zu encoder vectors, %ld CORDIC angles, %ld bits, "
+                "%ld steps, %ld mismatches\n",
+                scr.size(), conv.size(), angles, bits, checked, mismatches);
     if (bits == 0) {
         std::cerr << "no vectors read — refusing to pass an empty gate\n";
         return 1;

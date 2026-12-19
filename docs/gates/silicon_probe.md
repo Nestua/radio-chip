@@ -3412,3 +3412,40 @@ accepted SSH since 2026-12-19. The harness's flops (8 + 7 + 2) and the two block
 hundred cells, which should fit one tile (0.016 mm²); that is to be measured. No ring
 oscillator yet: a combinational loop needs the flow's and the lint's waivers, which is its
 own entry.
+
+## 2026-12-19 · R0-14 (a): the CORDIC behind the Tiny Tapeout harness, G3 through the pins
+
+**What.** `cordic_iter` is block 2 of `tt_probe`.
+- **Input.** Its two 35-bit inputs arrive through the bidirectional pins a byte at a time.
+  With `ui_in[4]` high, `uio_in` shifts into a 72-bit word, most significant byte first;
+  `{re, im}` is its low 70 bits.
+- **Start.** `ui_in[2]` starts the CORDIC, which takes the word only while it is idle. A start
+  clears `done`.
+- **Result.** The angle is kept in a register until the next start.
+- **Views.** The `uo_out` view is chosen by `ui_in[6:5]`: 0 is the status `{busy, done}`, 1 the
+  angle's low byte, 2 its high byte. Like the block select, the view is delayed to match the
+  outputs.
+- **Other changes.** `uio_in[7]` is now used. Only `ui_in[7]` remains reserved, for `round_sat`
+  and the Viterbi. The no-block select is now 3.
+
+**The gate.** `make -C hw tt_probe` now also replays `cordic.txt`: all 6 196 angles, each with
+nine shift steps, a start and 20 wait steps.
+- On the first wait step the status must be exactly busy-not-done (`02`). On the last it must
+  be done-not-busy (`01`); the CORDIC's 18 clocks fit with two to spare.
+- Each angle is then read as two whole bytes, compared exactly.
+- In all: 127 + 65 + 6 196 vectors, 167 994 bits, 249 618 steps, **0 mismatches**. The first
+  two blocks' checks are unchanged. Lint is clean.
+
+**The test tested.** Each mutant was restored with `cp` + `touch`, and the test was seen to
+fail before the CORDIC was added.
+
+| Mutant | Mismatches |
+|---|---|
+| re and im swapped into the CORDIC | 9 796 |
+| the angle's bytes swapped in the views | 11 102 |
+| `done` never cleared by a start | 6 195 |
+| bytes shifted in least significant first | 11 569 |
+| status bits swapped | 12 392 |
+
+**Not shown.** A start while busy is ignored by design (`start` requires `!busy`); no vector
+exercises it. Area and timing in the flow are still to be read (the server is unreachable).
