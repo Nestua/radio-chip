@@ -518,7 +518,8 @@ test alone: no release, the lock's index, the release's unlock index and a relea
 keeps the gain fail it; "a held sample still decides" does not (the lock it holds is
 quiet) and fails `a_hold_freezes_the_gain_and_its_release_starts_the_search_again`.
 
-**Open.** `AgcRun` keeps every sample's power (only a lock window is needed).
+**Open.** ~~`AgcRun` keeps every sample's power (only a lock window is needed).~~ Done
+2026-12-19 (entry of that date).
 
 
 ## 2026-12-14 · G0 · R0-07d: the drone's air-to-ground channel
@@ -786,3 +787,36 @@ lock* is the tool's ideal hold):
   STF. The hazard item 4 described is closed by ADR 0008's hold and release.
 - What stays open is a weak packet *inside* a strong one's hold (a collision). That is the
   `under` rows' subject, already measured.
+
+## 2026-12-19 · model · R0-07e: `AgcRun` keeps one lock window, and a gate pins the window's ends
+
+**What.** `AgcRun` kept every sample's power after the gain in a `Vec` for the locked state's
+mean, which reads only the last `lock_window` samples. It now keeps a `VecDeque` of exactly
+that window, oldest first. The mean sums the same samples in the same order, so the floating
+point is unchanged. This closes this file's open item of 2026-12-16.
+
+**Same outputs.** `rxagc loop 100`, `dc 30`, `release 200`, `hold 100` and `edge 100` are
+byte-identical before and after (97, 90, 130, 60 and 78 lines).
+
+**The gap this showed.** A window one sample short (63 of 64) passed every test and every
+report above. The mean moves by about 1/64, 0.07 dB, below every threshold the cases reach.
+The old indexing was equally unpinned.
+
+**The new gate.** `the_locked_power_is_the_mean_of_exactly_one_window` in `g1_agc.rs`, worked by
+hand in its comments:
+- A lock at gain 70 on −90 dB (level 0.01, updates at 89 and 153) gets one sample of 2.5 after
+  the gain (power 6.25).
+- At the window's first sample (26), it takes the mean to 0.1075 ≥ 0.1: the gain unlocks at 96
+  and locks again at 123.
+- At the sample before a window (89, with an exit count of 100), it must be gone from the next
+  window at 153: no unlock.
+- The test passes on the old `Vec` code and on the new one.
+
+**Mutations** (restored with `cp` + `touch`):
+
+| Mutant | Result |
+|---|---|
+| window one short | no unlock: fails the new test |
+| window one long | unlock at 188, as worked; fails it and `the_locked_power_waits_for_a_whole_window` |
+
+`cargo test -p radio-phy --test g1_agc`: 21 pass.
