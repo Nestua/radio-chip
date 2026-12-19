@@ -49,8 +49,9 @@ use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
 use radio_phy::rx_front::{
     acquire, acquisitions, autocorrelation_metric, backoff_samples, correct, detect, detections,
-    detector_metric, front, DcBlocker, Detector, RxConfig, AUTOCORR_LEN, AUTOCORR_RUN,
-    AUTOCORR_THRESHOLD,
+    detector_metric, front, matched_filter_metric, matched_filter_taps, short_training_period,
+    DcBlocker, Detector, RxConfig, AUTOCORR_LEN, AUTOCORR_RUN, AUTOCORR_THRESHOLD, MATCHED_PERIODS,
+    MATCHED_RUN,
 };
 use radio_phy::rx_front_fixed::{
     acquire_fixed, acquisitions_fixed, detections_fixed, to_adc, FixedRxConfig, ADC_FULL_SCALE,
@@ -2334,6 +2335,211 @@ fn slot(million: usize) {
     }
 }
 
+/// R0-08c: open question 6 for detector B, and the hybrid A + B, inside the TDMA slot's
+/// window. As `slot`, on its noise, its duties D, its budget (1 FA/s with a margin of 2,
+/// spent on one sample in D) and its seven points with `rise`'s frame seeds; four rules:
+/// A as shipped (L 48, run 8, 2 dB rise), B with sign taps, B with exact taps (both four
+/// periods, run 1, no rise: the matched filter is the shape check), and A ∨ exact B, each
+/// held to half the budget (the union's rate is at most the sum). Phase 1 sets each rule's
+/// θ per D; phase 2 counts, per frame, the first event: within 80 samples of the STF start
+/// (Pd, as `slot`), 80 to 160 after it (late: still in the STF, outside the window the
+/// timing search assumes), or before it (early).
+/// One rule of `slotb`'s phase 1: metric, rise, θ grid, ρ in dB, run.
+type SlotCase<'a> = (&'a [f64], &'a [f64], &'a [f64], f64, usize);
+
+fn slotb(million: usize) {
+    const DUTIES: [f64; 5] = [1.0, 10.0, 100.0, 250.0, 1000.0];
+    const BUDGET: f64 = 5e-8 / 2.0;
+    const L: usize = 48;
+    const RUN: usize = 8;
+    const RHO: f64 = 2.0;
+    // Rules: 0 A, 1 B sign, 2 B exact, 3 A at half, 4 B exact at half.
+    let grids: [Vec<f64>; 2] = [
+        (0..=100).map(|i| 0.20 + 0.005 * i as f64).collect(),
+        (0..=120).map(|i| 0.05 + 0.005 * i as f64).collect(),
+    ];
+    let taps = [matched_filter_taps(), short_training_period()];
+    let cfg = RxConfig::new(FS);
+    let h = lowpass(0.415, 65);
+    let per_thread = million.div_ceil(threads());
+    println!("# rxfront slotb: detector B (sign and exact taps, {MATCHED_PERIODS} periods, run 1) and A ∨ exact B inside the slot's window; A as `slot` (L {L}, run {RUN}, rise {RHO} dB)");
+    println!(
+        "# phase 1: {} threads x {per_thread} M samples of ±8.3 MHz noise (`slot`'s seed per thread); θ = lowest on a 0.005 grid with events/sample <= {BUDGET:.1e}·D, or half that for the two halves of A ∨ B",
+        threads()
+    );
+    let res = par(|t| {
+        let mut rng = Rng::new(0x08c6_0000 + t as u64);
+        let mut c = [
+            vec![0u64; grids[0].len()],
+            vec![0u64; grids[1].len()],
+            vec![0u64; grids[1].len()],
+        ];
+        let mut n = 0u64;
+        for _ in 0..per_thread {
+            let x = fir(&noise(1_000_000, &mut rng), &h);
+            let y = front(&x, &cfg);
+            n += (y.len() - 400) as u64;
+            let e = energy_rise_db(&y, 64, 16, 128);
+            let none = vec![f64::INFINITY; y.len()];
+            let ma = autocorrelation_metric(&y, L);
+            let mb = taps.map(|q| matched_filter_metric(&y, &q));
+            let cases: [SlotCase; 3] = [
+                (&ma, &e, &grids[0], RHO, RUN),
+                (&mb[0], &none, &grids[1], f64::NEG_INFINITY, MATCHED_RUN),
+                (&mb[1], &none, &grids[1], f64::NEG_INFINITY, MATCHED_RUN),
+            ];
+            for (ci, (m, r, g, rho, run)) in cases.iter().enumerate() {
+                for (gi, &th) in g.iter().enumerate() {
+                    let k = joint_events(&m[400..], &r[400..], th, *rho, *run);
+                    c[ci][gi] += k;
+                    if k == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        (c, n)
+    });
+    let n: u64 = res.iter().map(|r| r.1).sum();
+    let rate =
+        |ci: usize, gi: usize| res.iter().map(|x| x.0[ci][gi]).sum::<u64>() as f64 / n as f64;
+    let pick = |ci: usize, budget: f64| {
+        let g = &grids[ci.min(1)];
+        (0..g.len())
+            .find(|&gi| rate(ci, gi) <= budget)
+            .map(|gi| g[gi])
+    };
+    println!("# D      window/5 ms   θ A     θ B sign  θ B exact  θ A half  θ B half   (n = {n})");
+    let mut chosen: Vec<(f64, [f64; 5])> = Vec::new();
+    for &d in &DUTIES {
+        let b = BUDGET * d;
+        let th = [
+            pick(0, b),
+            pick(1, b),
+            pick(2, b),
+            pick(0, b / 2.0),
+            pick(2, b / 2.0),
+        ];
+        let show = |v: Option<f64>| v.map_or("  -  ".to_string(), |v| format!("{v:.3}"));
+        println!(
+            "  {d:<6} {:>7.1} µs   {}   {}     {}      {}     {}",
+            5000.0 / d,
+            show(th[0]),
+            show(th[1]),
+            show(th[2]),
+            show(th[3]),
+            show(th[4])
+        );
+        if th.iter().all(Option::is_some) {
+            chosen.push((d, th.map(|v| v.unwrap_or(f64::NAN))));
+        }
+    }
+
+    let f = preamble();
+    let points: [(&str, Channel, f64); 7] = [
+        ("AWGN −4 dB", Channel::Awgn, -4.0),
+        ("AWGN −2 dB", Channel::Awgn, -2.0),
+        ("AWGN 0 dB", Channel::Awgn, 0.0),
+        ("AWGN 2 dB", Channel::Awgn, 2.0),
+        ("AWGN 4 dB", Channel::Awgn, 4.0),
+        ("TGn D 6 dB", Channel::Tgn(TgnModel::D), 6.0),
+        ("TGn D 9 dB", Channel::Tgn(TgnModel::D), 9.0),
+    ];
+    // `slot`'s order of points, so the frame seeds (by the point's index there) match it.
+    let seed_index = [6usize, 5, 0, 1, 2, 3, 4];
+    let fpt = 4000usize.div_ceil(threads());
+    let names = ["A", "B sign", "B exact", "A ∨ B exact"];
+    let rows = chosen.len();
+    // [row][rule][point] = (pd, late, early)
+    let stats = par(|t| {
+        let mut out = vec![vec![vec![(0usize, 0usize, 0usize); points.len()]; names.len()]; rows];
+        for (pi, &(_, ch, snr)) in points.iter().enumerate() {
+            let mut rng = Rng::new(0x08c1_0000 + (seed_index[pi] * 1000 + t) as u64);
+            for _ in 0..fpt {
+                let lead = 200 + (rng.uniform() * 200.0) as usize;
+                let delay = rng.uniform();
+                let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
+                let mut x = vec![(0.0, 0.0); lead];
+                x.extend_from_slice(&f);
+                x.extend(vec![(0.0, 0.0); 64]);
+                let x = match ch {
+                    Channel::Awgn => fractional_delay(&x, delay),
+                    Channel::Tgn(m) => {
+                        Multipath::new(tgn_taps(m, false), Doppler::Static, 1, FS, &mut rng)
+                            .apply(&x)
+                    }
+                };
+                let x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                let x = awgn(&x, snr, mean_power(&f), &mut rng);
+                let y = front(&x, &cfg);
+                let e = energy_rise_db(&y, 64, 16, 128);
+                let qa: Vec<f64> = autocorrelation_metric(&y, L)
+                    .iter()
+                    .zip(&e)
+                    .map(|(v, ev)| if *ev >= RHO { *v } else { 0.0 })
+                    .collect();
+                let mb = taps.map(|q| matched_filter_metric(&y, &q));
+                for (ri, &(_, th)) in chosen.iter().enumerate() {
+                    let first = [
+                        first_run(&qa, 0, th[0], RUN),
+                        first_run(&mb[0], 0, th[1], MATCHED_RUN),
+                        first_run(&mb[1], 0, th[2], MATCHED_RUN),
+                        match (
+                            first_run(&qa, 0, th[3], RUN),
+                            first_run(&mb[1], 0, th[4], MATCHED_RUN),
+                        ) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        },
+                    ];
+                    for (k, d) in first.iter().enumerate() {
+                        let cell = &mut out[ri][k][pi];
+                        match *d {
+                            Some(d) if d < lead => cell.2 += 1,
+                            Some(d) if d < lead + 80 => cell.0 += 1,
+                            Some(d) if d < lead + 160 => cell.1 += 1,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        out
+    });
+    let total = (fpt * threads()) as f64;
+    println!(
+        "\n# phase 2: {} frames per point; Pd = first event within 80 samples of the STF start; late = 80 to 160; early = before the STF",
+        fpt * threads()
+    );
+    println!(
+        "# D      rule          {}",
+        points
+            .iter()
+            .map(|p| format!("{:>10}: Pd  late  early", p.0))
+            .collect::<Vec<_>>()
+            .join(" |")
+    );
+    for (ri, &(d, _)) in chosen.iter().enumerate() {
+        for (k, name) in names.iter().enumerate() {
+            let cells: Vec<String> = (0..points.len())
+                .map(|pi| {
+                    let s = (0..stats.len()).fold((0, 0, 0), |a, t| {
+                        let c = stats[t][ri][k][pi];
+                        (a.0 + c.0, a.1 + c.1, a.2 + c.2)
+                    });
+                    format!(
+                        "{:>11.4} {:5.4} {:5.4}",
+                        s.0 as f64 / total,
+                        s.1 as f64 / total,
+                        s.2 as f64 / total
+                    )
+                })
+                .collect();
+            println!("  {d:<6} {name:<13} {}", cells.join(" |"));
+        }
+    }
+}
+
 /// R0-08c: the energy-rise check behind the gain control. Packets (the short preamble frame,
 /// 560 samples) at SNRs from 2 to 50 dB over idle noise at the largest gain go through
 /// `FastAttackAgc` without a timer (`lock_hold` 0; ADR 0008, decision 2 as amended: the
@@ -2520,8 +2726,10 @@ fn main() -> ExitCode {
         "riseagc" => riseagc(n.unwrap_or(2000)),
         // n: M noise samples; phase 2 is 4000 frames per point.
         "slot" => slot(n.unwrap_or(400)),
+        // n: M noise samples; phase 2 is 4000 frames per point.
+        "slotb" => slotb(n.unwrap_or(400)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb [n]");
             return ExitCode::from(2);
         }
     }
