@@ -3486,3 +3486,37 @@ passed, as it should (a control).
 **Not shown.** Area and timing (server unreachable). Eight 12-bit narrowings and their
 registers add about 80 flops; the harness is now some 330 flops, so it is probably a
 multi-tile design. Its size is to be read from the flow before (b) picks the tile count.
+
+## 2026-12-19 · R0-14 (a): the Viterbi does not fit the Tiny Tapeout probe; dropped from it
+
+R0-14 lists "a serial-ACS Viterbi if it fits". It does not fit, and a variant that would fit
+is not worth building. The estimate comes from the RTL's own parameters and this journal's
+measured area per flip-flop.
+
+**The repo's decoder** (`hw/rtl/viterbi.sv`) is a register exchange:
+- 64 states × 90 register bits (window D = 96, R = D − 6) = 5 760 flip-flops;
+- 64 × 13-bit path metrics = 832 more;
+- 64 add-compare-select units on top.
+
+**The area.** At `rx_latch`'s 113 µm² per flip-flop (6 030 flip-flops placed in 0.68 mm², this
+journal's first table), the decoder is at least 0.7 mm². That is about 45 of the 0.016 mm²
+tiles; the probe plan assumed a tile holds hundreds of cells.
+
+**A serial-ACS decoder does not help.** One ACS unit taken in turn removes the 64 adders, but
+not the survivors: a traceback of the same window still stores 64 × 96 decisions (6 144
+bits). The shuttle tile has no memory macro, so those would be flip-flops again.
+
+**A shorter window would fit** but would no longer be bit-exact with
+`radio_phy::viterbi::decode_windowed` (window 96). It would need a model variant and its own
+G1, G2 and G3 for a block the radio does not use. That is not worth a probe tile.
+
+**Decision (within the plan's "if it fits").**
+- The Viterbi is not in the Tiny Tapeout probe. Block 5 of `tt_probe` stays none.
+- The decoder's silicon evidence remains the whole receiver through the open flow, where it is
+  part of `rx_data` (rq1/rq2 entries).
+
+**Next for R0-14 (a).**
+- The harness's area and timing in the flow. It has about 330 flip-flops, so about 0.04 mm² at
+  the same rate, probably two to four tiles: to be measured.
+- The ring oscillators. Both need the build server, which has not accepted SSH since
+  2026-12-19.
