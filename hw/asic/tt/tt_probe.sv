@@ -8,7 +8,8 @@
 // wrapper added with R0-14 (b).
 //
 // Pins:
-//   ui_in[1:0]  block: 0 scrambler, 1 convolutional encoder, 2 CORDIC, 3 none (outputs low)
+//   {ui_in[7], ui_in[1:0]}  block: 0 scrambler, 1 convolutional encoder, 2 CORDIC,
+//               4 round_sat, 3 and 5 to 7 none (outputs low)
 //   Scrambler and encoder, a bit a cycle:
 //     ui_in[2]    in_valid        ui_in[3]  in_bit
 //     ui_in[4]    the scrambler's load, the encoder's clear
@@ -21,8 +22,13 @@
 //     ui_in[2]    start (taken while the CORDIC is idle; clears done)
 //     ui_in[6:5]  the view on uo_out: 0 status {busy, done} in bits 1:0, 1 the angle's low
 //                 byte, 2 its high byte, 3 zero
+//   round_sat, eight sets (round_sat.txt's: shift and width 1/12, 1/10, 4/9, 4/8, 4/6, 8/4,
+//   11/2, 11/1) on one 12-bit input:
+//     ui_in[4]    shift uio_in[7:0] into the input (2 bytes, the 12 bits in the low end)
+//     {ui_in[6:5], ui_in[3:2]}  the view: 2·set + byte of the set's result, registered and
+//                 sign-extended to 16 bits (byte 0 the low)
 // The pins are registered once before the blocks: the latency is 2 cycles, input to output.
-// ui_in[7] is reserved for the blocks R0-14 lists next (round_sat, Viterbi).
+// Block 5 is kept for the Viterbi R0-14 lists next.
 
 `default_nettype none
 
@@ -38,9 +44,14 @@ module tt_probe
     output logic [7:0] uio_out,
     output logic [7:0] uio_oe
 );
-    localparam logic [1:0] SEL_SCRAMBLER = 2'd0;
-    localparam logic [1:0] SEL_CONV      = 2'd1;
-    localparam logic [1:0] SEL_CORDIC    = 2'd2;
+    localparam logic [2:0] SEL_SCRAMBLER = 3'd0;
+    localparam logic [2:0] SEL_CONV      = 3'd1;
+    localparam logic [2:0] SEL_CORDIC    = 3'd2;
+    localparam logic [2:0] SEL_ROUND     = 3'd4;
+    localparam int         R_IN          = 12;
+    localparam int         R_SETS        = 8;
+    localparam int         R_SHIFT [R_SETS] = '{1, 1, 4, 4, 4, 8, 11, 11};
+    localparam int         R_WIDTH [R_SETS] = '{12, 10, 9, 8, 6, 4, 2, 1};
     localparam int         IN            = CORDIC_IN_BITS;
     localparam int         WORD          = 72;  // nine bytes on the pins
 
@@ -57,7 +68,7 @@ module tt_probe
         end
     end
 
-    wire [1:0] sel   = ui_q[1:0];
+    wire [2:0] sel   = {ui_q[7], ui_q[1:0]};
     wire       valid = ui_q[2];
     wire       bit_i = ui_q[3];
     wire       ctl   = ui_q[4];
@@ -110,17 +121,37 @@ module tt_probe
         .out_angle(a_out)
     );
 
+    // round_sat: the input shifted in a byte at a time; every set's result registered.
+    logic [15:0] rword;
+    logic [15:0] rres [R_SETS];
+    always_ff @(posedge clk) begin
+        if (!rst_n)                        rword <= '0;
+        else if (ctl && sel == SEL_ROUND)  rword <= {rword[7:0], uio_q};
+    end
+    for (genvar k = 0; k < R_SETS; k++) begin : g_round
+        logic signed [R_WIDTH[k]-1:0] y;
+        round_sat #(.IN_W(R_IN), .SHIFT(R_SHIFT[k]), .OUT_W(R_WIDTH[k])) u_rs (
+            .in (rword[R_IN-1:0]),
+            .out(y)
+        );
+        always_ff @(posedge clk) begin
+            if (!rst_n) rres[k] <= '0;
+            else        rres[k] <= 16'(y);   // sign-extended: y is signed
+        end
+    end
+
     // Both blocks' outputs are registered inside them; the selector is the only logic after.
     // It follows the selection that went in with the outputs' inputs, a cycle before: a change
     // of block on the pins never shows one block's last output as the other's.
-    logic [1:0] sel_d, view_d;
+    logic [2:0] sel_d;
+    logic [3:0] view_d;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             sel_d  <= SEL_SCRAMBLER;
             view_d <= '0;
         end else begin
             sel_d  <= sel;
-            view_d <= ui_q[6:5];
+            view_d <= {ui_q[6:5], ui_q[3:2]};
         end
     end
 
@@ -130,12 +161,13 @@ module tt_probe
             SEL_SCRAMBLER: uo_out[1:0] = {s_bit, s_valid};
             SEL_CONV:      uo_out[2:0] = {c_b, c_a, c_valid};
             SEL_CORDIC:
-                unique case (view_d)
+                unique case (view_d[3:2])
                     2'd0:    uo_out[1:0] = {c_busy, done};
                     2'd1:    uo_out      = angle[7:0];
                     2'd2:    uo_out      = angle[15:8];
                     default: uo_out      = '0;
                 endcase
+            SEL_ROUND:     uo_out = view_d[0] ? rres[view_d[3:1]][15:8] : rres[view_d[3:1]][7:0];
             default:       uo_out = '0;
         endcase
     end
@@ -144,7 +176,7 @@ module tt_probe
     assign uio_oe  = '0;
 
     logic unused;
-    assign unused = &{1'b0, ena, ui_q[7], word[WORD-1:2*IN]};
+    assign unused = &{1'b0, ena, word[WORD-1:2*IN], rword[15:R_IN]};
 endmodule
 
 `default_nettype wire

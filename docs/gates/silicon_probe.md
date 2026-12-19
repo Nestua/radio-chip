@@ -3449,3 +3449,40 @@ fail before the CORDIC was added.
 
 **Not shown.** A start while busy is ignored by design (`start` requires `!busy`); no vector
 exercises it. Area and timing in the flow are still to be read (the server is unreachable).
+
+## 2026-12-19 · R0-14 (a): `round_sat` behind the Tiny Tapeout harness, G3 through the pins
+
+**What.** `ui_in[7]` becomes the third bit of the block select, `{ui_in[7], ui_in[1:0]}`.
+Block 4 is `round_sat`, 5 is kept for the Viterbi, and 3, 6 and 7 are none.
+- **Instances.** Eight `round_sat` instances, one per set of `round_sat.txt`: shift and width
+  1/12, 1/10, 4/9, 4/8, 4/6, 8/4, 11/2, 11/1. They share one 12-bit input, shifted in as two
+  bytes on `uio_in` (`ui_in[4]` high).
+- **Outputs.** Each result is registered and sign-extended to 16 bits. It is read a byte at a
+  time through the view `{ui_in[6:5], ui_in[3:2]}` = 2·set + byte, the low byte first.
+- **Delay.** The view is delayed with the select, as before. In CORDIC mode the view's high
+  bits are the old `ui_in[6:5]`, so that protocol is unchanged.
+
+**The gate.** `make -C hw tt_probe` now also drives all 4 096 inputs of `round_sat.txt` through
+the pins and reads all eight results of each, as 16 exact bytes.
+- The no-block checks now cover selects 3, 6 and 7.
+- In all: 127 + 65 + 6 196 + 4 096 vectors, 692 282 bits, 323 362 steps, **0 mismatches**.
+- The test was seen to fail before `round_sat` was added (the select ignored `ui_in[7]`).
+  Lint is clean.
+
+**The test tested.** Each mutant was restored with `cp` + `touch`.
+
+| Mutant | Mismatches |
+|---|---|
+| results zero-extended | 20 190 |
+| the last two sets' widths exchanged | 2 046 |
+| result bytes swapped | 49 934 |
+| input bytes least significant first | 44 326 |
+| `round_sat` on select 5 | 43 536 |
+
+An exchange of two sets' shifts is refused by `round_sat`'s own parameter check at
+elaboration, so the width exchange was used instead. An equivalent rewrite of the select
+passed, as it should (a control).
+
+**Not shown.** Area and timing (server unreachable). Eight 12-bit narrowings and their
+registers add about 80 flops; the harness is now some 330 flops, so it is probably a
+multi-tile design. Its size is to be read from the flow before (b) picks the tile count.

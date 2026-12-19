@@ -29,6 +29,15 @@ constexpr uint8_t VALID = 1u << 2, BIT = 1u << 3, CTL = 1u << 4;
 // byte at a time through the views on ui_in[6:5].
 constexpr uint8_t SEL_CORDIC = 2, VIEW_LO = 1u << 5, VIEW_HI = 2u << 5;
 constexpr int CORDIC_IN = 35, CORDIC_BYTES = 9, CORDIC_WAIT = 20;
+// round_sat (select 4: ui_in[7] with ui_in[1:0] = 0): a 12-bit input shifted in as two bytes,
+// its eight results (round_sat.txt's sets) read as 16-bit words, a byte at a time, through the
+// views {ui_in[6:5], ui_in[3:2]} = 2·set + byte.
+constexpr uint8_t SEL_ROUND = 1u << 7;
+constexpr int ROUND_SETS = 8;
+uint8_t round_view(int set, int byte) {
+    const int v = 2 * set + byte;
+    return static_cast<uint8_t>(((v >> 2) << 5) | ((v & 3) << 2));
+}
 
 void tick(Vtt_probe& dut) {
     dut.clk = 0;
@@ -64,12 +73,13 @@ bool read_lines(const char* path, std::vector<std::vector<std::string>>& out, si
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     if (argc < 3) {
-        std::cerr << "usage: sim_tt_probe <scrambler.txt> <conv_encoder.txt> <cordic.txt>\n";
+        std::cerr << "usage: sim_tt_probe <scrambler.txt> <conv_encoder.txt> <cordic.txt> "
+                     "<round_sat.txt>\n";
         return 2;
     }
-    std::vector<std::vector<std::string>> scr, conv, cor;
-    if (argc < 4 || !read_lines(argv[1], scr, 3) || !read_lines(argv[2], conv, 3) ||
-        !read_lines(argv[3], cor, 3))
+    std::vector<std::vector<std::string>> scr, conv, cor, rnd;
+    if (argc < 5 || !read_lines(argv[1], scr, 3) || !read_lines(argv[2], conv, 3) ||
+        !read_lines(argv[3], cor, 3) || !read_lines(argv[4], rnd, 1 + ROUND_SETS))
         return 2;
 
     // The whole session as pin steps: each block's vectors, an idle step between lines, and
@@ -162,11 +172,36 @@ int main(int argc, char** argv) {
         bits += 16;
         ++angles;
     }
+    // round_sat: per input, two bytes shifted in (the 12 bits in the low end of 16), then
+    // each set's result as a 16-bit two's-complement word, low byte then high byte.
+    long rounds = 0;
+    for (size_t k = 0; k < rnd.size(); ++k) {
+        const auto& v = rnd[k];
+        const unsigned x = static_cast<unsigned>(std::stol(v[0])) & 0xfffu;
+        steps.push_back({static_cast<uint8_t>(SEL_ROUND | CTL), static_cast<uint8_t>(x >> 8),
+                         false, 0, -1, "shift"});
+        steps.push_back({static_cast<uint8_t>(SEL_ROUND | CTL), static_cast<uint8_t>(x & 0xff),
+                         false, 0, -1, "shift"});
+        for (int set = 0; set < ROUND_SETS; ++set) {
+            const unsigned y = static_cast<unsigned>(std::stol(v[1 + set])) & 0xffffu;
+            for (int byte = 0; byte < 2; ++byte) {
+                Step r{static_cast<uint8_t>(SEL_ROUND | round_view(set, byte)), 0, false, 0, -1,
+                       "round_sat " + v[0] + " set " + std::to_string(set) + " byte " +
+                           std::to_string(byte)};
+                r.want = static_cast<int>(byte ? y >> 8 : y & 0xffu);
+                steps.push_back(r);
+            }
+            bits += 16;
+        }
+        ++rounds;
+    }
     idle(0, 2);
     // A select of no block: the outputs stay low whatever the other pins do.
-    for (int i = 0; i < 8; ++i) {
-        steps.push_back({static_cast<uint8_t>(3 | VALID | BIT | CTL | VIEW_HI), 0xff, false, 0,
-                         -1, "no block"});
+    for (uint8_t sel : {uint8_t{3}, uint8_t{SEL_ROUND | 2}, uint8_t{SEL_ROUND | 3}}) {
+        for (int i = 0; i < 8; ++i) {
+            steps.push_back({static_cast<uint8_t>(sel | VALID | BIT | CTL | VIEW_HI), 0xff,
+                             false, 0, -1, "no block"});
+        }
     }
     idle(3, 2);
 
@@ -203,7 +238,7 @@ int main(int argc, char** argv) {
         bool bad;
         if (s.want >= 0) {
             bad = dut.uo_out != s.want;
-        } else if (s.ui % 4 == SEL_CORDIC) {
+        } else if ((s.ui & 0x83) == SEL_CORDIC || (s.ui & 0x83) == SEL_ROUND) {
             bad = false;  // the CORDIC's status between the checked steps
         } else {
             bad = valid != (s.due ? 1 : 0) || rest != 0;
@@ -219,9 +254,9 @@ int main(int argc, char** argv) {
         }
         ++checked;
     }
-    std::printf("tt_probe G3: %zu scrambler + %zu encoder vectors, %ld CORDIC angles, %ld bits, "
-                "%ld steps, %ld mismatches\n",
-                scr.size(), conv.size(), angles, bits, checked, mismatches);
+    std::printf("tt_probe G3: %zu scrambler + %zu encoder vectors, %ld CORDIC angles, %ld "
+                "round_sat inputs, %ld bits, %ld steps, %ld mismatches\n",
+                scr.size(), conv.size(), angles, rounds, bits, checked, mismatches);
     if (bits == 0) {
         std::cerr << "no vectors read — refusing to pass an empty gate\n";
         return 1;
