@@ -2727,6 +2727,161 @@ fn slotbq(million: usize) {
     }
 }
 
+/// R0-08c: a threshold that follows the noise. Detector A's metric is normalised by power,
+/// so the noise's level does not move it, but its colour does: behind a filter narrower than
+/// the ±8.3 MHz the thresholds were set on, neighbouring samples correlate and the metric's
+/// idle values rise (`tailbw`: ×5 the events at ±7.5 MHz). Phase 1, per filter (±8.3, 7.5,
+/// 6.5, 5 MHz; `million` M samples each): the idle metric's mean m̄ over all samples, and
+/// the lowest θ on a 0.005 grid within the budget (1 FA/s, margin 2) for the shipped rule
+/// (L 48, run 8, 2 dB rise). Two adaptive rules: the mean shift θ = 0.425 + (m̄ − m̄₀), and
+/// θ = m̄ + k·σ with k set at ±8.3 MHz (m̄₀, σ₀). m̄ and σ are the idle metric's, taken as
+/// known (long averages: the hardware's estimator is not modelled). Phase 2: Pd of the
+/// shipped θ, the two adaptive ones and each filter's own, with the frame and the white
+/// noise both passed through the filter (SNR before the filter).
+fn adapt(million: usize) {
+    const BW: [f64; 4] = [8.3, 7.5, 6.5, 5.0];
+    const BUDGET: f64 = 5e-8 / 2.0;
+    const L: usize = 48;
+    const RUN: usize = 8;
+    const RHO: f64 = 2.0;
+    const SHIPPED: f64 = 0.425;
+    const TAPS: usize = 65;
+    let grid: Vec<f64> = (0..=120).map(|i| 0.30 + 0.005 * i as f64).collect();
+    let cfg = RxConfig::new(FS);
+    let filters: Vec<Vec<f64>> = BW.iter().map(|b| lowpass(b * 1e6 / FS, TAPS)).collect();
+    let per_thread = million.div_ceil(threads());
+    println!("# rxfront adapt: detector A (L {L}, run {RUN}, rise {RHO} dB) behind channel filters of ±{BW:?} MHz");
+    println!(
+        "# phase 1: {} threads x {per_thread} M samples per filter; θ = lowest on a 0.005 grid with events/sample <= {BUDGET:.1e}",
+        threads()
+    );
+    let res = par(|t| {
+        let mut out = Vec::new();
+        for (fi, h) in filters.iter().enumerate() {
+            let mut rng = Rng::new(0x08ca_0000 + (fi * 1000 + t) as u64);
+            let mut c = vec![0u64; grid.len()];
+            let (mut n, mut sum, mut sq) = (0u64, 0.0f64, 0.0f64);
+            for _ in 0..per_thread {
+                let x = fir(&noise(1_000_000, &mut rng), h);
+                let y = front(&x, &cfg);
+                let e = energy_rise_db(&y, 64, 16, 128);
+                let m = autocorrelation_metric(&y, L);
+                n += (y.len() - 400) as u64;
+                sum += m[400..].iter().sum::<f64>();
+                sq += m[400..].iter().map(|v| v * v).sum::<f64>();
+                for (gi, &g) in grid.iter().enumerate() {
+                    let k = joint_events(&m[400..], &e[400..], g, RHO, RUN);
+                    c[gi] += k;
+                    if k == 0 {
+                        break;
+                    }
+                }
+            }
+            out.push((c, n, sum, sq));
+        }
+        out
+    });
+    let mut theta = Vec::new();
+    let mut means = Vec::new();
+    let mut sigmas = Vec::new();
+    println!("# filter   idle mean  idle σ    θ needed   rate at 0.425   θ mean-shift  rate     θ m̄+kσ   rate");
+    for fi in 0..BW.len() {
+        let n: u64 = res.iter().map(|r| r[fi].1).sum();
+        let mean = res.iter().map(|r| r[fi].2).sum::<f64>() / n as f64;
+        let sigma = (res.iter().map(|r| r[fi].3).sum::<f64>() / n as f64 - mean * mean).sqrt();
+        let rate = |th: f64| {
+            // The grid point at or above th (the counts stop at the first zero).
+            let gi = grid
+                .iter()
+                .position(|&g| g >= th - 1e-9)
+                .unwrap_or(grid.len() - 1);
+            res.iter().map(|r| r[fi].0[gi]).sum::<u64>() as f64 / n as f64
+        };
+        let need = grid
+            .iter()
+            .copied()
+            .find(|&g| rate(g) <= BUDGET)
+            .unwrap_or(f64::NAN);
+        means.push(mean);
+        sigmas.push(sigma);
+        theta.push(need);
+        let ad = SHIPPED + (mean - means[0]);
+        let ks = mean + (SHIPPED - means[0]) * sigma / sigmas[0];
+        println!(
+            "  ±{:<4} MHz  {mean:.4}    {sigma:.4}    {need:.3}      {:.1e}         {ad:.3}        {:.1e}  {ks:.3}    {:.1e}   (n = {n})",
+            BW[fi],
+            rate(SHIPPED),
+            rate(ad),
+            rate(ks)
+        );
+    }
+
+    let f = preamble();
+    let snrs = [0.0, 2.0, 4.0];
+    let fpt = 4000usize.div_ceil(threads());
+    // [filter][snr][rule] = pd
+    let stats = par(|t| {
+        let mut out = vec![vec![[0usize; 4]; snrs.len()]; BW.len()];
+        for (fi, h) in filters.iter().enumerate() {
+            let ths = [
+                SHIPPED,
+                SHIPPED + (means[fi] - means[0]),
+                means[fi] + (SHIPPED - means[0]) * sigmas[fi] / sigmas[0],
+                theta[fi],
+            ];
+            for (si, &snr) in snrs.iter().enumerate() {
+                let mut rng = Rng::new(0x08cb_0000 + (fi * 100 + si * 10) as u64 * 1000 + t as u64);
+                for _ in 0..fpt {
+                    let lead = 200 + (rng.uniform() * 200.0) as usize;
+                    let delay = rng.uniform();
+                    let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
+                    let mut x = vec![(0.0, 0.0); lead];
+                    x.extend_from_slice(&f);
+                    x.extend(vec![(0.0, 0.0); 64]);
+                    let x = fractional_delay(&x, delay);
+                    let x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                    let x = fir(&awgn(&x, snr, mean_power(&f), &mut rng), h);
+                    // fir drops its first TAPS samples and delays by (TAPS − 1)/2.
+                    let start = lead + (TAPS - 1) / 2 - TAPS;
+                    let y = front(&x, &cfg);
+                    let e = energy_rise_db(&y, 64, 16, 128);
+                    let q: Vec<f64> = autocorrelation_metric(&y, L)
+                        .iter()
+                        .zip(&e)
+                        .map(|(v, ev)| if *ev >= RHO { *v } else { 0.0 })
+                        .collect();
+                    for (ri, &th) in ths.iter().enumerate() {
+                        if matches!(first_run(&q, 0, th, RUN), Some(d) if d >= start && d < start + 80)
+                        {
+                            out[fi][si][ri] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    });
+    let total = (fpt * threads()) as f64;
+    println!(
+        "\n# phase 2: {} frames per point (AWGN, CFO ±235 kHz, fractional delay), frame and noise through the filter; Pd within 80 samples of the STF start",
+        fpt * threads()
+    );
+    println!("# filter    SNR    shipped 0.425   mean-shift   m̄+kσ      filter's own θ");
+    for fi in 0..BW.len() {
+        for (si, snr) in snrs.iter().enumerate() {
+            let p = |ri: usize| stats.iter().map(|s| s[fi][si][ri]).sum::<usize>() as f64 / total;
+            println!(
+                "  ±{:<4} MHz {snr:>4} dB   {:.4}          {:.4}       {:.4}    {:.4}",
+                BW[fi],
+                p(0),
+                p(1),
+                p(2),
+                p(3)
+            );
+        }
+    }
+}
+
 /// R0-08c: the energy-rise check behind the gain control. Packets (the short preamble frame,
 /// 560 samples) at SNRs from 2 to 50 dB over idle noise at the largest gain go through
 /// `FastAttackAgc` without a timer (`lock_hold` 0; ADR 0008, decision 2 as amended: the
@@ -2917,8 +3072,10 @@ fn main() -> ExitCode {
         "slotb" => slotb(n.unwrap_or(400)),
         // n: M noise samples; phase 2 is 4000 frames per point.
         "slotbq" => slotbq(n.unwrap_or(400)),
+        // n: M noise samples per filter; phase 2 is 4000 frames per point.
+        "adapt" => adapt(n.unwrap_or(400)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt [n]");
             return ExitCode::from(2);
         }
     }
