@@ -80,7 +80,7 @@ SRC_det_y     := $(SRC_det_ge)
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
-SRC_tt_probe  := $(GEN_RTL) rtl/scrambler.sv rtl/conv_encoder.sv rtl/cordic_iter.sv asic/tt/tt_probe.sv
+SRC_tt_probe  := $(GEN_RTL) rtl/round_sat.sv rtl/scrambler.sv rtl/conv_encoder.sv rtl/cordic_iter.sv asic/tt/tt_probe.sv
 SRC_viterbi   := rtl/viterbi.sv
 SRC_fft64     := $(GEN_FFT) $(ALONE) rtl/fft64.sv
 SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv tb/channel_chain.sv
@@ -193,11 +193,12 @@ conv_encoder: vectors/conv_encoder.txt
 
 # The Tiny Tapeout harness (asic/tt/tt_probe.sv, R0-14 (a)): both blocks' vectors through the
 # tile's pins only, as R0-14 (c) will drive a returned chip; two cycles pin to pin.
-tt_probe: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt
+tt_probe: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt vectors/round_sat.txt
 	rm -rf obj_dir/tt_probe && mkdir -p obj_dir/tt_probe
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/tt_probe --top-module tt_probe \
 		$(SRC_tt_probe) tb/tb_tt_probe.cpp -o sim_tt_probe
-	./obj_dir/tt_probe/sim_tt_probe vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt
+	./obj_dir/tt_probe/sim_tt_probe vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt \
+		vectors/round_sat.txt
 
 # The FFT, R2SDF: every bin of every window against fft64_window_fixed, gaps, chains, skids,
 # drops; the last bin's cycle.
