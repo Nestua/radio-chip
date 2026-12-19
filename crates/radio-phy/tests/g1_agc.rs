@@ -911,7 +911,10 @@ fn the_locked_power_is_the_mean_of_exactly_one_window() {
         ..agc()
     }
     .run(&spike(26));
-    assert_eq!((t.locks.clone(), t.unlocks.clone()), (vec![26, 123], vec![96]));
+    assert_eq!(
+        (t.locks.clone(), t.unlocks.clone()),
+        (vec![26, 123], vec![96])
+    );
     // The sample before a window does not: a spike at 89 (the first window's last) stands
     // 89 … 152, and the window 90 … 153 sets the comparison back to none at 153. With an
     // exit count of 100 that is no unlock; a window one sample longer would still see the
