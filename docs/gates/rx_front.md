@@ -6769,3 +6769,86 @@ makes it a register written by the MAC: the default stays 0.425, and in the slot
 MAC also needs a "search enable" that gates the window. That is a change to the front's
 interface and to the TDMA profile's acquisition rule: an architecture point for the founder
 (Q18). Nothing is changed here; the measurement closes open question 6's "re-measure".
+
+## 2026-12-19 · R0-08c · detector B and the hybrid A ∨ B inside the TDMA slot's window
+
+**Question.** The backlog's "hybrid A + B for TDMA at ≤ 2 dB", and open question 6's other
+half: exact-tap B found more frames than A at 0 dB AWGN. The entry of 2026-12-18 measured A
+alone inside the slot's window. What do B, and A and B together, add there?
+
+**Method** (`rxfront slotb 400`, on the build server: 24 threads, 408 M noise samples,
+4 008 frames a point). It uses `slot`'s budget, duties D, noise, frames and seed rule (by
+the thread's index).
+- **Four rules.**
+  - A as shipped: L 48, run 8, 2 dB rise.
+  - B with sign taps (±1 ± j, adders only, as in the model).
+  - B with exact taps.
+  - A ∨ exact B, the first event of either, each half held to half the budget. The union's
+    false-alarm rate is at most the sum.
+- **B's settings.** Four STF periods, run 1, no rise check: the matched filter is itself the
+  shape check.
+- **Thresholds.** Phase 1 sets each rule's θ per D, as in `slot`.
+- **Counting.** Phase 2 takes each frame's first event:
+  - *Pd*: within 80 samples of the STF start, the window the timing search assumes, as `slot`;
+  - *late*: 80 to 160 samples after it, still inside the STF;
+  - *early*: before the STF.
+- **Check against `slot`.** The A rows reproduce `slot`'s table:
+  - θ at every D;
+  - Pd 0.023 / 0.225 / 0.820 / 0.9975 / 0.974 at D = 1, against 0.023 / 0.230 / 0.820 /
+    0.997 / 0.976.
+
+**Thresholds (θ).**
+
+| D (window in 5 ms) | A | B sign | B exact | A, half budget | B exact, half budget |
+|---|---|---|---|---|---|
+| 1 | 0.425 | 0.390 | 0.390 | 0.435 | 0.410 |
+| 10 (500 µs) | 0.365 | 0.360 | 0.365 | 0.385 | 0.375 |
+| 100 (50 µs) | 0.300 | 0.325 | 0.330 | 0.320 | 0.345 |
+| 250 (20 µs) | 0.265 | 0.310 | 0.320 | 0.290 | 0.330 |
+| 1000 (5 µs) | 0.200 | 0.290 | 0.295 | 0.235 | 0.305 |
+
+**Pd** (late in brackets) at D = 1 and at the 20 µs window (D = 250).
+
+| Rule | D | AWGN −4 dB | −2 dB | 0 dB | 2 dB | TGn D 6 dB | TGn D 9 dB |
+|---|---|---|---|---|---|---|---|
+| A | 1 | 0.024 (0.019) | 0.225 (0.130) | 0.820 (0.107) | 0.998 | 0.974 | 0.998 |
+| B sign | 1 | 0.001 | 0.008 | 0.060 (0.071) | 0.184 (0.126) | 0.181 | 0.271 |
+| B exact | 1 | 0.072 (0.107) | 0.351 (0.232) | 0.708 (0.139) | 0.895 (0.081) | 0.682 (0.078) | 0.807 (0.050) |
+| A ∨ B exact | 1 | 0.056 (0.075) | 0.371 (0.243) | **0.898** (0.076) | 0.999 | 0.972 | 0.998 |
+| A | 250 | 0.138 (0.080) | 0.552 (0.130) | 0.962 (0.021) | 1.000 | 0.987 | 0.999 |
+| B sign | 250 | 0.025 | 0.100 (0.126) | 0.279 (0.167) | 0.487 (0.154) | 0.411 | 0.525 |
+| B exact | 250 | 0.306 (0.246) | 0.686 (0.178) | 0.918 (0.068) | 0.992 | 0.845 (0.061) | 0.922 (0.033) |
+| A ∨ B exact | 250 | **0.328** (0.247) | **0.808** (0.132) | **0.991** (0.008) | 1.000 | 0.988 | 0.999 |
+
+The other duties fall between these two rows. At 5 µs the hybrid reaches 0.46 / 0.88 /
+0.995 at −4 / −2 / 0 dB. *Early* stays ≤ 0.07 %.
+
+**Reading.**
+- **Sign-tap B is out.** Its taps lose too much: at the 20 µs window it finds 0.28 of the
+  frames at 0 dB, where A finds 0.96. That matches the 2.6 dB the taps cost in the G1 entry,
+  plus B's loss on the plateau.
+- **Exact-tap B on its own** wins at low SNR in AWGN: 0.69 against 0.55 at −2 dB in the
+  20 µs window. It loses under multipath (0.85 against 0.99 in TGn D at 6 dB), because a
+  matched filter sees only the strongest path's share of the energy. Its first crossing also
+  lands late more often: it needs a cleaner period than A's plateau does.
+- **The hybrid keeps A's multipath behaviour and adds B's low-SNR gain.** In the 20 µs
+  window it reaches 0.81 at −2 dB, against 0.55 for A alone; A alone reaches 0.81 at about
+  −1 dB by interpolation. Against the shipped A over the whole frame (0.82 at 0 dB), the
+  hybrid in the slot reaches the same Pd about **2 dB lower**: the backlog's "≤ 2 dB" is
+  reached, roughly half from the window (the 2026-12-18 entry) and half from B.
+- **The hybrid also helps over the whole frame** (D = 1): 0.90 against 0.82 at 0 dB AWGN,
+  with TGn D unchanged. That is the Wi-Fi profiles' own case, at the same budget.
+- **Late detections.**
+  - About 13 % of the hybrid's frames at −2 dB fire 80 to 160 samples into the STF.
+  - Counting them, the hybrid finds 0.94 at −2 dB in the 20 µs window.
+  - Using them needs the timing search's window (derived from A's plateau, ≈ 96 samples) to
+    open wider, or B's event placed by B's own peak. Not measured here.
+
+**What it costs.**
+- **Hardware.** Exact-tap B is a 16-tap complex correlator with real coefficients: about 16
+  complex multiplies a sample, which the 160 MHz front would share four-way. Plus four-period
+  magnitude sums and its own normaliser, beside A.
+- **Taps.** A few bits per tap probably keep most of the gain, between sign taps and exact
+  ones. That is a G2 sweep.
+- **Decision for the founder.** Whether to add B, and in which profiles, is a PHY
+  architecture decision (Q22). Nothing is changed in the model or the RTL.
