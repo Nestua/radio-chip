@@ -6852,3 +6852,56 @@ The other duties fall between these two rows. At 5 µs the hybrid reaches 0.46 /
   ones. That is a G2 sweep.
 - **Decision for the founder.** Whether to add B, and in which profiles, is a PHY
   architecture decision (Q22). Nothing is changed in the model or the RTL.
+
+## 2026-12-19 · R0-08c · how many bits detector B's taps need (for Q22)
+
+**Question.** The entry above found exact-tap B worth adding beside A in the slot, and
+sign-tap B useless. Where in between does B stop losing? That sets B's cost.
+
+**Method** (`rxfront slotbq 400`, build server, 408 M noise samples, 4 008 frames a point).
+- **Taps.** The STF period's I and Q are rounded to b-bit signed integers, with the largest
+  component at 2^(b−1) − 1. The metric divides by ‖q‖², so the scale is free.
+- **Widths.** b = 2 (values −1, 0, +1), 3, 4, 5, 8 and exact.
+- **The hybrid A ∨ B,** as in the entry above:
+  - A at that entry's half-budget θ (0.435 at D = 1, 0.290 at D = 250);
+  - B's θ set per width at half the budget on `slot`'s noise.
+- **Points.** The whole frame (D = 1) and the 20 µs window (D = 250), with that entry's
+  frames.
+- **Check.** The exact rows reproduce the entry above to the digit: 0.0559 / 0.3710 /
+  0.8977 at D = 1, and 0.3276 / 0.8084 / 0.9913 at D = 250.
+
+**The taps.**
+- **3 bits** (±3 at most): 1+1j −3 −2j 3 2 3 −2j −3 1+1j −3j −2 3j 2j 3j −2 −3j.
+- **2 bits:** the same pattern with −1, 0 and +1, two of the sixteen taps zero.
+
+**Result** (Pd of A ∨ B; the 80-to-160 *late* share is within 0.01 of exact everywhere).
+
+| B's taps | θ_B D 1 / D 250 | D 1: −2 dB | D 1: 0 dB | D 250: −4 dB | D 250: −2 dB | D 250: 0 dB | TGn D 6 dB (D 250) |
+|---|---|---|---|---|---|---|---|
+| 2 bits (−1, 0, +1) | 0.395 / 0.315 | 0.318 | 0.878 | 0.303 | 0.786 | 0.991 | 0.988 |
+| 3 bits | 0.400 / 0.325 | 0.388 | 0.900 | 0.336 | 0.808 | 0.991 | 0.988 |
+| 4 bits | 0.405 / 0.330 | 0.387 | 0.903 | 0.330 | 0.811 | 0.992 | 0.988 |
+| 5 bits | 0.405 / 0.330 | 0.386 | 0.901 | 0.327 | 0.807 | 0.992 | 0.988 |
+| 8 bits | 0.410 / 0.330 | 0.371 | 0.897 | 0.327 | 0.808 | 0.991 | 0.988 |
+| exact | 0.410 / 0.330 | 0.371 | 0.898 | 0.328 | 0.808 | 0.991 | 0.988 |
+
+**Reading.**
+- **Three bits a component are as good as exact.** The spread between 3, 4, 5, 8 bits and
+  exact (±0.02 at −2 dB, D = 1) is the size of the threshold grid's step and of 4 008 frames'
+  noise, not a trend.
+- **Two bits (−1, 0, +1) lose a little.** −0.07 at −2 dB over the whole frame, −0.02 to −0.03
+  in the slot: a fraction of a dB. The gain over A alone stays: 0.786 against 0.552 at −2 dB
+  in the slot.
+- **Why the sign taps failed.** Rounding to −1, 0, +1 keeps the two near-zero taps at zero;
+  the sign rounds them to ±1 at full weight. That error, not the coarseness, is what cost B
+  its 2.6 dB.
+- **What it costs.**
+  - With 3-bit taps (|v| ≤ 3), each tap is a shift and an add: 16 complex taps of at most two
+    adders a component, about 64 adders a sample, before the four-period sums and the
+    normaliser.
+  - With 2-bit taps, adders only: no more than the sign taps that are in the model today.
+  - Either way no multipliers. That is the hardware Q22 asks about, smaller than the entry
+    above assumed.
+
+**Nothing is changed.** The detector's taps stay as the model has them. Choosing 2 or 3 bits
+goes with Q22.
