@@ -6,6 +6,7 @@
 //! `(re, im)` pairs. Definitions (SNR over the full sampled band, ppm offsets, the Wiener phase
 //! model) are in `docs/gates/channel.md`.
 
+use std::collections::VecDeque;
 use std::f64::consts::PI;
 
 /// A complex baseband sample.
@@ -462,7 +463,7 @@ impl FastAttackAgc {
                 look: 0,
                 sum: 0.0,
             },
-            powers: Vec::new(),
+            powers: VecDeque::with_capacity(self.lock_window.max(1)),
             was_held: false,
         }
     }
@@ -493,8 +494,9 @@ pub struct AgcRun {
     gain: f64,
     offset: Sample,
     state: AgcState,
-    /// Power after the gain, per sample, for the locked state's window.
-    powers: Vec<f64>,
+    /// Power after the gain of the last `lock_window` samples, oldest first: the locked state's
+    /// window (the run keeps no more than that).
+    powers: VecDeque<f64>,
     was_held: bool,
 }
 
@@ -555,7 +557,10 @@ impl AgcRun {
         );
         let peak = re.abs().max(im.abs());
         let power = re * re + im * im;
-        self.powers.push(power);
+        if self.powers.len() == agc.lock_window.max(1) {
+            self.powers.pop_front();
+        }
+        self.powers.push_back(power);
         if held {
             return out;
         }
@@ -610,7 +615,8 @@ impl AgcRun {
                 // The power value updates once per window, counted from the lock; the
                 // comparison stands until the next update.
                 if (n + 1 - *since).is_multiple_of(w) {
-                    let mean = self.powers[n + 1 - w..=n].iter().sum::<f64>() / w as f64;
+                    // The window's samples n + 1 − w ..= n, summed oldest first as before.
+                    let mean = self.powers.iter().sum::<f64>() / w as f64;
                     // A lock on nothing (level 0) is left by any power, never by less.
                     let dir = if mean > 0.0 && mean >= *level * 10f64.powf(agc.stronger_db / 10.0) {
                         1

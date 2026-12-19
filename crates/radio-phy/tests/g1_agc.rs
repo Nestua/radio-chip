@@ -889,3 +889,38 @@ fn the_control_stepped_a_sample_at_a_time_is_the_run_with_the_same_holds() {
     }
     assert!(run.locked());
 }
+
+#[test]
+fn the_locked_power_is_the_mean_of_exactly_one_window() {
+    // −90 dB at gain 70: 0.1 on the I rail, power 0.01; locked from 26 at gain 70, level 0.01
+    // (as in `a_weak_signal_locks_at_the_largest_gain`). The power updates at 89 (samples
+    // 26 … 89) and at 153 (90 … 153). One sample of 2.5 after the gain (power 6.25) among 63
+    // of 0.01: mean (6.25 + 0.63) / 64 = 0.1075 ≥ 0.01 · 10^(10/10) = 0.1, stronger; without
+    // it 0.01, neither stronger nor lost. The overload exit is off: the spike's peak does not
+    // unlock by itself.
+    let spike = |at: usize| {
+        let mut x = level(-90.0, 220);
+        x[at] = (2.5 / 10f64.powf(70.0 / 20.0), 0.0);
+        x
+    };
+    // The window's first sample counts: a spike at 26 stands from 89, eight samples, 89 … 96.
+    // The search then starts again at 97 (gain 70 already): settling 97 … 106, power over
+    // 107 … 122, locked again from 123.
+    let t = FastAttackAgc {
+        unlock_on_overload: false,
+        ..agc()
+    }
+    .run(&spike(26));
+    assert_eq!((t.locks.clone(), t.unlocks.clone()), (vec![26, 123], vec![96]));
+    // The sample before a window does not: a spike at 89 (the first window's last) stands
+    // 89 … 152, and the window 90 … 153 sets the comparison back to none at 153. With an
+    // exit count of 100 that is no unlock; a window one sample longer would still see the
+    // spike at 153 and unlock at 188.
+    let t = FastAttackAgc {
+        unlock_on_overload: false,
+        exit_count: 100,
+        ..agc()
+    }
+    .run(&spike(89));
+    assert_eq!((t.locks.clone(), t.unlocks.clone()), (vec![26], vec![]));
+}
