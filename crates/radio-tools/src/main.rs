@@ -37,10 +37,11 @@ use radio_phy::rx_front::{
     RISE_WAIVER, SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
 };
 use radio_phy::rx_front_fixed::{
-    cordic_angle, cordic_table, detector_a_trace_fixed, detector_a_trace_waiver,
+    cordic_angle, cordic_table, detector_a_trace_search, detector_a_trace_waiver,
     detector_trace_fixed, latest_start, ltf_corr, ltf_taps, nco_mix, nco_table, to_adc,
     FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, HandoffEnd, HandoffLinkBeat,
-    RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, Y_BITS,
+    RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, THETA_BITS,
+    Y_BITS,
 };
 use radio_phy::rx_handoff::{dc_offset_of_sums, run_handoff, HandoffReader, HandoffTiming};
 use radio_phy::rx_ofdm_fixed::{fft64_twiddles, fft64_window_fixed, FixedOfdmConfig};
@@ -400,6 +401,9 @@ fn rx_front_rom(out: &mut impl Write) -> io::Result<()> {
          \x20   localparam int STF_PERIOD     = {STF_PERIOD};\n\
          \x20   localparam int AUTOCORR_LEN   = {AUTOCORR_LEN};\n\
          \x20   localparam int DET_RUN        = {det_run};\n\
+         \x20   // Detector A's threshold θ² = theta/2^THETA_SHIFT, theta a THETA_BITS-bit input of\n\
+         \x20   // det_a (a register the MAC writes, Q18); THETA_NUM its reset value.\n\
+         \x20   localparam int THETA_BITS     = {THETA_BITS};\n\
          \x20   localparam int THETA_NUM      = {};\n\
          \x20   localparam int THETA_SHIFT    = {};\n\
          \x20   // Energy rise (R0-08c): the power of the last RISE_SHORT samples times\n\
@@ -858,20 +862,50 @@ fn det_y_segment(
     y: &[(i64, i64)],
     full_scale: bool,
 ) -> io::Result<[usize; 7]> {
-    let tr = detector_a_trace_fixed(y, &RxConfig::new(20e6), &FixedRxConfig::default());
+    let fx = FixedRxConfig::default();
+    det_y_segment_at(
+        out,
+        label,
+        fx.theta_num,
+        y,
+        &vec![true; y.len()],
+        full_scale,
+        500,
+    )
+}
+
+/// [`det_y_segment`] at the threshold register `theta` (θ² = theta/2^10) with the search
+/// enable `search` a sample at a time (Q18): `reset <label> <theta>`, then per sample
+/// `<y re> <y im> <search> <C re> <C im> <fire> <rise> <event>`; `need` firing samples and
+/// as many that do not (fewer at the register's ends, where one side is rare).
+fn det_y_segment_at(
+    out: &mut impl Write,
+    label: &str,
+    theta: i64,
+    y: &[(i64, i64)],
+    search: &[bool],
+    full_scale: bool,
+    need: usize,
+) -> io::Result<[usize; 7]> {
+    let fx = FixedRxConfig {
+        theta_num: theta,
+        ..FixedRxConfig::default()
+    };
+    let tr = detector_a_trace_search(y, search, &RxConfig::new(20e6), &fx, RISE_WAIVER);
     if tr.len() != y.len() {
-        return Err(io::Error::other("invalid FixedRxConfig"));
+        return Err(io::Error::other("invalid FixedRxConfig or search"));
     }
-    writeln!(out, "reset {label}")?;
+    writeln!(out, "reset {label} {theta}")?;
     let mut counts = [0; 7];
-    for (n, (s, t)) in y.iter().zip(&tr).enumerate() {
+    for (n, ((s, t), &en)) in y.iter().zip(&tr).zip(search).enumerate() {
         counts[5] += usize::from(t.rise);
         counts[6] += usize::from(!t.rise);
         writeln!(
             out,
-            "{} {} {} {} {} {} {}",
+            "{} {} {} {} {} {} {} {}",
             s.0,
             s.1,
+            u8::from(en),
             t.c.0,
             t.c.1,
             u8::from(t.fire),
@@ -885,7 +919,7 @@ fn det_y_segment(
         counts[4] += usize::from(t.p.0 >= 1 << 30 && t.p.1 >= 1 << 30);
     }
     let high = if full_scale { [500, 1000] } else { [0, 0] };
-    if counts[0] < 500 || counts[1] < 500 || counts[2] < high[0] || counts[4] < high[1] {
+    if counts[0] < need || counts[1] < need || counts[2] < high[0] || counts[4] < high[1] {
         return Err(io::Error::other(format!(
             "det_y {label}: the segment does not cover what the gate is for: {counts:?}"
         )));
@@ -914,7 +948,8 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "# reset <label> starts a segment; then <y re> <y im> <C re> <C im> <fire> <rise> <event>"
+        "# reset <label> <theta> starts a segment (θ² = theta/2^{}); then <y re> <y im> <search> <C re> <C im> <fire> <rise> <event>",
+        fx.theta_shift
     )?;
     let mut bits = XorShift32(0xDE7_0003);
     let mut word = || (0..32).fold(0u32, |acc, _| (acc << 1) | u32::from(bits.next_bit()));
@@ -1033,6 +1068,65 @@ fn det_y_vectors(out: &mut impl Write) -> io::Result<()> {
             .find(|y| events_with(y, RISE_WAIVER) != events_with(y, other))
             .ok_or_else(|| io::Error::other(format!("det_y: no seed for {label}")))?;
         add(det_y_segment(out, label, &y, false)?);
+    }
+    // Q18: the threshold a register of THETA_BITS bits. Each bit set and clear in some
+    // segment (0x155, 0x2aa), its largest value, the slot's θ 0.265 and a low one, on the
+    // corners whose metric sweeps from 0 to 1.
+    let corners_y = segment(3000, &corners, &same);
+    for (label, th) in [
+        ("theta_slot", 72),
+        ("theta_0x155", 0x155),
+        ("theta_0x2aa", 0x2aa),
+        ("theta_max", (1 << THETA_BITS) - 1),
+        ("theta_low", 16),
+    ] {
+        add(det_y_segment_at(
+            out,
+            label,
+            th,
+            &corners_y,
+            &vec![true; corners_y.len()],
+            false,
+            200,
+        )?);
+    }
+    // The search enable: windows of 30 to 285 samples on and off over the power steps and a
+    // waiver scene, at the shipped θ and at the slot's; some events fall inside, some outside.
+    let mut wbits = XorShift32(0xDE7_0018);
+    let mut windows = |n: usize| -> Vec<bool> {
+        let (mut v, mut on) = (Vec::with_capacity(n), true);
+        while v.len() < n {
+            let len = 30 + (0..8).fold(0usize, |a, _| (a << 1) | usize::from(wbits.next_bit()));
+            v.extend(std::iter::repeat_n(on, len));
+            on = !on;
+        }
+        v.truncate(n);
+        v
+    };
+    let scene = waiver_scene(7);
+    for (label, th, y) in [
+        ("search_steps", fx.theta_num, &steps),
+        ("search_waiver", fx.theta_num, &scene),
+        ("search_slot", 72, &scene),
+    ] {
+        let en = windows(y.len());
+        let ev = |s: &[bool]| -> usize {
+            let f = FixedRxConfig {
+                theta_num: th,
+                ..fx
+            };
+            detector_a_trace_search(y, s, &rx, &f, RISE_WAIVER)
+                .iter()
+                .filter(|t| t.event)
+                .count()
+        };
+        let (all, kept) = (ev(&vec![true; y.len()]), ev(&en));
+        if kept < 3 || all < kept + 3 {
+            return Err(io::Error::other(format!(
+                "det_y {label}: the windows keep {kept} of {all} events"
+            )));
+        }
+        add(det_y_segment_at(out, label, th, y, &en, false, 150)?);
     }
     if total[0] < 1000
         || total[1] < 1000

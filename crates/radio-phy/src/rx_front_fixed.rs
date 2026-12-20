@@ -33,6 +33,10 @@ pub const Y_BITS: u32 = ADC_BITS + 1;
 /// An integer complex sample.
 pub type IQ = (i64, i64);
 
+/// Bits of detector A's threshold register θ² (`FixedRxConfig::theta_num`): a value below
+/// 2^10 at 2^−10, θ from 0 to just under 1 in steps of 0.002 or finer above θ 0.25 (Q18).
+pub const THETA_BITS: u32 = 10;
+
 /// Word lengths and constants of the fixed-point receiver front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedRxConfig {
@@ -41,9 +45,9 @@ pub struct FixedRxConfig {
     /// Bits D of the samples entering detector A and the provisional latch.
     pub det_bits: u32,
     /// Detector threshold θ² as `theta_num / 2^theta_shift`: `rx_front::AUTOCORR_THRESHOLD`
-    /// squared, 11840/2^16 (θ 0.425046) — of the 16-bit numerators at or above 0.425², the
-    /// nearest with 5 set bits (each set bit is an operand of the RTL's comparison;
-    /// 11838, the nearest at or above, has 8).
+    /// squared, 185/2^10 (θ 0.425046, the value 11840/2^16 had) — the nearest at or above
+    /// 0.425². In the RTL a register of [`THETA_BITS`] bits at 2^−10 that the MAC writes
+    /// (Q18, the founder 2026-12-20), its reset value this one; below 2^[`THETA_BITS`].
     pub theta_num: i64,
     /// See [`FixedRxConfig::theta_num`].
     pub theta_shift: u32,
@@ -86,8 +90,8 @@ impl Default for FixedRxConfig {
         Self {
             dc_frac: 10,
             det_bits: 13,
-            theta_num: 11840,
-            theta_shift: 16,
+            theta_num: 185,
+            theta_shift: 10,
             rho_num: 1624,
             rho_shift: 10,
             cordic_iters: 16,
@@ -125,6 +129,7 @@ impl FixedRxConfig {
             && (1..=30).contains(&self.dc_frac)
             && (0..=64).contains(&self.coarse_weight_64)
             && self.theta_shift <= 16
+            && (0..1 << THETA_BITS).contains(&self.theta_num)
             && (0..1 << 16).contains(&self.rho_num)
             && self.rho_shift <= 16
     }
@@ -691,7 +696,22 @@ pub fn detector_a_trace_waiver(
     fx: &FixedRxConfig,
     waiver: usize,
 ) -> Vec<DetectorATrace> {
-    if !fx.is_valid() {
+    detector_a_trace_search(y, &vec![true; y.len()], cfg, fx, waiver)
+}
+
+/// [`detector_a_trace_waiver`] with a search enable a sample at a time (Q18, the founder
+/// 2026-12-20: a TDMA slot searches only its window): a sample with `search[n]` false counts
+/// as one that does not fire for the run (the run restarts; no event), while C, P, `fire`,
+/// `rise` and the waiver's count go on. Empty for an invalid configuration or a `search` of
+/// another length.
+pub fn detector_a_trace_search(
+    y: &[IQ],
+    search: &[bool],
+    cfg: &RxConfig,
+    fx: &FixedRxConfig,
+    waiver: usize,
+) -> Vec<DetectorATrace> {
+    if !fx.is_valid() || search.len() != y.len() {
         return Vec::new();
     }
     let mut det = DetFixed::new();
@@ -703,7 +723,7 @@ pub fn detector_a_trace_waiver(
         .map(|(n, &s)| {
             let fire = det.push(narrow_iq(s, Y_BITS, fx.det_bits), fx);
             let mut event = false;
-            if fire && (det.rise || n < waive_until) {
+            if search[n] && fire && (det.rise || n < waive_until) {
                 count += 1;
                 if count >= run {
                     event = true;
@@ -1938,7 +1958,7 @@ mod tests {
     #[test]
     fn detector_a_alone_matches_the_definition_at_full_scale() {
         let (cfg, fx) = (RxConfig::new(20e6), FixedRxConfig::default());
-        assert_eq!((fx.det_bits, fx.theta_num, fx.theta_shift), (13, 11840, 16));
+        assert_eq!((fx.det_bits, fx.theta_num, fx.theta_shift), (13, 185, 10));
         let mut s = 0x5eed_0002_u64;
         let mut y: Vec<IQ> = Vec::new();
         for n in 0..3000 {

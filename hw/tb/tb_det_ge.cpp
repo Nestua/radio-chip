@@ -1,6 +1,7 @@
 // Gate for the threshold of hw/rtl/det_a.sv over the whole range of its operands:
-// 2^THETA_SHIFT·(c_re² + c_im²) ≥ THETA_NUM·P1·P2, as stages 3 and 4 make it (each square as
-// three half-width products with an offset, summed in lib/sumge_alone.sv), against exact
+// 2^THETA_SHIFT·(c_re² + c_im²) ≥ theta·P1·P2, as stages 3 and 4 make it (each square as
+// three half-width products with an offset, P1·P2 gated by each bit of the register theta
+// (Q18), summed in lib/sumge_alone.sv), against exact
 // 128-bit arithmetic. The registers of stage 2 (c_re, c_im, p1, p2) are written from here and
 // the comparison's output read two clocks on, with no sample going in.
 // Why it exists: det's vectors come through a 12-bit ADC and keep |C| under 2^29, so the upper
@@ -8,8 +9,9 @@
 // passed every other gate (docs/gates/rx_front.md, 2026-11-30, the review).
 // Here: any C of 32 bits, signed, with the corners of the halves (hi = −2^15, −1, 0; lo = 0,
 // all ones); P1, P2 of 31 bits; thresholds within ±2 of each C's own; constructed exact
-// equalities and their neighbours. The gate fails also if it made no equality or no C of
-// 2^30 or more. The model's counterpart is radio_phy's detector (its threshold); the chain
+// equalities and their neighbours; theta any THETA_BITS-bit value, its corners (0, 1, the
+// largest, each bit alone, 0x155, 0x2aa) often. The gate fails also if it made no equality
+// or no C of 2^30 or more. The model's counterpart is radio_phy's detector (its threshold); the chain
 // with samples is make -C hw det.
 // Exit code 0 = gate passed.
 
@@ -28,13 +30,24 @@ using u128 = unsigned __int128;
 using i128 = __int128;
 
 // rx_front_rom_pkg's constants (hw/rtl/gen); a change there fails this gate until it follows.
-constexpr uint64_t THETA_NUM = 11840;
-constexpr int THETA_SHIFT = 16;
+constexpr int THETA_BITS = 10;
+constexpr int THETA_SHIFT = 10;
 constexpr uint32_t P_MAX = 0x7fffffffu;  // P_W = 31 bits
 
 std::mt19937_64 rng(0x5063e002);
 Vdet_a* dut;
 long cases = 0, wrong = 0, trues = 0, equal = 0, high = 0;
+uint64_t theta = 185;  // the register's value for the next check
+
+// A value of the threshold register: any, or a corner.
+uint64_t pick_theta() {
+    static const uint64_t c[] = {0, 1, 1023, 1022, 0x155, 0x2aa, 185, 72, 512, 511};
+    switch (rng() % 4) {
+    case 0: return c[rng() % (sizeof c / sizeof *c)];
+    case 1: return 1ull << (rng() % THETA_BITS);
+    default: return rng() % (1ull << THETA_BITS);
+    }
+}
 
 void tick() {
     dut->clk = 0;
@@ -57,6 +70,7 @@ void check(int32_t cr, int32_t ci, uint32_t p1, uint32_t p2) {
     r->det_a__DOT__c_im = static_cast<uint32_t>(ci);
     r->det_a__DOT__p1 = p1;
     r->det_a__DOT__p2 = p2;
+    dut->theta = static_cast<uint32_t>(theta);
     tick();
     tick();
     if (static_cast<int32_t>(r->det_a__DOT__c_re) != cr ||
@@ -66,7 +80,7 @@ void check(int32_t cr, int32_t ci, uint32_t p1, uint32_t p2) {
         std::exit(2);
     }
     const u128 lhs = lhs_of(cr, ci);
-    const u128 rhs = static_cast<u128>(THETA_NUM) * p1 * p2;
+    const u128 rhs = static_cast<u128>(theta) * p1 * p2;
     const bool want = lhs >= rhs;
     const bool got = r->det_a__DOT__ge4;
     cases++;
@@ -76,8 +90,8 @@ void check(int32_t cr, int32_t ci, uint32_t p1, uint32_t p2) {
             std::llabs(static_cast<long long>(ci)) >= (1LL << 30);
     if (want != got) {
         if (wrong < 10)
-            std::printf("MISMATCH c_re=%d c_im=%d p1=%u p2=%u want=%d got=%d\n", cr, ci, p1, p2,
-                        want, got);
+            std::printf("MISMATCH theta=%llu c_re=%d c_im=%d p1=%u p2=%u want=%d got=%d\n",
+                        static_cast<unsigned long long>(theta), cr, ci, p1, p2, want, got);
         wrong++;
     }
 }
@@ -114,6 +128,8 @@ int main(int argc, char** argv) {
     dut->in_re = 0;
     dut->in_im = 0;
     dut->clear = 0;
+    dut->search_en = 1;
+    dut->theta = 185;
     tick();
     tick();
     dut->rst_n = 1;
@@ -121,11 +137,12 @@ int main(int argc, char** argv) {
 
     // 1. Values of C against thresholds at and beside their own, and against random ones.
     for (int n = 0; n < 400000; n++) {
+        theta = pick_theta();
         const int32_t cr = value(), ci = value();
         uint32_t p1 = 1 + static_cast<uint32_t>(rng() % P_MAX);
         if (rng() % 3 == 0) p1 = 1u << (rng() % 31);
         if (rng() % 7 == 0) p1 = P_MAX;
-        const u128 q = lhs_of(cr, ci) / (static_cast<u128>(THETA_NUM) * p1);
+        const u128 q = theta == 0 ? ~u128{0} : lhs_of(cr, ci) / (static_cast<u128>(theta) * p1);
         if (q > P_MAX) {  // the threshold is beyond p2's range
             check(cr, ci, p1, static_cast<uint32_t>(rng()));
             check(cr, ci, p1, P_MAX);
@@ -137,14 +154,15 @@ int main(int argc, char** argv) {
         }
         check(cr, ci, static_cast<uint32_t>(rng()), static_cast<uint32_t>(rng()));
     }
-    // 2. Exact equalities: THETA_NUM = 2^t·K with K odd, so C = K·(u + jv),
-    //    P1 = 2^(16 − t)·K and P2 = u² + v² give 2^16·|C|² = THETA_NUM·P1·P2; with P2 ± 1,
-    //    and P1, P2 exchanged (11840 = 2^6·185).
-    int t = 0;
-    while (((THETA_NUM >> t) & 1) == 0) t++;
-    const int32_t K = static_cast<int32_t>(THETA_NUM >> t);
-    const uint32_t pe = (1u << (16 - t)) * static_cast<uint32_t>(K);
+    // 2. Exact equalities: theta = 2^t·K with K odd, so C = K·(u + jv),
+    //    P1 = 2^(10 − t)·K and P2 = u² + v² give 2^10·|C|² = theta·P1·P2; with P2 ± 1,
+    //    and P1, P2 exchanged.
     for (int n = 0; n < 150000; n++) {
+        do theta = pick_theta(); while (theta == 0);
+        int t = 0;
+        while (((theta >> t) & 1) == 0) t++;
+        const int32_t K = static_cast<int32_t>(theta >> t);
+        const uint32_t pe = (1u << (THETA_SHIFT - t)) * static_cast<uint32_t>(K);
         const int bits = 1 + rng() % 15;
         int32_t u = static_cast<int32_t>(rng() & ((1u << bits) - 1));
         int32_t v = static_cast<int32_t>(rng() & ((1u << bits) - 1));

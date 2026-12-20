@@ -8,7 +8,8 @@
 // Each `reset` segment starts from reset. Samples are fed with an idle cycle after every 5th
 // and two after every 13th; C must come (c_valid) exactly kCLatency clock edges after the
 // edge that takes its sample and fire/event kDLatency edges after it (the 4 of make -C hw
-// det less the blocker's one). Each segment ends with three junk
+// det less the blocker's one). The threshold register `theta` is the segment's (written
+// during its reset); `search_en` comes with each sample, garbage while idle (Q18). Each segment ends with three junk
 // samples whose fire/event are still in the pipeline at the next reset: none may come out.
 // Exit code 0 = gate passed.
 
@@ -33,12 +34,13 @@ constexpr long kCLatency = 1;
 constexpr long kDLatency = 4;
 
 struct Sample {
-    long yr, yi, cr, ci, fire, rise, event;
+    long yr, yi, search, cr, ci, fire, rise, event;
     long cycle = 0;
 };
 
 struct Segment {
     std::string label;
+    long theta = 0;
     std::vector<Sample> s;
 };
 
@@ -96,6 +98,7 @@ struct Gate {
         dut.rst_n = 0;
         dut.in_valid = 0;
         dut.clear = 0;
+        dut.theta = static_cast<uint32_t>(seg.theta);
         tick();
         tick();
         dut.rst_n = 1;
@@ -105,12 +108,14 @@ struct Gate {
             dut.in_valid = 1;
             dut.in_re = static_cast<uint32_t>(x.yr) & ((1u << kYBits) - 1);
             dut.in_im = static_cast<uint32_t>(x.yi) & ((1u << kYBits) - 1);
+            dut.search_en = static_cast<uint8_t>(x.search);
             want_y.push_back(x);
             want_d.push_back(x);
             tick();
             dut.in_valid = 0;
             dut.in_re = 0xfff;  // garbage while idle
             dut.in_im = 0x1000;
+            dut.search_en = static_cast<uint8_t>(!x.search);  // garbage while idle
             if (n % 5 == 4) tick();
             if (n % 13 == 12) {
                 tick();
@@ -161,12 +166,15 @@ int main(int argc, char** argv) {
         if (!(f >> a)) continue;
         if (a == "reset") {
             segments.push_back({});
-            f >> segments.back().label;
+            if (!(f >> segments.back().label >> segments.back().theta)) {
+                std::cerr << "malformed reset line: " << line << "\n";
+                return 2;
+            }
             continue;
         }
         Sample x{};
         x.yr = std::stol(a);
-        if (segments.empty() || !(f >> x.yi >> x.cr >> x.ci >> x.fire >> x.rise >> x.event)) {
+        if (segments.empty() || !(f >> x.yi >> x.search >> x.cr >> x.ci >> x.fire >> x.rise >> x.event)) {
             std::cerr << "malformed vector line: " << line << "\n";
             return 2;
         }

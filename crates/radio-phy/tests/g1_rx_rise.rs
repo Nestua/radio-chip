@@ -16,7 +16,9 @@ use radio_phy::rx_front::{
     detections, detector_metric, front, short_training_period, RxConfig, AUTOCORR_RUN,
     AUTOCORR_THRESHOLD, RISE_GAP, RISE_LONG, RISE_RATIO, RISE_SHORT,
 };
-use radio_phy::rx_front_fixed::{detector_a_trace_fixed, FixedRxConfig, IQ};
+use radio_phy::rx_front_fixed::{
+    detector_a_trace_fixed, detector_a_trace_search, FixedRxConfig, IQ, THETA_BITS,
+};
 use std::f64::consts::PI;
 
 type C = (f64, f64);
@@ -56,6 +58,19 @@ fn rise_db(y: &[C], n: usize) -> f64 {
 /// samples where the metric is within `eps` of θ or the rise within `eps_db` of ρ (the
 /// integer constants and rounding may decide there).
 fn reference(y: &[C], m: &[f64], eps: f64, eps_db: f64) -> (Vec<usize>, Vec<usize>) {
+    reference_at(y, m, 0.425, &vec![true; y.len()], eps, eps_db)
+}
+
+/// [`reference`] at threshold `theta`, counting only the samples with `search` set (Q18: the
+/// slot's window; a sample outside it restarts the run, as one that does not fire).
+fn reference_at(
+    y: &[C],
+    m: &[f64],
+    theta: f64,
+    search: &[bool],
+    eps: f64,
+    eps_db: f64,
+) -> (Vec<usize>, Vec<usize>) {
     let (mut run, mut ev, mut near) = (0, Vec::new(), Vec::new());
     // After an event the rise is waived for its search window (264 samples).
     let mut waive_until = 0;
@@ -66,8 +81,10 @@ fn reference(y: &[C], m: &[f64], eps: f64, eps_db: f64) -> (Vec<usize>, Vec<usiz
     for (n, &mn) in m.iter().enumerate().take(y.len()) {
         let r = rise_db(y, n);
         let rise = r >= 2.0 || n < waive_until;
-        let on_edge = (mn - 0.425).abs() < eps || (n >= waive_until && (r - 2.0).abs() < eps_db);
-        if mn >= 0.425 && rise || on_edge {
+        let on = search[n];
+        let on_edge =
+            on && ((mn - theta).abs() < eps || (n >= waive_until && (r - 2.0).abs() < eps_db));
+        if on && mn >= theta && rise || on_edge {
             stretch.push(n);
             stretch_near |= on_edge;
         } else {
@@ -80,7 +97,7 @@ fn reference(y: &[C], m: &[f64], eps: f64, eps_db: f64) -> (Vec<usize>, Vec<usiz
         if on_edge {
             near.push(n);
         }
-        if mn >= 0.425 && rise {
+        if on && mn >= theta && rise {
             run += 1;
             if run >= 8 {
                 ev.push(n);
@@ -132,9 +149,9 @@ fn the_default_is_the_founders_decision() {
     let b = cfg.with_detector(radio_phy::rx_front::Detector::MatchedFilter);
     assert_eq!(b.rise, None);
     let fx = FixedRxConfig::default();
-    // θ² = 11840/2^16 (θ 0.425046), ρ = 1624/2^10 (2.0029 dB): at or above the decision,
-    // the nearest with 5 set bits each.
-    assert_eq!((fx.theta_num, fx.theta_shift), (11840, 16));
+    // θ² = 185/2^10 (θ 0.425046, a 10-bit register since Q18), ρ = 1624/2^10 (2.0029 dB):
+    // the nearest at or above the decision.
+    assert_eq!((fx.theta_num, fx.theta_shift), (185, 10));
     assert_eq!((fx.rho_num, fx.rho_shift), (1624, 10));
 }
 
@@ -203,7 +220,7 @@ fn the_integer_rule_is_the_float_one_on_the_same_samples() {
             .collect();
         let yf: Vec<C> = y.iter().map(|v| (v.0 as f64, v.1 as f64)).collect();
         let m = radio_phy::rx_front::autocorrelation_metric(&yf, 48);
-        // θ² 11840/2^16 is θ + 4.6·10⁻⁵, ρ 1624/2^10 is 2.0029 dB.
+        // θ² 185/2^10 is θ + 4.6·10⁻⁵, ρ 1624/2^10 is 2.0029 dB.
         let (want, near) = reference(&yf, &m, 1e-3, 0.01);
         let got: Vec<usize> = detector_a_trace_fixed(&y, &cfg, &fx)
             .iter()
@@ -234,6 +251,65 @@ fn the_integer_rule_is_the_float_one_on_the_same_samples() {
     assert!(events > 100);
     // Each differing event is explained above; a sample on the edge moves every later event
     // of its stretch, so they come in groups.
+    assert!(differ * 20 <= events, "{differ} of {events}");
+}
+
+#[test]
+fn a_settable_threshold_and_a_search_window_follow_the_written_out_rule() {
+    // Q18 (the founder, 2026-12-20): θ² a register of THETA_BITS bits at 2^-10, and a search
+    // enable a sample at a time. At θ from the slot's 0.265 to above the shipped 0.425, with
+    // windows of 400 samples searched in 2000 (the slot's gating, `rxfront slot`), the integer
+    // events are the rule's except within a rounding of θ or ρ.
+    let cfg = RxConfig::new(20e6);
+    assert_eq!(THETA_BITS, 10);
+    let mut rng = Rng::new(0x08c_e018);
+    let (mut events, mut differ, mut gated) = (0, 0, 0);
+    for &num in &[72i64, 93, 126, 185, 256] {
+        let fx = FixedRxConfig {
+            theta_num: num,
+            theta_shift: 10,
+            ..FixedRxConfig::default()
+        };
+        let theta = (num as f64 / 1024.0).sqrt();
+        let x = scene(&mut rng, 16);
+        let k = 2048.0 * 10f64.powf(-15.0 / 20.0) / mean_power(&x).sqrt();
+        let y: Vec<IQ> = x
+            .iter()
+            .map(|v| ((v.0 * k).round() as i64, (v.1 * k).round() as i64))
+            .collect();
+        let yf: Vec<C> = y.iter().map(|v| (v.0 as f64, v.1 as f64)).collect();
+        let m = radio_phy::rx_front::autocorrelation_metric(&yf, 48);
+        let search: Vec<bool> = (0..y.len()).map(|n| n % 2000 < 400).collect();
+        let (all, _) = reference_at(&yf, &m, theta, &vec![true; y.len()], 1e-3, 0.01);
+        let (want, near) = reference_at(&yf, &m, theta, &search, 1e-3, 0.01);
+        gated += all.len() - want.len().min(all.len());
+        let got: Vec<usize> = detector_a_trace_search(&y, &search, &cfg, &fx, 264)
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.event)
+            .map(|(n, _)| n)
+            .collect();
+        events += want.len();
+        let only: Vec<usize> = got
+            .iter()
+            .filter(|e| !want.contains(e))
+            .chain(want.iter().filter(|e| !got.contains(e)))
+            .copied()
+            .collect();
+        for e in &only {
+            assert!(
+                near.binary_search(e).is_ok(),
+                "θ² {num}/2^10: event {e} differs away from the boundary"
+            );
+            assert!(
+                search[*e],
+                "θ² {num}/2^10: an event outside the window at {e}"
+            );
+        }
+        differ += only.len();
+    }
+    println!("{events} events in the windows, {gated} the windows removed, {differ} differing near the boundary");
+    assert!(events > 50 && gated > 50, "{events} {gated}");
     assert!(differ * 20 <= events, "{differ} of {events}");
 }
 
