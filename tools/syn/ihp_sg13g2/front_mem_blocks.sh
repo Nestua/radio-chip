@@ -5,7 +5,8 @@
 #
 #   front_mem_blocks.sh <tag> <src>   runs asic-<tag>_<block> from the tree <src> (hw/rtl
 #                                     under it), with probe_run.sh
-#   ONLY="rx_search rx_front"         the blocks to run (default: all four)
+#   ONLY="rx_search rx_front"         the blocks to run (default: the four of the front;
+#                                     det_a and det_b only when named)
 #
 # The stores go through the probe's wrapper (ram_1w1r.sv beside this file, as ram_1w1r_ihp.sv
 # in the run): rx_decide's history (512 × 32, two read ports) is two of the PDK's 512 × 32
@@ -54,5 +55,8 @@ want() { case " ${ONLY:-rx_latch rx_search rx_decide rx_front} " in *" $1 "*) re
 want rx_latch  && mk rx_latch  rx_latch.sv
 want rx_search && mk rx_search rx_search.sv
 want rx_decide && mk rx_decide nco.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv
+# The detectors alone (ONLY="det_a det_b"): det_a with its S memory, det_b (Q22) none.
+want det_a     && mk det_a     det_a.sv
+want det_b     && mk det_b     det_b.sv
 want rx_front  && mk rx_front  dc_block.sv det_a.sv cordic_iter.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv rx_front.sv
 date +%H:%M
