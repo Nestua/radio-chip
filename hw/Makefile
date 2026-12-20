@@ -21,8 +21,9 @@ VEC_BLOCKS := scrambler conv_encoder viterbi round_sat ltf_corr nco det det_y de
 # `cordic_arb` (the pipelined block they were made for went with ADR 0012).
 VEC_ONLY  := cordic
 # `handoff_forced` holds the hand-off to itself. `tt_probe` is the silicon probe's Tiny Tapeout
-# harness (R0-14), replaying the scrambler's and the encoder's vectors through its pins.
-BLOCKS    := ram sumge det_ge narrow cordic_arb cordic_iter handoff_forced tt_probe $(VEC_BLOCKS)
+# harness (R0-14), replaying the scrambler's and the encoder's vectors through its pins;
+# `ring_meter` counts its ring oscillators' edges (ADR 0014).
+BLOCKS    := ram sumge det_ge narrow cordic_arb cordic_iter handoff_forced tt_probe ring_meter $(VEC_BLOCKS)
 # Generated SystemVerilog (rvec).
 GEN_RTL   := rtl/gen/rx_front_rom_pkg.sv
 GEN_FFT   := rtl/gen/fft64_rom_pkg.sv
@@ -36,6 +37,7 @@ ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
 TOP_sumge     := sumge_alone
+TOP_ring_meter := ring_meter
 TOP_det_ge    := det_a
 TOP_det_y     := det_a
 TOP_det_b     := det_b
@@ -76,6 +78,7 @@ TOP_handoff_forced := handoff_alone
 TOP_handoff_n := handoff_n_chain
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
+SRC_ring_meter := asic/tt/ring_meter.sv
 SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv
 SRC_det_y     := $(SRC_det_ge)
 SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_b.sv
@@ -145,6 +148,13 @@ vectors:
 	cd .. && $(RVEC) rx-channel-pkg > hw/$(GEN_CHAN)
 	cd .. && $(RVEC) rx-symbol-pkg > hw/$(GEN_SYM)
 	cd .. && $(RVEC) rx-track-pkg > hw/$(GEN_TRK)
+
+# The ring oscillators' meter (ADR 0014 decision 6): known frequencies and phases at its input.
+ring_meter:
+	rm -rf obj_dir/ring_meter && mkdir -p obj_dir/ring_meter
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/ring_meter --top-module ring_meter \
+		$(SRC_ring_meter) tb/tb_ring_meter.cpp -o sim_ring_meter
+	./obj_dir/ring_meter/sim_ring_meter
 
 ram:
 	rm -rf obj_dir/ram && mkdir -p obj_dir/ram
