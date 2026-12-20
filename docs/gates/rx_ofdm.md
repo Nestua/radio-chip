@@ -2009,3 +2009,55 @@ regardless of the metric, n = M refused.
 
 Not here: the switch's timing (which antenna each chain listens to between packets), the
 metric's age, and an antenna that has not received for a while — the MAC's.
+
+## 2026-12-20 · R0-09 · TGn F at 20 MHz: the ISI case (`docs/gates/channel.md` open question 5)
+
+**Question.** The channel journal's open question 5. TGn F reaches 1 050 ns, past the 800 ns
+guard interval at 20 MHz. The data path's G2 tables stopped at TGn E, whose taps stay inside
+the guard. What does F cost, and does the integer data path hold through it?
+
+**Method** (`rxper fixedf 2000`, build server, 2026-12-20; `fixed`'s set-up).
+- **Frames:** 1 000-octet, 2 000 a point; clock offset uniform in ±40 ppm; the frame at
+  −12 dBFS at the 12-bit ADC.
+- **Front:** the integer acquisition for every receiver, and ADR 0008's stream to the
+  decoders.
+- **Three receivers:** float with fine soft values (G0's reference), float at the 8-bit soft
+  format (clip 3), and the integer data path at that format.
+- **Channel:** static TGn F, with E's grid one dB higher and eleven points a rate.
+
+**SNR at 10 % PER, and the integer path's loss against the float with fine soft values:**
+
+| Rate, Mb/s | 6 | 9 | 12 | 18 | 24 | 36 | 48 | 54 |
+|---|---|---|---|---|---|---|---|---|
+| float, fine (dB) | 6.9 | 10.6 | 10.3 | 14.0 | 15.7 | 20.6 | 24.2 | 27.4 |
+| integer, loss (dB) | +0.00 | +0.10 | −0.01 | +0.04 | −0.00 | +0.01 | +0.06 | +0.15 |
+
+**The floor at the top rates.** PER of the float receiver, fine soft values:
+
+| Rate | at the grid's top | PER there |
+|---|---|---|
+| 54 Mb/s | 31.5 to 34.5 dB | 0.021 to 0.035 |
+| 48 Mb/s | 30 to 32 dB | 0.005 to 0.007 |
+| 36 Mb/s | 27 to 29 dB | 0.001 to 0.002 |
+
+**Reading.**
+- **The integer data path holds through F.** The worst cell is +0.15 dB (54 Mb/s), inside the
+  0.2 dB budget.
+  - Over the grid, the integer path loses 250 frames more than the float at the format, of
+    176 000. The format itself costs 2 frames.
+  - That is more than TGn E's +2 of 144 000. The extra sits where the channel's
+    inter-symbol interference already sets a floor, at 54 Mb/s: 0.308 against 0.291 at
+    24.5 dB, and 0.026 against 0.021 at 33.5 dB.
+  - Not a defect the grid resolves; a point to watch if F ever becomes a target profile.
+- **F is the ISI case it was expected to be.**
+  - 54 Mb/s keeps 2 to 3 % PER at 31.5 to 34.5 dB, and 48 Mb/s about 0.5 %. The taps past
+    the 800 ns guard put energy of one symbol into the next, which no equaliser in a
+    one-tap-per-subcarrier receiver removes.
+  - The rates up to 24 Mb/s show no floor on this grid: 0.001 or less at the top.
+- **For the profiles.**
+  - Wi-Fi at 20 MHz in a large open space (F's setting) loses the top two rates to a
+    floor. Rate control would step down, as commodity chips do.
+  - The long-range profile's 5 and 10 MHz channels have 1.6 and 3.2 µs guards, which cover
+    F's 1 050 ns. The floor is a 20 MHz matter.
+
+**Closed:** `channel.md` open question 5. Nothing in the model or the RTL is changed.

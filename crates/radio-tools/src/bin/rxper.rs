@@ -1302,13 +1302,35 @@ fn main() -> ExitCode {
                 sweep(name, Channel::Tgn(m), &rx, start, 1.0, points, frames);
             }
         }
+        "fixedf" => {
+            // `fixed`'s three receivers through TGn F (150 ns rms, taps to 1050 ns: past the
+            // 800 ns guard at 20 MHz), the ISI case `docs/gates/channel.md` open question 5
+            // asks R0-09 for. E's grid one dB higher.
+            let rx = [
+                receiver("float fine", true, fine()),
+                receiver("float", true, base()),
+                Receiver {
+                    fixed: Some(FixedOfdmConfig::default()),
+                    ..receiver("integer", true, base())
+                },
+            ];
+            sweep(
+                "TGn F, static, float against integer data path (G2)",
+                Channel::Tgn(TgnModel::F),
+                &rx,
+                [6.0, 10.0, 10.0, 13.5, 15.0, 19.0, 22.0, 24.5],
+                1.0,
+                11,
+                n.unwrap_or(2000),
+            );
+        }
         "fixedw" => widths(n.unwrap_or(2000)),
         "stream" => streams(n.unwrap_or(2000)),
         "sfo" => sfo(n.unwrap_or(40)),
         "timing" => timing(n.unwrap_or(300)),
         _ => {
             eprintln!(
-                "usage: rxper awgn|tgn|sfo|timing|soft|soft2|softg2|softg3|softg4|fixed|fixedw|stream [frames]"
+                "usage: rxper awgn|tgn|sfo|timing|soft|soft2|softg2|softg3|softg4|fixed|fixedf|fixedw|stream [frames]"
             );
             return ExitCode::from(2);
         }

@@ -158,9 +158,11 @@ Mutation check (each restored with `cp` + `touch`):
    free source with fitted constants yet.
 4. TGn models are SISO here; MIMO angles, the moving-vehicle spike of model F (§4.7.2) and the
    fluorescent-light modulation (§4.7.3) are not modelled.
-5. TGn models cover delays up to 1050 ns (F) — beyond the 800 ns guard interval at 20 MHz; the
+5. ~~TGn models cover delays up to 1050 ns (F) — beyond the 800 ns guard interval at 20 MHz; the
    long-range profile at 5/10 MHz has 1.6/3.2 µs guards. R0-09 should test E/F at 20 MHz as the
-   ISI case.
+   ISI case.~~ Done 2026-12-20 (`docs/gates/rx_ofdm.md`, `rxper fixedf`): the integer data path
+   holds through F (+0.15 dB at most); 54 and 48 Mb/s keep a 2–3 % and 0.5 % floor from the
+   taps past the guard.
 
 ## 2026-11-19 · `agc_transient`: gain, phase and DC states while the gain control settles
 
