@@ -3896,3 +3896,57 @@ for the founder. Before it:
 - the shuttle's top wrapper;
 - if the founder wants it before a submission, a netlist simulation of a ring with delays
   (an event simulator, not Verilator).
+
+## 2026-12-20 · probe · the whole after Q18 step 2 (θ and the search enable at the pins, #218): one placement closes, one misses by under 5 ps
+
+**Runs.**
+- `tq1_rx_all` and `tq2_rx_all`, started with `rx_all.sh`'s seed argument 2 and 1.
+- The tree of #218's branch (`src-tq`), with detector A's threshold as a register input and the
+  search enable at the pins of `rx_front`, `rx_top` and `rx_top_n`.
+- `rx_all.sh`'s defaults (detector A's macros on the left edge, `rx_all_macros_edge2.tcl`),
+  16 threads each.
+- Kept as `asic-tq1_rx_all-keep` and `asic-tq2_rx_all-keep`.
+
+| Run | Placement | Clock tree | Global route | Final, setup | Hold, typical | Fast corner: setup / hold | Placed area | Power |
+|---|---|---|---|---|---|---|---|---|
+| `rq1_rx_all` (before Q18, 2026-12-18) | −1.97 | −0.82 | −0.40 | +0.22 | +0.15 | +1.82 / +0.15 | 8.85 mm² | 1.05 W |
+| `rq2_rx_all` | −2.65 | −0.96 | −0.20 | +0.10 | +0.02 | +1.62 / +0.08 | 8.83 mm² | 1.05 W |
+| `tq1_rx_all` | −2.44 | −0.75 | −0.46 | **−0.00** (under 5 ps) | +0.19 | +1.72 / +0.12 | 9.18 mm² | 1.28 W |
+| `tq2_rx_all` | −2.26 | −0.51 | −0.06 | **+0.31** | +0.23 | +1.66 / +0.14 | 8.90 mm² | 1.10 W |
+
+- Hold and the fast corner are from `tools/syn/ihp_sg13g2/corner.sh <run> typ|fast` on the
+  keep copies. `typ` reproduces the flow's final figures.
+- Area is the placed design area, and power is the flow's final report (internal, switching,
+  leakage at its defaults).
+
+**Where the margin is.**
+- **`tq1`'s only failing path:** the DC blocker's output `out_re[4]` → detector A's first
+  product `a_re1[27]`, −0.00 ns. Its neighbours `a_re1[26:22]`, `an1[25]` and `a_im1[25]` are at
+  +0.05 to +0.13.
+  - This is the path class `rq1` already showed at +0.27 / +0.30 (`dc_block`'s output →
+    `a_im1`, `an1`).
+  - Q18's threshold register does not sit on it.
+- **`tq2`'s worst path:** detector A's `l80_3` → `r5` (+0.31, as `rq2`'s +0.10). Next come the
+  correlator's `q_im` → `g_im` (+0.40) and the Viterbi's metric (+0.41 to +0.43).
+- **Hold at the fast corner:** `tq1` is +0.12 (the decision's correlator `ph1` → `t_a`), `tq2`
+  is +0.14.
+- **`tq1` repaired more** than the other three runs: 0.28 to 0.35 mm² more placed area and 0.18
+  to 0.23 W more power.
+
+**Reading.**
+- Q18 step 2 costs nothing systematic. Against `rq1` and `rq2` the finals moved by −0.22 and
+  +0.21 ns, inside the spread `tools/syn/README.md` records (the front's final slack moved by
+  0.5 ns between seeds with the same logic), not a trend.
+- But the whole's margin at 160 MHz is now set by `dc_block` → detector A's first stage, and
+  one placement in two misses on it. The README already notes two seeds of four failing
+  between `dc_block` and `det_a` at some corners.
+- The README's rule asks a margin alone of 0.5 ns for a path that runs 0.2 to 1.2 ns slower in
+  the whole.
+
+**Next.** Detector A's first stage alone:
+- the DC blocker's output into the products in the same cycle, so no latency change;
+- fixed on the block alone (`front_blocks.sh`'s `det_a`, run by itself) to 0.5 ns or more;
+- then the whole once more.
+
+If that needs an input register (one cycle of latency on detector A's path), it becomes a
+question to the founder.
