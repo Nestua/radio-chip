@@ -11,6 +11,7 @@ pub mod antenna_select;
 pub mod channel;
 pub mod convolutional;
 pub mod fixed;
+pub mod he_timing;
 pub mod interleaver;
 pub mod ldpc;
 pub mod ldpc_decoder;
