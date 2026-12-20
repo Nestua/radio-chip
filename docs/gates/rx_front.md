@@ -7124,7 +7124,8 @@ decided once the area is known. This entry is the model.
 - **Matched filter:** m(n) = Σ_{i<16} conj(q_i)·x(n−15+i), exact, below 2^18 a component.
   Each tap is a shift and an add: no multipliers.
 - **Metric:** num(n) = Σ_{p<4} |m(n−16p)|² (below 2^38), with E(n) the energy of the 64
-  samples ending at n (below 2^31). It is `rx_front::matched_filter_metric`'s definition.
+  samples ending at n (at most 2^31, reached only by 64 samples at −4096 on both axes: 32
+  bits unsigned in the RTL). It is `rx_front::matched_filter_metric`'s definition.
 - **Fire:** 2^10·num ≥ θ_B·‖q‖²·E, exact, on a full window with E > 0.
 - **θ_B:** `theta_b_num` at 2^−10, a 10-bit register (`THETA_B_BITS`). The default is 410
   (0.400); the slot's 20 µs window takes 333 (0.325).
@@ -7148,8 +7149,8 @@ decided once the area is known. This entry is the model.
   - three periods summed in place of four.
 
 **G2** (`rxfront slotbfix 400`, build server, 400 M noise samples, 4 000 frames a point).
-- **What is compared.** The integer detector on 13-bit samples (−15 dBFS rms) against the
-  float metric with the same taps on the unrounded samples.
+- **What is compared.** The integer detector on 13-bit samples (rms 15 dB below the ADC's 12-bit
+  full scale, 2048) against the float metric with the same taps on the unrounded samples.
 - **Thresholds.** θ_B at half the 1 FA/s budget, as in `slotbq`:
 
   | D | Float θ_B | Integer θ_B |
@@ -7169,8 +7170,11 @@ decided once the area is known. This entry is the model.
   | 250 | integer | 0.2670 | 0.6445 | 0.8860 | 0.8300 |
 
 - **Result.** The integer detector loses nothing measurable: Pd within 0.0005 everywhere,
-  the same thresholds. The comparison is exact, so the only difference is the samples'
-  rounding to 13 bits.
+  the same thresholds. The comparison is exact in the model (the G1 shows it), so the
+  only difference is the samples' rounding to 13 bits. The measurement compares the integer
+  ratio with the grid's values (0.325, 0.390), not the register's 333/2^10 (0.3252) and
+  410/2^10 (0.4004); both register values lie just above the thresholds measured, on the
+  conservative side.
 - **About the default θ_B.** At D 1 the budget θ_B is 0.390 here and 0.400 in `slotbq`. That
   gap comes from different noise samples (another thread count, so other seeds), with few
   events at those θ; the default 410 (0.400) is the conservative of the two.
