@@ -26,8 +26,8 @@ module ring_meter #(
     output logic         done,
     output logic [W-1:0] count
 );
-    // The synchroniser (s1, s2; the flow treats tick → s1 as a false path), and one more stage
-    // for the edge.
+    // The synchroniser (s1, s2; tick → s1 is unconstrained in the flow because the rings have no
+    // clock there, which is what a false path would ask), and one more stage for the edge.
     logic s1, s2, s3;
     always_ff @(posedge clk) begin
         if (!rst_n) {s1, s2, s3} <= '0;
