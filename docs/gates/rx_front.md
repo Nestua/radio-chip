@@ -7110,3 +7110,71 @@ Mutants of `rx_front`'s wiring:
 
 `rx_top` and `rx_top_n` pass the pins straight to `rx_front`. Their gates (`make -C hw rx_top
 rx_top_n`) drive the reset value and the search on: the closed-loop model they replay runs so.
+## 2026-12-20 · R0-08c · Q22: detector B in integer arithmetic, 3-bit taps (G0, G1, G2)
+
+The founder decided Q22 on 2026-12-20: add detector B for the TDMA slot's search, with 3-bit
+taps. The model and G1/G2 come first, then the RTL and an area probe. Whether Wi-Fi uses it is
+decided once the area is known. This entry is the model.
+
+**G0, the block.** `radio_phy::rx_front_fixed::detector_b_trace_fixed(y, search, fx)`.
+- **Samples:** detector A's, y at 13 bits narrowed to `det_bits`.
+- **Taps:** `DETECTOR_B_TAPS`, the STF period (§17.3.3) with each component rounded to
+  `B_TAP_BITS` = 3 bits, the largest at ±3:
+  1+1j, −3, −2j, 3, 2, 3, −2j, −3, 1+1j, −3j, −2, 3j, 2j, 3j, −2, −3j. ‖q‖² = 100.
+- **Matched filter:** m(n) = Σ_{i<16} conj(q_i)·x(n−15+i), exact, below 2^18 a component.
+  Each tap is a shift and an add: no multipliers.
+- **Metric:** num(n) = Σ_{p<4} |m(n−16p)|² (below 2^38), with E(n) the energy of the 64
+  samples ending at n (below 2^31). It is `rx_front::matched_filter_metric`'s definition.
+- **Fire:** 2^10·num ≥ θ_B·‖q‖²·E, exact, on a full window with E > 0.
+- **θ_B:** `theta_b_num` at 2^−10, a 10-bit register (`THETA_B_BITS`). The default is 410
+  (0.400); the slot's 20 µs window takes 333 (0.325).
+- **Run and enable:** the run is 1 (`MATCHED_RUN`). An event needs the search enable, as for
+  A (Q18).
+
+**G1** (`tests/g1_rx_detector_b.rs`).
+- **The taps against the standard.** The reference is the short period in OpenOFDM's tables,
+  run as a black box (`tests/fixtures/preamble_openofdm.txt`, the Annex's 3-decimal values).
+  Rounded to 3 bits it gives `DETECTOR_B_TAPS` exactly; no component lies within 0.1 of a
+  rounding edge. A unit test derives the same table from the model's STF.
+- **The decisions against the float metric.** At θ_B 333 and 410, on scenes of 12 frames
+  each at −4 to 2 dB SNR with a CFO, `fire` is the float metric ≥ θ_B at every sample.
+  - 519 samples fire and 154 451 on a full window do not.
+  - No sample lies within 10⁻⁹ of θ_B.
+- **The enable.** Events are `fire` with the enable set, and `fire` itself is unchanged by it.
+- **Mutants**, each failing the gate:
+  - one tap's sign flipped;
+  - the energy window one sample short;
+  - the threshold one bit off;
+  - three periods summed in place of four.
+
+**G2** (`rxfront slotbfix 400`, build server, 400 M noise samples, 4 000 frames a point).
+- **What is compared.** The integer detector on 13-bit samples (−15 dBFS rms) against the
+  float metric with the same taps on the unrounded samples.
+- **Thresholds.** θ_B at half the 1 FA/s budget, as in `slotbq`:
+
+  | D | Float θ_B | Integer θ_B |
+  |---|---|---|
+  | 1 | 0.390 | 0.390 |
+  | 250 | 0.325 | 0.325 |
+
+  Events a sample agree within 1 % on the whole grid, for example at 0.325: 2.59·10⁻⁶
+  float, 2.60·10⁻⁶ integer; at 0.350, 4.63·10⁻⁷ and 4.60·10⁻⁷.
+- **B alone, Pd within 80 samples of the STF's start:**
+
+  | D | Arithmetic | AWGN −4 dB | AWGN −2 dB | AWGN 0 dB | TGn D 6 dB |
+  |---|---|---|---|---|---|
+  | 1 | float | 0.0668 | 0.3285 | 0.6863 | 0.6747 |
+  | 1 | integer | 0.0668 | 0.3280 | 0.6863 | 0.6745 |
+  | 250 | float | 0.2670 | 0.6442 | 0.8860 | 0.8300 |
+  | 250 | integer | 0.2670 | 0.6445 | 0.8860 | 0.8300 |
+
+- **Result.** The integer detector loses nothing measurable: Pd within 0.0005 everywhere,
+  the same thresholds. The comparison is exact, so the only difference is the samples'
+  rounding to 13 bits.
+- **About the default θ_B.** At D 1 the budget θ_B is 0.390 here and 0.400 in `slotbq`. That
+  gap comes from different noise samples (another thread count, so other seeds), with few
+  events at those θ; the default 410 (0.400) is the conservative of the two.
+
+**Next.** The RTL `det_b` (G3 against `detector_b_trace_fixed`), then its area alone and
+beside `det_a` (Q22: the Wi-Fi decision waits for the area). The hybrid A ∨ B at the front's
+event, and B's θ_B register at the pins, come with the RTL.

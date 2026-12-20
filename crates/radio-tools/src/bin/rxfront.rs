@@ -54,7 +54,8 @@ use radio_phy::rx_front::{
     MATCHED_RUN,
 };
 use radio_phy::rx_front_fixed::{
-    acquire_fixed, acquisitions_fixed, detections_fixed, to_adc, FixedRxConfig, ADC_FULL_SCALE,
+    acquire_fixed, acquisitions_fixed, detections_fixed, detector_b_taps, detector_b_trace_fixed,
+    to_adc, FixedRxConfig, ADC_FULL_SCALE,
 };
 use radio_phy::rx_ofdm::{decode_ppdu, RxOfdmConfig};
 
@@ -2727,6 +2728,162 @@ fn slotbq(million: usize) {
     }
 }
 
+/// R0-08c, Q22 (G2): detector B in integer arithmetic (`detector_b_trace_fixed`: 3-bit taps,
+/// samples at 13 bits) against the float metric with the same taps on the unrounded samples.
+/// The samples are scaled so that each record's rms is 15 dB below full scale (2048), as
+/// `g1_rx_detector_b` does. Phase 1 (`million` M samples of ±8.3 MHz noise): events a sample
+/// of each on a 0.005 grid of θ_B, the lowest within half the 1 FA/s budget at D 1 and
+/// D 250 (as `slotbq`). Phase 2: B alone, Pd (first event within 80 samples of the STF's
+/// start) of each at its own θ_B, on `slotb`'s frames.
+fn slotbfix(million: usize) {
+    const BUDGET: f64 = 5e-8 / 2.0 / 2.0;
+    const DUTIES: [f64; 2] = [1.0, 250.0];
+    let grid: Vec<f64> = (0..=80).map(|i| 0.20 + 0.005 * i as f64).collect();
+    let qi = detector_b_taps();
+    let q: [C; 16] = qi.map(|t| (t.0 as f64, t.1 as f64));
+    let q_energy: f64 = q.iter().map(|t| t.0 * t.0 + t.1 * t.1).sum();
+    let cfg = RxConfig::new(FS);
+    let fx = FixedRxConfig::default();
+    let h = lowpass(0.415, 65);
+    let to_int = |y: &[C]| -> Vec<(i64, i64)> {
+        let k = 2048.0 * 10f64.powf(-15.0 / 20.0) / mean_power(y).sqrt();
+        y.iter()
+            .map(|v| {
+                (
+                    ((v.0 * k).round() as i64).clamp(-4095, 4095),
+                    ((v.1 * k).round() as i64).clamp(-4095, 4095),
+                )
+            })
+            .collect()
+    };
+    // The integer metric num/(‖q‖²·E) of each sample, 0 before a full window.
+    let int_metric = |y: &[(i64, i64)]| -> Vec<f64> {
+        detector_b_trace_fixed(y, &vec![true; y.len()], &fx)
+            .iter()
+            .map(|t| {
+                if t.e > 0 && t.num > 0 {
+                    t.num as f64 / (q_energy * t.e as f64)
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    };
+    let per_thread = million.div_ceil(threads());
+    println!("# rxfront slotbfix: detector B, 3-bit taps, integer (13-bit samples) against float");
+    println!(
+        "# phase 1: {} threads x {per_thread} M samples of ±8.3 MHz noise at -15 dBFS rms",
+        threads()
+    );
+    let res = par(|t| {
+        let mut rng = Rng::new(0x08c6_0000 + t as u64);
+        let mut c = vec![vec![0u64; grid.len()]; 2];
+        let mut n = 0u64;
+        for _ in 0..per_thread {
+            let x = fir(&noise(1_000_000, &mut rng), &h);
+            let y = front(&x, &cfg);
+            n += (y.len() - 400) as u64;
+            let ms = [matched_filter_metric(&y, &q), int_metric(&to_int(&y))];
+            for (k, m) in ms.iter().enumerate() {
+                for (gi, &th) in grid.iter().enumerate() {
+                    let e = m[400..].iter().filter(|&&v| v >= th).count() as u64;
+                    c[k][gi] += e;
+                    if e == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        (c, n)
+    });
+    let n: u64 = res.iter().map(|r| r.1).sum();
+    let rate = |k: usize, gi: usize| res.iter().map(|x| x.0[k][gi]).sum::<u64>() as f64 / n as f64;
+    let th: Vec<[f64; 2]> = DUTIES
+        .iter()
+        .map(|&d| {
+            [0, 1].map(|k| {
+                (0..grid.len())
+                    .find(|&gi| rate(k, gi) <= BUDGET * d)
+                    .map_or(f64::NAN, |gi| grid[gi])
+            })
+        })
+        .collect();
+    println!("# θ_B at half the budget (n = {n}): float / integer");
+    for (di, d) in DUTIES.iter().enumerate() {
+        println!("  D {d:<6} {:.3} / {:.3}", th[di][0], th[di][1]);
+    }
+    for gi in (0..grid.len()).step_by(5) {
+        println!(
+            "  θ {:.3}: events/sample float {:.2e} integer {:.2e}",
+            grid[gi],
+            rate(0, gi),
+            rate(1, gi)
+        );
+    }
+
+    let f = preamble();
+    let points: [(&str, Channel, f64); 4] = [
+        ("AWGN −4 dB", Channel::Awgn, -4.0),
+        ("AWGN −2 dB", Channel::Awgn, -2.0),
+        ("AWGN 0 dB", Channel::Awgn, 0.0),
+        ("TGn D 6 dB", Channel::Tgn(TgnModel::D), 6.0),
+    ];
+    let seed_index = [6usize, 5, 0, 3];
+    let fpt = 4000usize.div_ceil(threads());
+    // [duty][float, integer][point]
+    let stats = par(|t| {
+        let mut out = vec![vec![vec![0usize; points.len()]; 2]; DUTIES.len()];
+        for (pi, &(_, ch, snr)) in points.iter().enumerate() {
+            let mut rng = Rng::new(0x08c1_0000 + (seed_index[pi] * 1000 + t) as u64);
+            for _ in 0..fpt {
+                let lead = 200 + (rng.uniform() * 200.0) as usize;
+                let delay = rng.uniform();
+                let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
+                let mut x = vec![(0.0, 0.0); lead];
+                x.extend_from_slice(&f);
+                x.extend(vec![(0.0, 0.0); 64]);
+                let x = match ch {
+                    Channel::Awgn => fractional_delay(&x, delay),
+                    Channel::Tgn(m) => {
+                        Multipath::new(tgn_taps(m, false), Doppler::Static, 1, FS, &mut rng)
+                            .apply(&x)
+                    }
+                };
+                let x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                let x = awgn(&x, snr, mean_power(&f), &mut rng);
+                let y = front(&x, &cfg);
+                let ms = [matched_filter_metric(&y, &q), int_metric(&to_int(&y))];
+                for di in 0..DUTIES.len() {
+                    for (k, m) in ms.iter().enumerate() {
+                        if let Some(d) = first_run(m, 0, th[di][k], 1) {
+                            if d >= lead && d < lead + 80 {
+                                out[di][k][pi] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    });
+    let total = (fpt * threads()) as f64;
+    println!(
+        "\n# phase 2: {} frames per point; B alone, Pd within 80 samples",
+        fpt * threads()
+    );
+    for (di, d) in DUTIES.iter().enumerate() {
+        for (k, name) in ["float", "integer"].iter().enumerate() {
+            let cells: Vec<String> = (0..points.len())
+                .map(|pi| {
+                    let s: usize = stats.iter().map(|st| st[di][k][pi]).sum();
+                    format!("{}: {:.4}", points[pi].0, s as f64 / total)
+                })
+                .collect();
+            println!("  D {d:<6} {name:<8} {}", cells.join(" | "));
+        }
+    }
+}
+
 /// R0-08c: a threshold that follows the noise. Detector A's metric is normalised by power,
 /// so the noise's level does not move it, but its colour does: behind a filter narrower than
 /// the ±8.3 MHz the thresholds were set on, neighbouring samples correlate and the metric's
@@ -3074,8 +3231,10 @@ fn main() -> ExitCode {
         "slotbq" => slotbq(n.unwrap_or(400)),
         // n: M noise samples per filter; phase 2 is 4000 frames per point.
         "adapt" => adapt(n.unwrap_or(400)),
+        // n: M noise samples; phase 2 is 4000 frames per point.
+        "slotbfix" => slotbfix(n.unwrap_or(400)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt|slotbfix [n]");
             return ExitCode::from(2);
         }
     }
