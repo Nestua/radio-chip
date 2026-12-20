@@ -146,3 +146,45 @@ default.
 **Not yet.** The PPDU lengths from `radio-phy`'s frame timing per MCS. The test gives 400 µs.
 Wiring them in is the next step, together with the 2.4 GHz command's acknowledgement of video
 frames.
+
+## 2026-12-20 · The PPDU from the PHY's frame timing (`video_he`)
+
+**What.** `sched::video_he` builds a video channel's `Video` from an HE SU PPDU's duration:
+- the duration comes from `radio_phy::he_timing` (`docs/gates/ppdu.md`), in place of the 400 µs
+  the G1 assumed;
+- the declared COT is 95 % of P (Q14 c);
+- the video bytes a PPDU carries are given apart from its APEP length (the MAC's overhead).
+
+`radio-mac` now depends on `radio-phy`.
+
+**The signal extension.** 802.11ax-2021 Table 27-54 sets it at 6 µs in the 2.4 GHz band. It is
+part of TXTIME, but nothing is sent during it. So in the timeline the checker sees:
+- the PPDU on the air is TXTIME less 6 µs;
+- the silence after it is the gap plus 6 µs.
+
+With SIFS (16 µs) that silence is 22 µs, over the 18 µs a COT allows without a new CCA, and
+`video_he` refuses it (`SchedError::Gap`). A 2.4 GHz video burst of several PPDUs therefore
+needs one of:
+- no signal extension on the TDMA profile's own PPDUs (TXVECTOR NO_SIG_EXTN);
+- a gap of 12 µs at most;
+- one PPDU a COT.
+
+This is a question to the founder (Q28). The model takes any of them as parameters.
+
+**G1** (`cargo test -p radio-mac --test g1_sched`, 3 tests added, 12 in all):
+- **By hand.** MCS 4 with 1 500 octets is 315.2 µs. At 5 GHz and P = 5 ms, 14 PPDUs fit
+  (4 620.8 µs; 15 would take 4 952 µs against a COT of 4 750 µs). At half clock it is 630.4 µs
+  and 7 PPDUs. At 2.4 GHz the declared COT is 4.75 ms, again 14 PPDUs; with 1 460 video bytes
+  a PPDU, a full period sends 20 440.
+- **The signal extension.** At SIFS it is refused. At 12 µs the PPDU on the air is 315.2 µs
+  and the gap 18 µs. A PPDU the frame timing refuses is refused here, and so are no video bytes
+  or more than the PPDU's APEP length.
+- **The checker.** Every MCS (0 to 11), both clocks, both bands, at 200, 1 500 and 4 000
+  octets: 2 000 periods at 30 % busy each, no violation, and every clear period is filled to
+  capacity.
+- **Mutants:**
+  - the extension left in the PPDU on the air: fails;
+  - the extension left out of the gap: fails;
+  - the COT declared at 90 %, and the APEP length taken as the video bytes: both passed the
+    first version of the tests; the by-hand checks above were added for them, and both now
+    fail.

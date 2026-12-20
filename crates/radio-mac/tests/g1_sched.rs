@@ -396,3 +396,128 @@ fn mutants_are_caught() {
     let got: Vec<Rule> = check_en300328(&t, 5 * MS).iter().map(|x| x.rule).collect();
     assert!(got.contains(&Rule::ScsDuty), "{got:?}");
 }
+
+// The PPDU from `radio-phy`'s frame timing (`radio_phy::he_timing`, `docs/gates/ppdu.md`) in
+// place of the 400 µs above.
+
+use radio_mac::sched::video_he;
+use radio_phy::he_timing::{Clock, HeGi, HeLtf, HeSuParams, Midamble, NominalPadding};
+
+fn he(mcs: u8, clock: Clock, signal_extension_ns: u64) -> HeSuParams {
+    HeSuParams {
+        mcs,
+        gi: HeGi::Gi1_6,
+        ltf: HeLtf::X2,
+        padding: NominalPadding::Us16,
+        midamble: Midamble::Every10,
+        clock,
+        signal_extension_ns,
+    }
+}
+
+#[test]
+fn he_ppdus_per_period_by_hand() {
+    // MCS 4, 1 500 octets, 20 MHz: 315.2 µs (the journal's table, `docs/gates/ppdu.md`).
+    // 5 GHz at P = 5 ms: the COT ≤ 4.75 ms; n·315.2 + (n − 1)·16 ≤ 4 750 gives n = 14
+    // (4 620.8 µs; 15 would be 4 952), so 21 000 video bytes a period, 33.6 Mb/s.
+    let v = video_he(
+        Band::Ghz5,
+        5 * MS,
+        16 * US,
+        1_500,
+        1_500,
+        &he(4, Clock::Full, 0),
+    )
+    .unwrap();
+    assert_eq!(v.ppdu, 315_200);
+    assert_eq!(v.gap, 16 * US);
+    assert_eq!(capacity(&v, 5 * MS), 14);
+    // At half clock 630.4 µs: n·630.4 + (n − 1)·16 ≤ 4 750 gives n = 7 (4 508.8; 8 would be
+    // 5 155.2).
+    let h = video_he(
+        Band::Ghz5,
+        5 * MS,
+        16 * US,
+        1_500,
+        1_500,
+        &he(4, Clock::Half, 0),
+    )
+    .unwrap();
+    assert_eq!(h.ppdu, 630_400);
+    assert_eq!(capacity(&h, 5 * MS), 7);
+}
+
+#[test]
+fn he_signal_extension_is_silence_in_the_gap() {
+    // The 2.4 GHz extension (6 µs, 802.11ax Table 27-54) is part of TXTIME but nothing is sent:
+    // the PPDU on the air is 6 µs shorter and the silence before the next one 6 µs longer.
+    // With SIFS that is 22 µs, over the 18 µs a COT allows without a new CCA.
+    let p = he(4, Clock::Full, 6_000);
+    assert_eq!(
+        video_he(Band::Ghz24, 5 * MS, 16 * US, 1_500, 1_500, &p),
+        Err(SchedError::Gap)
+    );
+    let v = video_he(Band::Ghz24, 5 * MS, 12 * US, 1_500, 1_500, &p).unwrap();
+    assert_eq!((v.ppdu, v.gap), (315_200, 18 * US));
+    let v0 = video_he(
+        Band::Ghz24,
+        5 * MS,
+        16 * US,
+        1_500,
+        1_460,
+        &he(4, Clock::Full, 0),
+    )
+    .unwrap();
+    assert_eq!((v0.ppdu, v0.gap), (315_200, 16 * US));
+    // Declared COT 95 % of P = 4.75 ms (Q14 c); 2.4 GHz's own bound P·100/105 = 4.762 ms, so
+    // 14 PPDUs again (4 620.8 µs). The video bytes are what the PPDU carries (1 460 of the
+    // 1 500 octets, the rest MAC overhead): a full period sends 14 × 1 460 = 20 440.
+    assert_eq!(v0.declared_cot, 4_750 * US);
+    assert_eq!(capacity(&v0, 5 * MS), 14);
+    let run = video(&v0, ORIGIN, &[true], &full(1), &[]).unwrap();
+    assert_eq!(run.periods[0].bytes, 20_440);
+    // More video bytes than the PPDU's octets, or none, is refused.
+    let q = he(4, Clock::Full, 0);
+    assert_eq!(
+        video_he(Band::Ghz5, 5 * MS, 16 * US, 1_500, 1_501, &q),
+        Err(SchedError::Input)
+    );
+    assert_eq!(
+        video_he(Band::Ghz5, 5 * MS, 16 * US, 1_500, 0, &q),
+        Err(SchedError::Input)
+    );
+    // A PPDU the frame timing refuses is refused here.
+    assert!(matches!(
+        video_he(Band::Ghz5, 5 * MS, 16 * US, 0, 1, &he(4, Clock::Full, 0)),
+        Err(SchedError::Phy(_))
+    ));
+}
+
+#[test]
+fn he_timelines_pass_the_checker_at_every_mcs() {
+    let mut rng = Rng(0x5eed_0018);
+    for band in [Band::Ghz5, Band::Ghz24] {
+        for clock in [Clock::Full, Clock::Half] {
+            for mcs in 0..12u8 {
+                for apep in [200u64, 1_500, 4_000] {
+                    let v = match video_he(band, 5 * MS, 16 * US, apep, apep, &he(mcs, clock, 0)) {
+                        Ok(v) => v,
+                        Err(e) => panic!("{band:?} {clock:?} MCS {mcs} {apep}: {e:?}"),
+                    };
+                    let n = 2_000;
+                    let clear: Vec<bool> = (0..n).map(|_| !rng.busy(30)).collect();
+                    let run = video(&v, ORIGIN, &clear, &full(n), &[]).unwrap();
+                    assert!(
+                        check(band, &run, v.declared_cot).is_empty(),
+                        "{band:?} {clock:?} MCS {mcs} {apep}"
+                    );
+                    // Every clear period is filled to capacity, or the PPDU does not fit.
+                    let cap = capacity(&v, 5 * MS);
+                    for p in run.periods.iter().filter(|p| p.clear) {
+                        assert_eq!(p.ppdus, cap);
+                    }
+                }
+            }
+        }
+    }
+}

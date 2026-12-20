@@ -10,3 +10,7 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+# The PPDU's duration on the air comes from the PHY's frame timing (R0-18, mac_sched.md).
+radio-phy = { path = "../radio-phy" }
