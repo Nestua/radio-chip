@@ -38,6 +38,7 @@ ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl
 TOP_ram       := ram_bank
 TOP_sumge     := sumge_alone
 TOP_ring_meter := ring_meter
+TOP_ring_osc  := ring_osc
 TOP_det_ge    := det_a
 TOP_det_y     := det_a
 TOP_det_b     := det_b
@@ -79,6 +80,10 @@ TOP_handoff_n := handoff_n_chain
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
 SRC_ring_meter := asic/tt/ring_meter.sv
+# The ring oscillator instances PDK cells: lint reads behavioural stand-ins of the two.
+SRC_ring_osc  := asic/tt/sim/sg13g2_cells_lint.sv asic/tt/ring_osc.sv
+# Linted only: a ring is not simulated (ADR 0014 decision 6).
+LINT_ONLY := ring_osc
 SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv
 SRC_det_y     := $(SRC_det_ge)
 SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_b.sv
@@ -139,7 +144,7 @@ SRC_rx_top_n  := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_han
 all: lint $(BLOCKS)
 
 lint:
-	$(foreach b,$(BLOCKS),$(VERILATOR) --lint-only -Wall lint.vlt --top-module $(TOP_$(b)) $(SRC_$(b)) &&) true
+	$(foreach b,$(BLOCKS) $(LINT_ONLY),$(VERILATOR) --lint-only -Wall lint.vlt --top-module $(TOP_$(b)) $(SRC_$(b)) &&) true
 
 vectors:
 	cd .. && for b in $(VEC_BLOCKS) $(VEC_ONLY); do $(RVEC) $$b > hw/vectors/$$b.txt || exit 1; done

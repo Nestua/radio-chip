@@ -3666,3 +3666,117 @@ these.
 All 12 mutants are caught. What simulation cannot show is metastability. The flow covers that
 part: a false path on tick → s1, and the two flip-flops kept adjacent, recorded when the rings
 go through it.
+
+## 2026-12-20 · R0-14 (a), ADR 0014 step 2: the ring oscillators through the flow, their frequencies at three corners
+
+**What.** `hw/asic/tt/ring_osc.sv` is one ring of N stages: the enable NAND and N − 1
+inverters.
+- The cells are instanced by their PDK names, `sg13g2_nand2_1` and `sg13g2_inv_1`, with `keep`.
+- With the enable low the ring stops with its tap high, and it restarts when the enable rises.
+- A ripple divider of D toggle flip-flops follows in the ring's own clock: the first on the
+  tap's rise, each next on the previous one's fall. Its last stage, `tick`, is the only signal
+  that leaves that clock.
+- The divider has no reset. Its starting state costs at most one count. In a gate-level
+  simulation it stays X, which matters only if a ring measurement is ever simulated.
+- An even or too-short N is refused at elaboration.
+- `make -C hw lint` covers it through behavioural stand-ins of the two cells
+  (`asic/tt/sim/sg13g2_cells_lint.sv`).
+- The waivers in `lint.vlt`:
+  - the loop's UNOPTFLAT, for `ring_osc.sv` and its `n` nets only;
+  - the stand-ins' file name, a second file outside ADR 0014's `ring_*.sv` (a naming rule
+    only).
+
+A ring has no simulation gate (ADR 0014 decision 6). Its gate is the flow's estimate here, and
+later the count on silicon.
+
+**The run.**
+
+```
+tools/syn/ihp_sg13g2/ring_flow.sh src-ring1 ring1 51 101 8
+```
+
+- `ring_flow.sh` builds the block-alone top: two rings, N₁ = 51 and N₂ = 101, behind
+  registered enables, feeding `ring_meter` (W = 14), at 20 ns.
+- Run `ring1`, 2026-12-20, on the build server, 4 threads.
+- `src-ring1` is this commit's `ring_osc.sv` and `ring_flow.sh` with D = 8 as the default and
+  given. D only changes the divider; the tap's load is the first flip-flop either way.
+- It ended with a final slack of +15.25 ns in `clk`. It was kept (`asic-ring1-keep`).
+- The synthesised netlist keeps both loops: 150 `u_inv` instances and both enable NANDs.
+- After routing, every loop cell is still `sg13g2_inv_1` or `sg13g2_nand2_1`.
+  - Nothing in the flow forbids resizing them. The repair simply left them, so it is checked
+    again in tt2; the script prints the masters.
+- The placer hung a `sg13g2_buf_1` on each tap (`place100`, `place101`). The buffer drives the
+  divider's first flip-flop and is outside the loop: the loop closes from the last inverter to
+  the NAND's B. The script lists every cell on each tap's net.
+
+**The crossing.** The rings have no clock in the flow, so tick → s1 is unconstrained, which is
+what ADR 0014's false path asks. Nothing places s1 and s2 next to each other: in ring1 they
+are 21 µm apart (Manhattan, `ring_period.sh`'s `@@ sync`), read again in tt2.
+
+**The flow's estimate.**
+
+```
+tools/syn/ihp_sg13g2/ring_period.sh ring1 typ|fast|slow
+```
+
+This is the committed script, the same file as run. It reads the kept final database with one
+corner's Liberty and the run's own SPEF; only the cells change corner, as in `corner.sh`.
+- In one period every stage switches once each way.
+- The script opens the loop at the NAND's B → Y and defines a clock at its output. The clock's
+  propagated arrival back at the NAND's B is the chain's delay, **wires included**, rising and
+  falling.
+- The NAND's own B → Y arcs, both ways, are added. The script checks that it found exactly two
+  arcs for each cell, and it found no error.
+
+| Corner | N = 51 period / frequency | N = 101 | Stage delay, (T₂ − T₁) / (2 · 50) | Cells only, without wires |
+|---|---|---|---|---|
+| typ 1.20 V 25 °C | 2.690 ns / 371.8 MHz | 5.272 ns / 189.7 MHz | 25.8 ps | 2.675 / 5.243 ns |
+| fast 1.32 V −40 °C | 1.885 ns / 530.5 MHz | 3.698 ns / 270.4 MHz | 18.1 ps | 1.869 / 3.667 ns |
+| slow 1.08 V 125 °C | 4.168 ns / 240.0 MHz | 8.161 ns / 122.5 MHz | 39.9 ps | 4.154 / 8.134 ns |
+
+- The wires add 0.3 to 0.8 % to the period, and do not cancel in the difference.
+- The difference cancels what both rings share, which is the NAND and the tap's load (ADR 0014
+  decision 2).
+- The wires are the flow's single RC set at every corner. These figures are therefore a
+  model's, to compare silicon with. They are not a prediction of it.
+
+**The divider at the rings' own periods.** The same script then times the first flip-flop
+(its toggle loop) with each ring's clock at the period above.
+
+| Corner | Setup (r1 / r2) | Hold (r1 / r2) | Clock pulse width, low (r1) |
+|---|---|---|---|
+| fast | +1.68 / +3.49 ns | +0.155 / +0.158 ns | +0.86 ns |
+| typ | +2.38 / +4.95 ns | +0.234 / +0.239 ns | +1.20 ns |
+| slow | +3.66 / +7.64 ns | +0.366 / +0.375 ns | +1.84 ns |
+
+The next stages run at half the rate or less.
+
+**The divider and the window.** The ADR requires the ring after the divider to stay below a
+quarter of the slowest harness clock, at the fast corner.
+- With D = 8 the fastest ring gives 2.07 MHz after the divider, which needs a clock of at least
+  8.3 MHz.
+- With **D = 10** (now the default) it gives 0.52 MHz, so any clock from 2.1 MHz works.
+- At a 10 MHz clock, a window of 2^16 cycles (6.55 ms) counts about 2 380 (N = 51) and
+  1 210 (N = 101) at the typical corner, so "a few thousand" is met.
+- W = 16 is the value the harness **will** set. It is not set anywhere yet.
+
+**Next.**
+1. The two rings and the meter go behind the harness's select 5, with a byte read-out of the
+   count.
+2. The harness goes through the flow again (tt2). The ring cells' masters and the synchroniser
+   flip-flops' distance are read there.
+3. Then its netlist goes through the G3 vectors.
+
+**Found by the pre-PR review, fixed here.**
+- The first version of `ring_period.sh` summed the cells' own delays only, which left out the
+  wires (the last column of the table).
+- Its second version took the clock's latency to the divider's flip-flop. That counted the
+  placer's tap buffer, which is outside the loop, and made the periods 3 to 5 % too long. This
+  was found in tt2 before merging, and the PR first carried those figures. The arrival at the
+  NAND's B replaced it.
+- It did not check the NAND's arcs.
+- The divider was not timed at all.
+- The journal claimed a false path the SDC does not set, and a W = 16 that no file sets.
+- An earlier try opened the loop and asked for the unconstrained path back to the NAND. That
+  query returns nothing, because the opened pin is not a timing endpoint; the clock latency
+  replaced it.
