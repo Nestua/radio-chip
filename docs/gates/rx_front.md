@@ -7046,3 +7046,23 @@ The table counts mismatches; a dash means not run. Every mutant fails a gate. Mu
 leave a signal unused (the enable removed outright) stop at lint (`-Wall`).
 `det_ge` alone catches bit 9's lower operand: the `det_y` segments with bit 9 set keep
 P1·P2's lower part small.
+
+**Silicon probe of `det_a` alone** (IHP SG13G2, 160 MHz, typical corner, the S memory in the
+probe's wrapper). `front_mem_blocks.sh` with a `det_a` line added (`ONLY=det_a`), 2026-12-20.
+The tree before this change is `thm` (main e081ea1's `hw/rtl`); this branch is `thb`.
+
+| Run | Design area | Setup | Worst setup path | Hold |
+|---|---|---|---|---|
+| `thm_det_a` | 1.169 mm² | +0.55 ns | `p2[8]` → `ppl3[43]` (P1·P2's product) | +0.17 ns |
+| `thb_det_a` | 1.216 mm² (+0.047) | +0.34 ns | `th3[8]` → `f5` (θ's bits through the gated sum) | +0.26 ns |
+
+- **Area.** The register and the gated operands cost 0.047 mm², 4 %.
+- **Timing.** The block alone loses 0.21 ns but still closes.
+- **Why the worst path moved.** It now starts at the θ register: each bit drives the gates of
+  two operands of up to 45 bits.
+- **What decides it.** The whole receiver closed at +0.22 and +0.10 ns at the typical corner
+  (`rq1`, `rq2`, `silicon_probe.md`). Step 2's probe of the whole is the measurement that
+  counts.
+- **Fixes held in reserve**, none applied:
+  - θ's bits copied per operand (they are static);
+  - θ times P1 formed a stage earlier.
