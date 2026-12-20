@@ -1,6 +1,6 @@
 #!/bin/bash
 # The silicon probe's Tiny Tapeout harness (hw/asic/tt/tt_probe.sv, R0-14 (a)) through the
-# open flow: area and timing of the harness with its four blocks, no macros, at the period
+# open flow: area and timing of the harness with its four blocks and the ring oscillators, no macros, at the period
 # given (default 20 ns, 50 MHz: the shuttle's clock is a few to a few tens of MHz). One run,
 # asic-<name>; read it with probe_run.sh status / keep and corner.sh's way of re-timing.
 # docs/gates/silicon_probe.md, 2026-12-19.
@@ -11,7 +11,9 @@ R=${PROBE_ROOT:-/data/radio-chip}; SRC=$(realpath "$1"); name=$2; period=${3:-20
 top=tt_probe; d=$R/asic-T_${name}
 rm -rf "$d"; mkdir -p "$d/$top"
 files="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv /repo/hw/rtl/scrambler.sv"
-files="$files /repo/hw/rtl/conv_encoder.sv /repo/hw/rtl/cordic_iter.sv /repo/hw/asic/tt/tt_probe.sv"
+files="$files /repo/hw/rtl/conv_encoder.sv /repo/hw/rtl/cordic_iter.sv"
+# The ring oscillators (ADR 0014): the PDK-cell rings, not the simulation model.
+files="$files /repo/hw/asic/tt/ring_osc.sv /repo/hw/asic/tt/ring_meter.sv /repo/hw/asic/tt/tt_probe.sv"
 cat > "$d/$top/config.mk" <<EOC
 export DESIGN_NAME = $top
 export DESIGN_NICKNAME = $top

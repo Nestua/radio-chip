@@ -90,7 +90,11 @@ SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_b.sv
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
-SRC_tt_probe  := $(GEN_RTL) rtl/round_sat.sv rtl/scrambler.sv rtl/conv_encoder.sv rtl/cordic_iter.sv asic/tt/tt_probe.sv
+TT_BLOCKS     := $(GEN_RTL) rtl/round_sat.sv rtl/scrambler.sv rtl/conv_encoder.sv rtl/cordic_iter.sv
+# Lint and the flow read the rings as built (PDK cells: lint through the stand-ins); the
+# simulation reads a model whose divided output the testbench drives (ADR 0014 decision 6).
+SRC_tt_probe  := $(TT_BLOCKS) asic/tt/sim/sg13g2_cells_lint.sv asic/tt/ring_osc.sv asic/tt/ring_meter.sv asic/tt/tt_probe.sv
+SIM_tt_probe  := $(TT_BLOCKS) asic/tt/sim/ring_osc_sim.sv asic/tt/ring_meter.sv asic/tt/tt_probe.sv
 SRC_viterbi   := rtl/viterbi.sv
 SRC_fft64     := $(GEN_FFT) $(ALONE) rtl/fft64.sv
 SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv tb/channel_chain.sv
@@ -213,7 +217,7 @@ conv_encoder: vectors/conv_encoder.txt
 tt_probe: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt vectors/round_sat.txt
 	rm -rf obj_dir/tt_probe && mkdir -p obj_dir/tt_probe
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/tt_probe --top-module tt_probe \
-		$(SRC_tt_probe) tb/tb_tt_probe.cpp -o sim_tt_probe
+		-CFLAGS -DTT_RING_SIM $(SIM_tt_probe) tb/tb_tt_probe.cpp -o sim_tt_probe
 	./obj_dir/tt_probe/sim_tt_probe vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt \
 		vectors/round_sat.txt
 

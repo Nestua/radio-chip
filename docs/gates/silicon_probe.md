@@ -3780,3 +3780,119 @@ quarter of the slowest harness clock, at the fast corner.
 - An earlier try opened the loop and asked for the unconstrained path back to the NAND. That
   query returns nothing, because the opened pin is not a timing endpoint; the clock latency
   replaced it.
+
+## 2026-12-20 · R0-14 (a), ADR 0014 step 3: the rings behind the harness (select 5), through the flow (tt4), the netlist through G3
+
+**What.** `tt_probe.sv` puts the two rings (N = 51 and 101, D = 10) and `ring_meter` (W = 16)
+behind select 5, which the Viterbi left free.
+- **Enable.** A 2-bit register, loaded from `uio_in[1:0]` under select 5 and only while no
+  count runs, so one window counts one ring:
+  - 01 runs the short ring and 10 the long one;
+  - 00 and 11 run none, so at most one ring is on at a time;
+  - it is cleared by reset.
+- **Stopping.** The reset pin and `ena` also stop both rings combinationally
+  (`en = ringX_on && rst_n && ena`). No ring runs during reset, whatever the registers hold
+  before their first reset edge, and none runs while the tile is deselected.
+- **Meter input.** The running ring's divided output is the meter's input.
+- **Start and views.** `ui_in[2]` starts a count, and `ui_in[6:5]` chooses the view:
+  - the status {enable, busy, done};
+  - the count's low byte;
+  - the count's high byte.
+- **Frequency.** It is count · 2^10 / (2^16 · T_clk).
+- **Simulation model.** The simulation reads `asic/tt/sim/ring_osc_sim.sv`, with ring_osc's
+  name and ports. The testbench drives its divided output through a public signal, built with
+  `-DTT_RING_SIM`. Lint and the flow read the real ring.
+
+**G3** (`make -C hw tt_probe`): every earlier vector, plus 7 ring counts, gives 0 mismatches.
+- Before any ring command, after every other block has run, the status must read 0. The other
+  blocks ran with their control pin high and `uio_in` at 0xff under the selects of no block, so
+  an enable loaded by them shows here. That covers loads under selects 3, 6 and 7, or under
+  any select; a load under select 0, 1, 2 or 4 only if that block's last control byte had
+  non-zero low bits.
+- **Enables 01, 10, 00, 11, 10, 01** are each checked:
+  - **Status:** busy two cycles after the start, done after the window.
+  - **A load during the count:** the opposite enable is loaded while counting and must be
+    ignored.
+  - **Count, through the two byte views:** 8 192 for the short ring (driven at 8 cycles), 4 681
+    for the long one (14 cycles), within ±1, and 0 for 00 and 11.
+  - **View 3:** zero.
+- **ena low:** the short ring enabled with `ena` low must count 0.
+
+**Mutants** (restored with `cp` + `touch`):
+
+| Mutant | Mismatches |
+|---|---|
+| The rings swapped at the meter's input | 4 |
+| Enable 11 also runs the short ring | 1 |
+| The count's bytes swapped | 4 |
+| busy and done swapped in the status | 12 |
+| Start taken under any select | 4 |
+| Enable loaded under any select | 1 |
+| The long ring on for enable 01 | 4 |
+| Enable loaded during a count | 10 |
+| `ena` not gating the short ring | 1 |
+
+**Found on the way, by run and by review:**
+- **tt2** (`src-tt2`, no reset gating):
+  - The placer hung a `sg13g2_buf_1` on each tap, outside the loop, driving the divider's first
+    flip-flop. `ring_period.sh` had counted it in the period, which corrected PR #225 before it
+    merged.
+  - The netlist simulation did not converge (Verilator: DIDNOTCONVERGE). Its registers start
+    random, so a ring could be enabled before reset and never stop; hence the reset gating.
+- **tt3** (`src-tt3`, the reset gating) converged.
+- **The pre-PR review then found:**
+  - the enable could change in the middle of a count, so one window could count a mix of two
+    rings;
+  - `ena` was ignored;
+  - the netlist ran none of select 5.
+
+  All three are fixed here. The tt3 netlist fails the new check that a load during a count is
+  ignored (3 mismatches); tt4 passes it.
+
+**tt4** (`tools/syn/ihp_sg13g2/tt_probe_flow.sh src-tt4 tt4`, the tree of this commit, 20 ns,
+2026-12-20, kept as `asic-tt4-keep`).
+
+Harness, clk, against tt1 (no rings) at the same corner:
+
+| | tt4 | tt1 |
+|---|---|---|
+| Design area | 0.056 mm² (42 %) | 0.048 mm² |
+| Setup / hold, typical | +13.85 / +0.26 ns | +14.06 / +0.25 ns |
+| Setup / hold, fast | +14.58 / +0.175 ns | +14.71 / +0.17 ns |
+| Setup / hold, slow | +11.61 / +0.41 ns | +11.84 / +0.40 ns |
+
+The rings, from `ring_period.sh tt4 <corner>`:
+
+| Corner | N = 51 | N = 101 | Stage, (T₂ − T₁) / 100 | Divider's first stage: setup / hold / pulse width |
+|---|---|---|---|---|
+| typ | 2.756 ns / 362.8 MHz | 5.326 ns / 187.8 MHz | 25.7 ps | +2.44 / +0.234 / +1.23 ns |
+| fast | 1.925 ns / 519.5 MHz | 3.730 ns / 268.1 MHz | 18.1 ps | +1.71 / +0.155 / +0.88 ns |
+| slow | 4.285 ns / 233.4 MHz | 8.255 ns / 121.1 MHz | 39.7 ps | +3.76 / +0.366 / +1.90 ns |
+
+- Every loop cell is still `sg13g2_inv_1` or `sg13g2_nand2_1`.
+- Each tap's net holds the last inverter, the NAND's B and one placer buffer.
+- The short ring is 2.4 % slower here than alone (ring1, 371.8 MHz), from its placement. The
+  stage delay from the difference moved by less than 0.5 %.
+- At the fast corner the short ring gives 0.507 MHz after the divider, so the harness clock
+  must be at least 2.03 MHz.
+- The synchroniser's two flip-flops are 43 µm apart (Manhattan; 35 and 20 µm in tt2 and tt3).
+  Their distance moves from run to run. It is a wire of picoseconds within a 100 ns cycle at
+  10 MHz.
+
+**The netlist through G3.** Two commands:
+1. `tools/syn/ihp_sg13g2/gl_netlist.sh tt4 tt_probe`
+2. `make -C hw tt_probe_gl GL=<netlist>`
+
+The result is 0 mismatches over 323 375 steps from random register values. That covers every
+earlier block's vectors and select 5's protocol with both rings off: enables 00 and 11, the
+start, busy and done, a load during the count ignored, the views, and a count of 0.
+
+The rings themselves are not run on the netlist: they are real cells and cannot oscillate in
+Verilator. What the netlist shows of them is that the simulation converges with both rings
+off; tt2's did not.
+
+**Next.** R0-14 (b), the submission to a shuttle, is a risk point (non-negotiable 9): it waits
+for the founder. Before it:
+- the shuttle's top wrapper;
+- if the founder wants it before a submission, a netlist simulation of a ring with delays
+  (an event simulator, not Verilator).

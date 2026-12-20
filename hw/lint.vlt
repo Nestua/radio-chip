@@ -5,5 +5,7 @@ lint_off -rule UNUSEDPARAM -file "*rtl/gen/*"
 // ADR 0014: the ring oscillators' loop is a combinational cycle by design, in ring_osc.sv only;
 // the lint stand-ins of the PDK cells hold two modules in one file (outside ADR 0014's ring_*.sv,
 // a file name rule only).
-lint_off -rule UNOPTFLAT -file "*asic/tt/ring_osc.sv" -match "*ring_osc.n*"
+lint_off -rule UNOPTFLAT -file "*asic/tt/ring_osc.sv" -match "*.n?0?'"
 lint_off -rule DECLFILENAME -file "*asic/tt/sim/sg13g2_cells_lint.sv"
+// The rings' simulation model has ring_osc's module name, so that the harness reads either.
+lint_off -rule DECLFILENAME -file "*asic/tt/sim/ring_osc_sim.sv"
