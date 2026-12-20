@@ -13,6 +13,9 @@
 
 #include "Vtt_probe.h"
 #include "verilated.h"
+#ifdef TT_RING_SIM
+#include "Vtt_probe___024root.h"
+#endif
 
 namespace {
 
@@ -254,9 +257,92 @@ int main(int argc, char** argv) {
         }
         ++checked;
     }
+    long ring_counts = 0;
+    // The ring oscillators (select 5). Their protocol through the pins with both rings off
+    // (enables 00 and 11: status, start, busy, done, the views, a count of 0) runs on the RTL
+    // and on a routed netlist. With the simulation model of ring_osc (RTL only, TT_RING_SIM)
+    // the testbench also drives each ring's divided output, the short ring at a period of 8
+    // cycles and the long one at 14, and the count must name the ring the enable chose
+    // (2^16 / 8 = 8192 and 2^16 / 14 ≈ 4681 edges, ±1: the meter's exact count is ring_meter's
+    // own gate). A netlist's rings are real cells: they cannot oscillate in Verilator.
+    {
+        long cyc = 0;
+        const auto step = [&](uint8_t ui, uint8_t uio) {
+#ifdef TT_RING_SIM
+            dut.rootp->tt_probe__DOT__u_ring1__DOT__drive = (cyc / 4) & 1;
+            dut.rootp->tt_probe__DOT__u_ring2__DOT__drive = (cyc / 7) & 1;
+#endif
+            dut.ui_in = ui;
+            dut.uio_in = uio;
+            tick(dut);
+            ++cyc;
+        };
+        constexpr uint8_t SEL_RING = 0x81;  // {ui_in[7], ui_in[1:0]} = 5
+        const auto expect = [&](bool ok, const char* what, int en, long got) {
+            ++checked;
+            if (!ok) {
+                if (mismatches < 10)
+                    std::fprintf(stderr, "ring enable %d: %s (got %ld)\n", en, what, got);
+                ++mismatches;
+            }
+        };
+        // Every other block has run, its control pin high with uio_in at 0xff under the
+        // selects of no block: the rings' enable must still be 00, nothing busy or done.
+        step(SEL_RING, 0);
+        step(SEL_RING, 0);
+        expect(dut.uo_out == 0, "status before any ring command", 0, dut.uo_out);
+#ifdef TT_RING_SIM
+        const int enables[] = {1, 2, 0, 3, 2, 1};
+#else
+        const int enables[] = {0, 3, 0};
+#endif
+        for (int en : enables) {
+            step(SEL_RING | CTL, static_cast<uint8_t>(en));
+            for (int i = 0; i < 4; ++i) step(SEL_RING, 0);
+            step(SEL_RING | VALID, 0);
+            step(SEL_RING, 0);
+            step(SEL_RING, 0);
+            expect((dut.uo_out & 0x0f) == ((en << 2) | 2), "status busy", en, dut.uo_out);
+            // A load of the enable while the count runs is ignored: one window, one ring.
+            step(SEL_RING | CTL, static_cast<uint8_t>(en ^ 3));
+            for (long i = 0; i < (1L << 16) + 3; ++i) step(SEL_RING, 0);
+            expect(dut.uo_out == ((en << 2) | 1), "status done", en, dut.uo_out);
+            step(SEL_RING | VIEW_LO, 0);
+            step(SEL_RING | VIEW_LO, 0);
+            const long lo = dut.uo_out;
+            step(SEL_RING | VIEW_HI, 0);
+            step(SEL_RING | VIEW_HI, 0);
+            const long count = (static_cast<long>(dut.uo_out) << 8) | lo;
+            step(SEL_RING | VIEW_LO | VIEW_HI, 0);
+            step(SEL_RING | VIEW_LO | VIEW_HI, 0);
+            expect(dut.uo_out == 0, "view 3 not zero", en, dut.uo_out);
+            const long want = en == 1 ? 8192 : en == 2 ? 4681 : 0;
+            expect(std::labs(count - want) <= (want ? 1 : 0), "count", en, count);
+            std::printf("tt_probe ring: enable %d count %ld (want %ld)\n", en, count, want);
+            ++ring_counts;
+        }
+#ifdef TT_RING_SIM
+        // A deselected tile (ena low) runs no ring: the short ring enabled, a count of 0.
+        step(SEL_RING | CTL, 1);
+        for (int i = 0; i < 4; ++i) step(SEL_RING, 0);
+        dut.ena = 0;
+        step(SEL_RING | VALID, 0);
+        for (long i = 0; i < (1L << 16) + 6; ++i) step(SEL_RING, 0);
+        step(SEL_RING | VIEW_LO, 0);
+        step(SEL_RING | VIEW_LO, 0);
+        const long lo0 = dut.uo_out;
+        step(SEL_RING | VIEW_HI, 0);
+        step(SEL_RING | VIEW_HI, 0);
+        expect(((static_cast<long>(dut.uo_out) << 8) | lo0) == 0, "count with ena low", 1,
+               (static_cast<long>(dut.uo_out) << 8) | lo0);
+        dut.ena = 1;
+        step(SEL_RING | CTL, 0);
+        ++ring_counts;
+#endif
+    }
     std::printf("tt_probe G3: %zu scrambler + %zu encoder vectors, %ld CORDIC angles, %ld "
-                "round_sat inputs, %ld bits, %ld steps, %ld mismatches\n",
-                scr.size(), conv.size(), angles, rounds, bits, checked, mismatches);
+                "round_sat inputs, %ld ring counts, %ld bits, %ld steps, %ld mismatches\n",
+                scr.size(), conv.size(), angles, rounds, ring_counts, bits, checked, mismatches);
     if (bits == 0) {
         std::cerr << "no vectors read — refusing to pass an empty gate\n";
         return 1;
