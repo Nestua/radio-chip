@@ -215,7 +215,7 @@ int main(int argc, char** argv) {
     std::printf("det_b G3: %zu segments, %ld samples (%ld fire, %ld do not, %ld events), %ld m, "
                 "%ld num/E and %ld fire/event outputs, %ld mismatches\n",
                 segments.size(), samples, fires, quiet, events, g.ms, g.ss, g.ds, g.mismatches);
-    if (g.ms == 0 || fires == 0 || quiet == 0) {
+    if (g.ms == 0 || fires == 0 || quiet == 0 || events == 0) {
         std::cerr << "no outputs compared — refusing to pass an empty gate\n";
         return 1;
     }

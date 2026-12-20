@@ -17,7 +17,7 @@
 // of the energy's terms.
 //
 // Widths at D = DET_BITS (components in [−2^(D−1), 2^(D−1)), −2^(D−1) included): a tap term
-// is below 3·2^(D−1) (D + 2 bits signed); the taps' L1 norm is 20 a half and 40 in all, so a
+// is at most 3·2^(D−1) in magnitude (D + 2 bits signed, |q_re| + |q_im| ≤ 3 a tap); the taps' L1 norm is 20 a half and 40 in all, so a
 // half-sum is below 2^(D+4) and m below 2^(D+5) a component (M_W = D + 6 signed); |m|² <
 // 2·1600·2^(2D−2) < 2^(2D+10), num < 2^(2D+12); E ≤ 64·2·2^(2D−2) = 2^(2D+5), reached by 64
 // samples at −2^(D−1) on both axes (E_W = 2D + 6 unsigned); B_TAP_ENERGY·E < 2^(2D+12). Both
@@ -25,9 +25,8 @@
 //
 // Stream: one sample per in_valid, never stalls. Pipeline: the tap terms and their half-sums
 // with the energy's terms (stage 1), m and E (2), the squares of m and B_TAP_ENERGY·E (3),
-// |m|² into a 48-deep history and num (4), the compare (5): m registered 2 edges after the
-// edge that takes the sample... counted from that edge, m_valid 1 edge after it, s_valid
-// (num, E) 3, out_valid (fire, event) 4. The history of samples and of |m|² has no reset: a
+// |m|² into a 48-deep history and num (4), the compare (5). Counted from the edge that takes
+// the sample: m_valid 1 edge after it, s_valid (num, E) 3, out_valid (fire, event) 4. The history of samples and of |m|² has no reset: a
 // saturating sample counter decides what of it is used, as in the model.
 
 `default_nettype none
@@ -68,6 +67,24 @@ module det_b
     localparam int DL     = LAG * (MATCHED_PERIODS - 1); // |m|² of the 48 samples before
     if (MATCHED_PERIODS != 4 || LAG != 16 || B_TAP_ENERGY >= 128) begin : g_shape
         $error("det_b: built for four periods of 16 and ‖q‖² below 128");
+    end
+    // The widths below assume |q_re| + |q_im| ≤ 3 a tap and an L1 norm of at most 20 a half
+    // (40 in all: SQ_W, M2_W, NUM_W and K_W rest on it).
+    function automatic int tap_l1(input int lo, input int hi);
+        int s = 0;
+        for (int k = lo; k < hi; k++) begin
+            s += (b_tap_re(k) < 0 ? -b_tap_re(k) : b_tap_re(k))
+               + (b_tap_im(k) < 0 ? -b_tap_im(k) : b_tap_im(k));
+        end
+        return s;
+    endfunction
+    for (genvar k = 0; k < LAG; k++) begin : g_tap_size
+        if (tap_l1(k, k + 1) > 3) begin : g_bad
+            $error("det_b: a tap of more than 3 in |re| + |im| overflows TW");
+        end
+    end
+    if (tap_l1(0, LAG / 2) > 20 || tap_l1(LAG / 2, LAG) > 20) begin : g_half_size
+        $error("det_b: a half of the taps above 20 in L1 overflows the widths");
     end
 
     // ---- D-bit samples (the model's narrow(y, Y_BITS, D))
