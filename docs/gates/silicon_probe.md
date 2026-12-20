@@ -3605,3 +3605,64 @@ The five gate mutants are at evenly spaced places among the netlist's 3 237 AND 
 
 **Left for R0-14 (a).** The ring oscillators (ADR 0014, proposed, waits for the founder).
 **(b)**, the submission, is a risk point: the founder's decision, after an independent review.
+
+## 2026-12-20 · R0-14 (a), ADR 0014 step 1: the ring oscillators' meter (`ring_meter.sv`, G3)
+
+**What.** `hw/asic/tt/ring_meter.sv` covers everything of the rings that lives in the harness's
+clock (ADR 0014 decisions 3 and 5):
+- the divider's output comes in through two flip-flops, with a third for the edge;
+- a start, taken while idle, clears the count and opens a window of 2^W cycles (W = 14);
+- the rising edges seen in the window are counted;
+- `busy` is high for exactly the window, and `done` and the count hold until the next start.
+
+**Count width.** An edge is counted at most every second cycle, so the W-bit count never
+exceeds 2^(W−1) and cannot overflow at any input frequency; above clk/2 it aliases. ADR 0014's
+limit of clk/4 after the divider is for accuracy and settling margin, not for the width.
+
+The rings themselves (PDK cells), their divider, the byte read-out and the harness's select come
+next.
+
+**G3** (`make -C hw ring_meter`, `tb/tb_ring_meter.cpp`): **62 cases, 0 failures.**
+- The divided output is an input sampled at clk's rising edges; Verilator models no
+  metastability.
+- 12 periods are tested, each at 5 phases, plus the input held low and held high:
+  - from P/T = 2.0 (clk/2: 8 192 edges, the count's full width),
+  - through 2.5, 3.0 and 3.9 (faster than ADR 0014 allows),
+  - and 4.0 (the fastest allowed),
+  - up to 1000.7.
+- The DUT is deterministic, so the count is checked **exactly**. It must equal the input's
+  rising edges in (t_start − 2T, t_start + (2^W − 2)·T]: the window moved by the synchroniser's
+  two stages. For a periodic input this is within ±1 of its edges in any 2^W cycles, which is
+  the physical claim.
+- Busy must last exactly 2^W cycles. A start while busy must be ignored, done must hold the
+  result, and a second start must clear it.
+
+**The first version's gate was weaker** (pre-PR review). It allowed ±1, which hid:
+- a lost first or last cycle of the window,
+- a one- or three-stage synchroniser,
+- falling edges counted.
+
+It also tested nothing faster than clk/4, so a counter one bit short passed. Its "one stage
+equivalent in simulation" was wrong. The exact reference and the faster periods close all of
+these.
+
+**Mutants** against the exact gate (restored with `cp` + `touch`), cases failing of 62:
+
+| Mutant | Fail |
+|---|---|
+| High cycles counted, not edges | 51 |
+| One synchroniser stage | 15 |
+| Three stages | 13 |
+| Falling edges | 22 |
+| Last cycle of the window not counted | 15 |
+| First cycle not counted | 15 |
+| Window one cycle short | 62 (77 checks) |
+| `done` never set | 62 (124 checks) |
+| A start while busy restarts | 62 (76 checks) |
+| Count not cleared at a start | 60 |
+| An edge counted twice | 51 |
+| Counter one bit short | 5 |
+
+All 12 mutants are caught. What simulation cannot show is metastability. The flow covers that
+part: a false path on tick → s1, and the two flip-flops kept adjacent, recorded when the rings
+go through it.
