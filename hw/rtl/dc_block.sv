@@ -24,7 +24,14 @@ module dc_block
     input  wire logic signed [Y_BITS-2:0] in_im,
     output logic                          out_valid,
     output logic signed [Y_BITS-1:0]      out_re,
-    output logic signed [Y_BITS-1:0]      out_im
+    output logic signed [Y_BITS-1:0]      out_im,
+    // The same samples from a register of their own, for the decision's history memory: its
+    // macro's 0.47 ns hold time had hold repair put delay cells on the trunk out_re shared with
+    // detector A's first products, 0.5 to 0.7 ns on their setup path (silicon_probe.md,
+    // 2026-12-20). The copy is reset (out_re is not), so synthesis cannot merge the two; the
+    // reset shows only while out_valid is low, when nothing is written.
+    output logic signed [Y_BITS-1:0]      out_h_re,
+    output logic signed [Y_BITS-1:0]      out_h_im
 );
     localparam int MW = Y_BITS + DC_FRAC + 1;
     localparam int CW = $clog2(DC_SHIFT + 2);      // n + 1 up to 2^DC_SHIFT
@@ -81,8 +88,15 @@ module dc_block
     always_ff @(posedge clk) begin
         out_re <= y_re;
         out_im <= y_im;
-        if (!rst_n) out_valid <= 1'b0;
-        else        out_valid <= in_valid;
+        if (!rst_n) begin
+            out_valid <= 1'b0;
+            out_h_re  <= '0;
+            out_h_im  <= '0;
+        end else begin
+            out_valid <= in_valid;
+            out_h_re  <= y_re;
+            out_h_im  <= y_im;
+        end
     end
 endmodule
 

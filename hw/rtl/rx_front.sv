@@ -62,7 +62,7 @@ module rx_front
 
     logic                              y_valid, cd_valid, d_valid, fire, rise, event_d;
     logic                              l_valid, l_event, z_valid, c_valid;
-    logic signed [Y_BITS-1:0]          y_re, y_im, n_re, n_im;
+    logic signed [Y_BITS-1:0]          y_re, y_im, yh_re, yh_im, n_re, n_im;
     logic signed [2*DET_BITS+5:0]      cd_re, cd_im;
     logic signed [P-1:0]               l_step;
     logic signed [Z_BITS-1:0]          z_re, z_im;
@@ -84,7 +84,8 @@ module rx_front
 
     dc_block u_dc (
         .clk, .rst_n, .in_valid, .in_re, .in_im,
-        .out_valid(y_valid), .out_re(y_re), .out_im(y_im)
+        .out_valid(y_valid), .out_re(y_re), .out_im(y_im),
+        .out_h_re(yh_re), .out_h_im(yh_im)               // the decision's copy
     );
     // search_en with its sample through dc_block's one register stage (out_valid <= in_valid).
     logic s_en;
@@ -124,7 +125,7 @@ module rx_front
         .ring_re, .ring_addr, .ring_data
     );
     rx_decide #(.W(W)) u_decide (
-        .clk, .rst_n, .y_valid, .y_re, .y_im,
+        .clk, .rst_n, .y_valid, .y_re(yh_re), .y_im(yh_im),
         .acc_valid, .acc_n, .acc_imax, .acc_lapped, .acc_ring, .acc_emax,
         .ring_re, .ring_addr, .ring_data,
         .cq_req, .cq_re, .cq_im, .cq_grant, .cq_valid, .cq_angle(a_angle),
