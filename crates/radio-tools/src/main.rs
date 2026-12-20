@@ -2771,12 +2771,33 @@ fn front_segment(
     w: usize,
     c: &mut FrontCover,
 ) -> io::Result<()> {
-    let mut rx = RxFrontFixed::new(search_config(w), FixedRxConfig::default());
-    writeln!(out, "reset {label} {w}")?;
+    let theta = FixedRxConfig::default().theta_num;
+    front_segment_at(out, label, x, w, theta, &vec![true; x.len()], c)
+}
+
+/// [`front_segment`] at detector A's threshold register `theta` (θ² = theta/2^10) with its
+/// search enable `search` a sample at a time (Q18): `reset <label> <w> <theta>`, then
+/// `<x re> <x im> <search>` per sample.
+fn front_segment_at(
+    out: &mut dyn Write,
+    label: &str,
+    x: &[(i16, i16)],
+    w: usize,
+    theta: i64,
+    search: &[bool],
+    c: &mut FrontCover,
+) -> io::Result<()> {
+    let fx = FixedRxConfig {
+        theta_num: theta,
+        ..FixedRxConfig::default()
+    };
+    let mut rx = RxFrontFixed::new(search_config(w), fx);
+    writeln!(out, "reset {label} {w} {theta}")?;
     let mut last: Option<usize> = None;
     let mut at_last = false;
-    for (n, s) in x.iter().enumerate() {
-        writeln!(out, "{} {}", s.0, s.1)?;
+    for (n, (s, &on)) in x.iter().zip(search).enumerate() {
+        writeln!(out, "{} {} {}", s.0, s.1, u8::from(on))?;
+        rx.set_search(on);
         let (acq, t) = rx.push_traced(*s);
         if let Some(a) = t.accepted {
             at_last = t.t1 == Some(a.imax + w);
@@ -2900,7 +2921,7 @@ fn front_vectors(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "# reset <label> <w>; <x re> <x im> per sample; after an acquisition's sample:"
+        "# reset <label> <w> <theta>; <x re> <x im> <search> per sample; after an acquisition's sample:"
     )?;
     writeln!(out, "# Q <fft start> <T1> <cfo> <coarse> <fine>")?;
     let frame = short_frame()?;
@@ -2912,6 +2933,58 @@ fn front_vectors(out: &mut impl Write) -> io::Result<()> {
         let x = front_stream(frames, 0xF207_0000 + w as u64)?;
         front_segment(out, "long_stream", &x, w, &mut long)?;
         let mut c = long;
+        if w == 12 {
+            // Q18: detector A searching windows of about 1286 samples with gaps as long, at
+            // the shipped θ and at the slot's 0.265 (72/2^10); some frames fall outside.
+            let x = front_stream(30, 0xF207_0018)?;
+            let search: Vec<bool> = (0..x.len()).map(|n| (n * 7 / 9000) % 2 == 0).collect();
+            for (label, theta) in [("search_windows", 185), ("search_slot_theta", 72)] {
+                let mut every = FrontCover::default();
+                front_segment_at(
+                    &mut io::sink(),
+                    label,
+                    &x,
+                    w,
+                    theta,
+                    &vec![true; x.len()],
+                    &mut every,
+                )?;
+                let mut kept = FrontCover::default();
+                front_segment_at(out, label, &x, w, theta, &search, &mut kept)?;
+                if kept.acquisitions < 3 || every.acquisitions < kept.acquisitions + 3 {
+                    return Err(io::Error::other(format!(
+                        "front {label}: the windows keep {} of {} acquisitions",
+                        kept.acquisitions, every.acquisitions
+                    )));
+                }
+                writeln!(
+                    out,
+                    "# {label}: {} of {} acquisitions inside the windows",
+                    kept.acquisitions, every.acquisitions
+                )?;
+            }
+            // The threshold at the pins: a θ high enough that some of the stream's frames are
+            // no longer acquired (the shipped θ acquires every one it did above).
+            let all_on = vec![true; x.len()];
+            let mut shipped = FrontCover::default();
+            front_segment_at(&mut io::sink(), "p", &x, w, 185, &all_on, &mut shipped)?;
+            let high = [900i64, 800, 700, 600]
+                .into_iter()
+                .find_map(|th| {
+                    let mut c = FrontCover::default();
+                    front_segment_at(&mut io::sink(), "p", &x, w, th, &all_on, &mut c).ok()?;
+                    (c.acquisitions >= 3 && c.acquisitions + 3 <= shipped.acquisitions)
+                        .then_some((th, c.acquisitions))
+                })
+                .ok_or_else(|| io::Error::other("front: no θ that loses some frames"))?;
+            let mut c_high = FrontCover::default();
+            front_segment_at(out, "theta_high", &x, w, high.0, &all_on, &mut c_high)?;
+            writeln!(
+                out,
+                "# theta_high: θ² {}/2^10 acquires {} of the {} at the shipped θ",
+                high.0, high.1, shipped.acquisitions
+            )?;
+        }
         if w < GI_LEN {
             let scene = (0..80usize).find_map(|k| {
                 let mut rng = Rng::new(0xF207_1000 + k as u64);

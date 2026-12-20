@@ -7066,3 +7066,47 @@ The tree before this change is `thm` (main e081ea1's `hw/rtl`); this branch is `
 - **Fixes held in reserve**, none applied:
   - θ's bits copied per operand (they are static);
   - θ times P1 formed a stage earlier.
+
+## 2026-12-20 · R0-08c · Q18 step 2: θ and the search enable at the receiver's pins
+
+Step 1 gave `det_a` the threshold register's input and the search enable. Step 2 carries
+both to the pins of `rx_front`, `rx_top` and `rx_top_n`: `theta` (`THETA_BITS`) and
+`search_en`, the latter coming with each sample.
+- `rx_front` registers `search_en` once, so it passes `dc_block`'s register stage together
+  with its sample.
+- The test chains (`decide_chain`, `handoff_chain`, `handoff_n_chain`) tie the inputs to 1
+  and `THETA_NUM`.
+
+**Model.** `RxFrontFixed::set_search(on)` holds for the samples pushed after it. θ comes from
+the front's `FixedRxConfig`.
+- Unit test `the_streaming_front_searches_only_inside_its_windows`: at θ² 185 and 72 /2^10,
+  the streaming front's events equal `detector_a_trace_search`'s over windows of 170 samples
+  off in every 510 (a stream without acquisitions).
+- A mutant whose streaming front ignores the enable fails it.
+
+**G3, `make -C hw front`, at the pins.** The segment's `theta` is on its `reset` line, and
+`search_en` is a column of each sample (garbage while idle). At W = 12 three segments were
+added on a stream of 30 frames:
+
+| Segment | θ² | Windows | Acquisitions |
+|---|---|---|---|
+| `search_windows` | 185/2^10 | about 1300 samples on, 1300 off | 13 of the 27 acquired with search always on |
+| `search_slot_theta` | 72/2^10 | the same | 13 of 27 |
+| `theta_high` | 900/2^10 | always on | 23 of the 27 acquired at 185 |
+
+- The generator refuses windows that keep fewer than 3 acquisitions, or that remove fewer
+  than 3.
+- It refuses a θ that does not lose at least 3 acquisitions; `theta_high` exists because θ 72
+  acquires exactly what 185 does, so a `theta` pin tied inside would have passed.
+
+Result: every build gives 0 mismatches (at W = 12: 6 segments, 163 410 samples,
+123 acquisitions).
+
+Mutants of `rx_front`'s wiring:
+- `search_en` unaligned with its sample (`dc_block`'s stage skipped): 34 mismatches.
+- `search_en` tied to 1 inside: 28.
+- `theta`'s bits rotated: 18.
+- `theta` tied to `THETA_NUM` inside: stopped by lint (unused input).
+
+`rx_top` and `rx_top_n` pass the pins straight to `rx_front`. Their gates (`make -C hw rx_top
+rx_top_n`) drive the reset value and the search on: the closed-loop model they replay runs so.
