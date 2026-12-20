@@ -26,6 +26,7 @@ module det_chain
     /* verilator lint_off PINCONNECTEMPTY */
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(1'b0),
+        .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
         .c_valid(), .c_re(), .c_im(),           // the latch's (gate: make -C hw latch)
         .out_valid(d_valid), .fire, .rise, .event_o
     );

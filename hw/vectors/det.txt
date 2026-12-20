@@ -1,5 +1,5 @@
 # rvec det — generated, do not edit. Regenerate: make -C hw vectors
-# x 12-bit ADC, y 13 bits (DC blocker, F = 10), detector A D = 13 bits, θ² = 11840/2^16, ρ = 1624/2^10.
+# x 12-bit ADC, y 13 bits (DC blocker, F = 10), detector A D = 13 bits, θ² = 185/2^10, ρ = 1624/2^10.
 # reset <label> starts a segment; then <x re> <x im> <y re> <y im> <fire> <rise> <event>
 reset frame_awgn_25dB
 4 8 4 8 0 1 0

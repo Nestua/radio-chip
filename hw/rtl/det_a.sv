@@ -1,11 +1,17 @@
 // Detector A of the receiver front with its run counter: lag-16 autocorrelation over
 // AUTOCORR_LEN products, C = Σ x(k)·conj(x(k+16)), P1 = Σ|x(k)|², P2 = Σ|x(k+16)|², fire when
-// 2^THETA_SHIFT·|C|² ≥ THETA_NUM·P1·P2 (exact, no normalisation); the energy rise (R0-08c)
+// 2^THETA_SHIFT·|C|² ≥ theta·P1·P2 (exact, no normalisation); the energy rise (R0-08c)
 // when S(n)·2^(RHO_SHIFT+1) ≥ RHO_NUM·(S(n−80) + S(n−144)), S(n) the power of the last 64
 // samples (the samples before the first 0); an event when DET_RUN consecutive samples fire
 // with the rise met or waived (RISE_WAIVER samples after an event), the counter restarting
 // after each event, on a sample that does not count and on `clear` (the top level's
-// acquisition, which also ends the waiver). Golden model: radio_phy::rx_front_fixed::DetFixed
+// acquisition, which also ends the waiver). Q18 (the founder, 2026-12-20): the threshold
+// `theta` (θ² = theta/2^THETA_SHIFT, THETA_BITS bits) is an input, a register the MAC writes
+// (reset value THETA_NUM at the top); it is registered here once and applies to every sample
+// in stage 4 from the second clock on, so it is changed between packets (with the search
+// off). `search_en` comes with each sample (in_valid) and travels with it: a sample taken
+// with it low does not count for the run (no event), as one that does not fire; C, P, fire,
+// rise and the waiver go on. Golden model: radio_phy::rx_front_fixed::DetFixed
 // and the run counter of detector_trace_fixed / RxFrontFixed::push step 1. Gates G3:
 // make -C hw det (behind the DC blocker), det_y (alone, the sums at full scale, the rise over
 // its range), det_ge (the threshold over any operands); `clear` in make -C hw latch.
@@ -23,14 +29,14 @@
 // saturating sample counter reproduces exactly that, so the history needs no reset.
 //
 // Widths at D = DET_BITS: products < 2^(2D−1) per component, sums of 48 < 2^(2D+5): C needs
-// 2D + 6 bits signed, P 2D + 5 unsigned; |C|² < 2^(4D+11), shifted by THETA_SHIFT; THETA_NUM·P1·P2
-// < 2^(15 + 4D + 10). Both sides fit CMP_W = 4D + 11 + THETA_SHIFT + 1 bits.
+// 2D + 6 bits signed, P 2D + 5 unsigned; |C|² < 2^(4D+11), shifted by THETA_SHIFT; theta·P1·P2
+// < 2^(THETA_BITS + 4D + 10). Both sides fit CMP_W = 4D + 11 + THETA_SHIFT + 1 bits.
 //
 // Stream: one sample per in_valid, never stalls. Pipeline: products, sums, the squares
 // and P1·P2, compare, count: fire/event_o registered 5 edges after the edge that takes
 // the sample. The threshold's sum, its product by the constant and the comparison are one
-// sum of operands in stage 4 (lib/sumge_alone.sv): THETA_NUM·P1·P2 is P1·P2 shifted to each
-// set bit of THETA_NUM, and each square of C is three half-width products of stage 3
+// sum of operands in stage 4 (lib/sumge_alone.sv): theta·P1·P2 is P1·P2 shifted to each
+// bit of theta, gated by the bit (Q18; before, to each set bit of a constant), and each square of C is three half-width products of stage 3
 // (c = hi·2^H + lo: hi², lo² and hi·lo), summed there too, since a full-width square a
 // cycle was the front's least margin (silicon_probe.md, 2026-11-30). P1·P2 is likewise two
 // products of stage 3, P1 by each half of P2 (2026-12-07).
@@ -53,6 +59,8 @@ module det_a
     input  wire logic signed [Y_BITS-1:0] in_re,
     input  wire logic signed [Y_BITS-1:0] in_im,
     input  wire logic                     clear,
+    input  wire logic                     search_en, // with the sample (in_valid)
+    input  wire logic [THETA_BITS-1:0]    theta,     // θ² = theta/2^THETA_SHIFT, quasi-static
     output logic                          c_valid,
     output logic signed [2*DET_BITS+5:0]  c_re,      // C_W = 2D + 6
     output logic signed [2*DET_BITS+5:0]  c_im,
@@ -151,6 +159,7 @@ module det_a
     logic signed [PR_W:0]  a_re1, a_im1, s_re1, s_im1;   // x(k)·conj(x(n)), x(old)·conj(x(old+16))
     logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(old)|², |x(old+16)|²
     logic                  add1, sub1, full1, v1;
+    logic                  en1, en2, en3;         // search_en with the sample (stages 1–3)
     logic [RA-1:0]         i1;                     // the sample's index
     logic                  g80_1, g144_1;          // S(n−80), S(n−144) exist
     // The sum of each pair of products is a module too (lib/sum_alone.sv, ADR 0011): behind
@@ -190,6 +199,7 @@ module det_a
         i1     <= ni;
         g80_1  <= int'(nr) >= RISE_SHORT + RISE_GAP;
         g144_1 <= int'(nr) >= SPAN - RISE_SHORT;
+        en1    <= search_en;
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
     end
@@ -223,6 +233,7 @@ module det_a
             p2   <= p2_n;
         end
         full2 <= full1;
+        en2   <= en1;
         if (!rst_n) v2 <= 1'b0;
         else        v2 <= v1;
     end
@@ -252,6 +263,7 @@ module det_a
 
     // ---- stage 3: the squares and P1·P2
     logic             ok3, v3;
+    logic [THETA_BITS-1:0] th3;                    // theta, registered once
     logic [P_W-1:0]   s3, l80_3, l144_3;          // S(n), S(n−80), S(n−144) (0 before them)
     // Natural widths: squares 2·C_W (never negative), P1·P2 2·P_W unsigned (PP_W, the bound
     // of its two parts together); extended to CMP_W only for the shifts and the compare of
@@ -307,6 +319,8 @@ module det_a
         ppl3    <= ppl;
         pph3    <= pph;
         ok3  <= full2 && p1 != '0 && p2 != '0;
+        en3  <= en2;
+        th3  <= theta;
         s3     <= s_sum;
         l80_3  <= g80_2  ? s80  : '0;
         l144_3 <= g144_2 ? s144 : '0;
@@ -317,50 +331,28 @@ module det_a
     // ---- stage 4: compare and run counter
     logic          f4;
     logic [RW-1:0] count;
-    // 2^THETA_SHIFT·(sq_re + sq_im) ≥ THETA_NUM·P1·P2, the right side as two operands (the
-    // parts of P1·P2) a set bit of THETA_NUM: only those are operands (a zero operand is
-    // not free behind a kept module's ports; silicon_probe.md, 2026-11-30). The left side is the squares' parts of
-    // stage 3, their offsets (2^(C_W−1) each, at the cross term's shift) the constant SQ_K
-    // on the right.
-    localparam int TN_W = $clog2(THETA_NUM + 1);
-    localparam int TN_N = $countones(THETA_NUM);
+    // 2^THETA_SHIFT·(sq_re + sq_im) ≥ theta·P1·P2, the right side as two operands (the
+    // parts of P1·P2) a bit of theta, each gated by its bit (Q18). The left side is the
+    // squares' parts of stage 3, their offsets (2^(C_W−1) each, at the cross term's shift) the
+    // constant SQ_K on the right.
     localparam int             XS   = H + 1 + THETA_SHIFT;              // the cross term's shift
     localparam logic [CMP_W-1:0] SQ_K = CMP_W'(1) << (C_W + XS);        // 2 · 2^(C_W−1) · 2^XS
-    if (THETA_NUM <= 0 || PP_W + TN_W > CMP_W || SQ_W + THETA_SHIFT > CMP_W
+    if (PP_W + THETA_BITS > CMP_W || SQ_W + THETA_SHIFT > CMP_W
         || C_W + XS + 1 > CMP_W) begin : g_th_width
         $error("det_a: the threshold's operands do not fit CMP_W");
     end
-    // The position of the k-th set bit of THETA_NUM, from bit 0.
-    function automatic int th_bit(input int k);
-        int seen = 0;
-        th_bit = 0;
-        for (int i = 0; i < TN_W; i++) begin
-            if (((THETA_NUM >> i) & 1) != 0) begin
-                if (seen == k) th_bit = i;
-                seen++;
-            end
-        end
-    endfunction
-    // The shifts must add up to the constant (elaboration stops otherwise).
-    function automatic int th_sum();
-        th_sum = 0;
-        for (int k = 0; k < TN_N; k++) th_sum += 1 << th_bit(k);
-    endfunction
-    if (th_sum() != THETA_NUM) begin : g_th_sum
-        $error("det_a: the threshold's shifts do not add up to THETA_NUM");
-    end
-    logic [3:0][CMP_W-1:0]      th_a;
-    logic [2*TN_N-1:0][CMP_W-1:0] th_b;
-    logic                       ge4;
+    logic [3:0][CMP_W-1:0]            th_a;
+    logic [2*THETA_BITS-1:0][CMP_W-1:0] th_b;
+    logic                             ge4;
     assign th_a[0] = CMP_W'(sqd_re3) << THETA_SHIFT;
     assign th_a[1] = CMP_W'(sqd_im3) << THETA_SHIFT;
     assign th_a[2] = CMP_W'(sqx_re3) << XS;
     assign th_a[3] = CMP_W'(sqx_im3) << XS;
-    for (genvar gk = 0; gk < TN_N; gk++) begin : g_th
-        assign th_b[2*gk]   = CMP_W'(ppl3) << th_bit(gk);
-        assign th_b[2*gk+1] = CMP_W'(pph3) << (th_bit(gk) + PL);
+    for (genvar gk = 0; gk < THETA_BITS; gk++) begin : g_th
+        assign th_b[2*gk]   = th3[gk] ? CMP_W'(ppl3) << gk        : '0;
+        assign th_b[2*gk+1] = th3[gk] ? CMP_W'(pph3) << (gk + PL) : '0;
     end
-    sumge_alone #(.W(CMP_W), .NA(4), .NB(2 * TN_N), .KB(SQ_K)) u_ge (.a(th_a), .b(th_b), .y(ge4));
+    sumge_alone #(.W(CMP_W), .NA(4), .NB(2 * THETA_BITS), .KB(SQ_K)) u_ge (.a(th_a), .b(th_b), .y(ge4));
     assign f4 = ok3 && ge4;
 
     // The rise: S(n)·2^(RHO_SHIFT+1) ≥ RHO_NUM·(S(n−80) + S(n−144)) (the mean powers, the
@@ -407,7 +399,7 @@ module det_a
     // registered (f5, r5) with their valid (v4) and `clear` (clr5), and the run, the waiver and
     // the event are made from them a clock later; in the whole receiver the two comparisons
     // and the run behind them did not fit one clock (silicon_probe.md 2026-12-16, ra1–ra3).
-    logic f5, r5, v4, clr5;
+    logic f5, r5, v4, clr5, en5;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             v4 <= 1'b0;
@@ -418,6 +410,7 @@ module det_a
             f5   <= f4;
             r5   <= r4;
             clr5 <= clear;
+            en5  <= en3;
         end
     end
     // The waiver: samples left after an event (RISE_WAIVER − 1 of them follow it). `wv != 0`
@@ -426,7 +419,7 @@ module det_a
     logic [WV_W-1:0] wv;
     logic            wv_on, at_run;
     logic            cnt5, ev5;
-    assign cnt5 = f5 && (r5 || wv_on);
+    assign cnt5 = en5 && f5 && (r5 || wv_on);
     assign ev5  = cnt5 && at_run;
     always_ff @(posedge clk) begin
         if (!rst_n) begin

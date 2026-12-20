@@ -22,8 +22,11 @@ package rx_front_rom_pkg;
     localparam int STF_PERIOD     = 16;
     localparam int AUTOCORR_LEN   = 48;
     localparam int DET_RUN        = 8;
-    localparam int THETA_NUM      = 11840;
-    localparam int THETA_SHIFT    = 16;
+    // Detector A's threshold θ² = theta/2^THETA_SHIFT, theta a THETA_BITS-bit input of
+    // det_a (a register the MAC writes, Q18); THETA_NUM its reset value.
+    localparam int THETA_BITS     = 10;
+    localparam int THETA_NUM      = 185;
+    localparam int THETA_SHIFT    = 10;
     // Energy rise (R0-08c): the power of the last RISE_SHORT samples times
     // RISE_LONG/RISE_SHORT·2^RHO_SHIFT at least RHO_NUM times that of the RISE_LONG
     // ending RISE_GAP before them; waived for the RISE_WAIVER - 1 samples after an event.

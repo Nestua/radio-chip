@@ -6973,3 +6973,76 @@ At 4 dB every rule finds ≥ 0.99 behind every filter.
 - **The hardware it would take.** Online tracking needs running means of m and m² over the
   idle metric, frozen during packets, and a square root or a σ² comparison. A small block,
   but a change to the detector's rule: a PHY architecture point (Q23). Nothing is changed.
+
+## 2026-12-20 · R0-08c · Q18: detector A's threshold a register, and a search enable
+
+The founder decided Q18 on 2026-12-20. Detector A's θ² becomes a register that the MAC
+writes, reset to 0.425², and the front gets a search-enable input. The model and gates
+G1–G3 come first. Behind this: a TDMA slot searches only inside its window (`rxfront slot`,
+2026-12-18), and a θ per analog-filter setting is chosen at calibration (`rxfront adapt`, Q23).
+This entry is step 1, `det_a` and the model. Step 2 brings both inputs to the pins of
+`rx_front`, `rx_top` and `rx_top_n`; until then `rx_front` ties them to 1 and `THETA_NUM`.
+
+**The register.** θ² = `theta`/2^10, `theta` a 10-bit input (`THETA_BITS`). Its reset value
+is 185: 185/2^10 is exactly the 11840/2^16 shipped before, θ 0.425046.
+- The steps in θ are 0.002 or finer above θ 0.25 (θ 0.265 is 72).
+- `theta` is registered once in stage 3 and applies to every sample from the second clock on.
+  It is meant to change between packets, with the search off.
+- In stage 4 the right side of the comparison becomes P1·P2's two parts at each of the ten
+  bit positions, each gated by its bit: 20 operands of `sumge_alone` in place of the 10 the
+  constant's five set bits gave. The comparison's width falls from 4D + 28 to 4D + 22 bits.
+
+**The search enable.** `search_en` comes with each sample and travels with it through stages
+1 to 3 and the fifth stage's registers. A sample taken with it low does not count for the
+run: the run restarts and no event is made, as for a sample that does not fire. C, P, `fire`,
+`rise` and the waiver go on, so the window opens with warm sums.
+
+**Model.**
+- `FixedRxConfig::theta_num`/`theta_shift` now default to 185/10.
+  `is_valid` requires `theta_num` < 2^`THETA_BITS`.
+- `detector_a_trace_search(y, search, …)` is the run counter with the enable;
+  `detector_a_trace_waiver` calls it with the enable always set.
+- The decisions at the default are unchanged: regenerating every vector changed only the θ²
+  line in `det.txt`'s header, plus `det_y.txt`, which has new columns and segments.
+
+**G1** (`g1_rx_rise::a_settable_threshold_and_a_search_window_follow_the_written_out_rule`).
+- The reference is the rule written out in the test (direct sums, the metric in floating
+  point), now at a θ and with a window as arguments.
+- θ² = 72, 93, 126, 185 and 256 /2^10 (θ 0.265 to 0.5), one scene of 16 packets each.
+  Windows of 400 samples are searched in 2000.
+- Result: 181 events inside the windows, 1177 removed by them, 0 differing.
+- Mutants:
+  - The model ignoring the enable fails ("event … differs away from the boundary").
+  - θ² fixed at 185 in the comparison fails.
+  - Restored with `cp` and `touch`, the test passes.
+
+**G3.**
+- **`make -C hw det_y`.** The segment's `theta` is on its `reset` line, and `search_en` is a
+  column of each sample (garbage while idle). Added segments:
+  - the corners at θ registers 72, 0x155, 0x2aa, 1023 and 16, so each bit is set and clear
+    somewhere;
+  - windows of 30 to 285 samples on and off over the power steps and a waiver scene, at
+    185 and at 72. The generator refuses windows that keep fewer than 3 events, or that
+    remove fewer than 3.
+
+  Result: 16 segments, 54 000 samples, 2 989 events, 0 mismatches.
+- **`make -C hw det_ge`.** `theta` is drawn per case: any 10-bit value, or a corner (0, 1, the
+  largest, single bits, 0x155, 0x2aa, 72, 185). The exact equalities are built for each θ
+  (θ = 2^t·K, P1 = 2^(10−t)·K). Result: 2 725 361 cases, 296 518 exact equalities, 0 mismatches.
+
+RTL mutants:
+
+| Mutant | `det_y` | `det_ge` |
+|---|---|---|
+| enable ignored in the run (`(en5 \|\| 1) && f5`) | 1092 | — |
+| enable one stage early | 2989 | — |
+| enable `en3 \|\| en2` | 536 | — |
+| bit 9's lower operand dropped | 0 | 288 837 |
+| bit 0's upper operand dropped | 316 | 159 672 |
+| upper operand one bit off | 12 152 | 640 423 |
+| `theta` replaced by 185 | — (lint: unused input) | 891 660 |
+
+The table counts mismatches; a dash means not run. Every mutant fails a gate. Mutants that
+leave a signal unused (the enable removed outright) stop at lint (`-Wall`).
+`det_ge` alone catches bit 9's lower operand: the `det_y` segments with bit 9 set keep
+P1·P2's lower part small.

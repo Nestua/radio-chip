@@ -63,6 +63,7 @@ module search_chain
     );
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(clr[3]),
+        .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
         .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire, .rise,
         .event_o(event_d)
     );
