@@ -1,6 +1,6 @@
 # ADR 0014 — Ring oscillators in the Tiny Tapeout probe: a second clock domain, PDK cells, outside `hw/rtl/`
 
-Status: **proposed** 2026-12-19 · amends ADR 0004 for `hw/asic/tt/` only (one clock domain per
+Status: **accepted** (the founder, 2026-12-20: as proposed; proposed by Claude 2026-12-19) · amends ADR 0004 for `hw/asic/tt/` only (one clock domain per
 block; no PDK cells in RTL). Nothing in `hw/rtl/` changes. Submission to a shuttle (R0-14 (b))
 is not decided here: it is a risk point of its own.
 
