@@ -203,6 +203,9 @@ module rx_channel_n
         .re(g_re), .raddr(g_raddr), .rdata(g_rdata)
     );
 
+    // g at −21, −7, 7, 21 (declared before its first use: the probe's slang refuses a later one)
+    logic [GW-1:0]  pg [4];
+
     // ---- each transceiver's pilot gains (ADR 0013 decision 2) ------------------------------------
     // One transceiver: g at the pilots. More: Σ_{i∈t} |Hs_i|² at each pilot, rounded at the
     // link's shift and saturated as g is, a stage-5 register a transceiver.
@@ -232,7 +235,6 @@ module rx_channel_n
     end
 
     // ---- the quotients' operands -----------------------------------------------------------
-    logic [GW-1:0]  pg [4];                          // g at −21, −7, 7, 21
     wire  [GW:0]    a_sum = {1'b0, pg[0]} + {1'b0, pg[3]};
     wire  [GW:0]    b_sum = {1'b0, pg[1]} + {1'b0, pg[2]};
     wire  [GW:0]    a_op  = a_sum == '0 ? (GW + 1)'(1) : a_sum;  // a pair with no pilot: 1

@@ -1002,6 +1002,8 @@ pub struct RxFrontFixed {
     dc: Option<DcFixed>,
     det: DetFixed,
     count: usize,
+    /// Detector A's search enable for the next samples (Q18; `rx_front.sv`'s `search_en`).
+    det_search: bool,
     /// The rise is waived for samples before this one (`rx_front::RISE_WAIVER`).
     waive_until: usize,
     y: Ring<IQ>,
@@ -1111,6 +1113,7 @@ impl RxFrontFixed {
             b,
             n: 0,
             count: 0,
+            det_search: true,
             waive_until: 0,
             y: Ring::new(HISTORY, (0, 0)),
             z: Ring::new(PAIR_LEN, (0, 0)),
@@ -1142,6 +1145,15 @@ impl RxFrontFixed {
         phase_per_sample(angle, lag, &self.fx)
     }
 
+    /// Sets detector A's search enable for the samples pushed from now on (Q18, the founder
+    /// 2026-12-20; `rx_front.sv`'s `search_en`, which comes with each sample): a sample pushed
+    /// with it off does not count for the run, as one that does not fire. On from `new`, kept
+    /// across acquisitions. θ is the configuration's
+    /// (`FixedRxConfig::theta_num`, the RTL's `theta`).
+    pub fn set_search(&mut self, on: bool) {
+        self.det_search = on;
+    }
+
     /// Processes the next ADC sample; returns the acquisition decided at it, if any.
     pub fn push(&mut self, x: (i16, i16)) -> Option<FixedAcquisition> {
         self.trace = SampleTrace::default();
@@ -1170,7 +1182,8 @@ impl RxFrontFixed {
         // The rise is waived for the search window an event opens, until an acquisition
         // (`rx_front::RISE_WAIVER`, `rx_front::RxFront::push`).
         let waived = n < self.waive_until;
-        if self.det.push(narrow_iq(yv, Y_BITS, fx.det_bits), &fx) && (self.det.rise || waived) {
+        let fire = self.det.push(narrow_iq(yv, Y_BITS, fx.det_bits), &fx);
+        if self.det_search && fire && (self.det.rise || waived) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
                 self.count = 0;
@@ -1949,6 +1962,55 @@ mod tests {
         assert!(path.iter().any(|t| t.event) && path.iter().any(|t| !t.fire));
         assert!(path.iter().any(|t| t.rise) && path.iter().any(|t| !t.rise));
         assert!(path[100..].iter().any(|t| t.fire) && path[400..].iter().any(|t| !t.fire));
+    }
+
+    /// Q18 step 2: the streaming front with a search enable set between samples and a θ of its
+    /// configuration counts the run as `detector_a_trace_search` does (no acquisition in this
+    /// stream, so no clear between): at the shipped θ and at the slot's 0.265.
+    #[test]
+    fn the_streaming_front_searches_only_inside_its_windows() {
+        let cfg = RxConfig::new(20e6);
+        let mut s = 0x5eed_0018_u64;
+        let period: Vec<(i16, i16)> = (0..16)
+            .map(|_| {
+                (
+                    (next(&mut s) % 1200) as i16 - 600,
+                    (next(&mut s) % 1200) as i16 - 600,
+                )
+            })
+            .collect();
+        let x: Vec<(i16, i16)> = (0..3000)
+            .map(|n| {
+                let noise = if (n / 250) % 2 == 0 { 80 } else { 1500 };
+                let (a, b) = period[n % 16];
+                (
+                    a + (next(&mut s) % noise) as i16 - (noise / 2) as i16,
+                    b + (next(&mut s) % noise) as i16 - (noise / 2) as i16,
+                )
+            })
+            .collect();
+        let search: Vec<bool> = (0..x.len()).map(|n| (n / 170) % 3 != 1).collect();
+        for theta in [185, 72] {
+            let fx = FixedRxConfig {
+                theta_num: theta,
+                ..FixedRxConfig::default()
+            };
+            let y = dc_block_fixed(&x, &cfg, &fx);
+            let want = detector_a_trace_search(&y, &search, &cfg, &fx, RISE_WAIVER);
+            let all = detector_a_trace_fixed(&y, &cfg, &fx);
+            let mut rx = RxFrontFixed::new(cfg.clone(), fx);
+            for (n, (&v, &on)) in x.iter().zip(&search).enumerate() {
+                rx.set_search(on);
+                let (acq, t) = rx.push_traced(v);
+                assert!(acq.is_none(), "θ {theta}: an acquisition at {n}");
+                assert_eq!(t.event, want[n].event, "θ {theta}: sample {n}");
+            }
+            let (kept, every) = (
+                want.iter().filter(|t| t.event).count(),
+                all.iter().filter(|t| t.event).count(),
+            );
+            assert!(kept > 0 && every > kept, "θ {theta}: {kept} of {every}");
+        }
     }
 
     /// Detector A's running sums against the sums written out from the definition, at full

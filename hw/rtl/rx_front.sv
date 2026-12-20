@@ -45,6 +45,8 @@ module rx_front
     input  wire logic                     in_valid,
     input  wire logic signed [Y_BITS-2:0] in_re,     // 12-bit ADC
     input  wire logic signed [Y_BITS-2:0] in_im,
+    input  wire logic                     search_en, // detector A's search, with each sample (Q18)
+    input  wire logic [THETA_BITS-1:0]    theta,     // θ² = theta/2^THETA_SHIFT, between packets
     output logic                          acq_valid,
     output logic [POS_W-1:0]              acq_fft,
     output logic [POS_W-1:0]              acq_t1,
@@ -84,9 +86,12 @@ module rx_front
         .clk, .rst_n, .in_valid, .in_re, .in_im,
         .out_valid(y_valid), .out_re(y_re), .out_im(y_im)
     );
+    // search_en with its sample through dc_block's one register stage (out_valid <= in_valid).
+    logic s_en;
+    always_ff @(posedge clk) s_en <= search_en;
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(acquired),
-        .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),  // Q18 step 2 brings them to the pins
+        .search_en(s_en), .theta,
         .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire, .rise,
         .event_o(event_d)
     );

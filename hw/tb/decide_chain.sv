@@ -47,6 +47,7 @@ module decide_chain
 
     rx_front #(.D_SAMPLES(D_SAMPLES), .W(W)) u_front (
         .clk, .rst_n, .in_valid, .in_re, .in_im,
+        .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
         .acq_valid, .acq_fft, .acq_t1, .acq_cfo, .acq_coarse, .acq_fine
     );
 
