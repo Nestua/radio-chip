@@ -160,3 +160,93 @@ pull request.
 2. ~~Decode the exempt frame with our own Viterbi~~ — done in R0-10 (`g1_viterbi`): it decodes
    with the termination after the tail, and forcing state 0 at the frame end reproduces
    OpenOFDM's 0x28 exactly.
+
+## 2026-12-20 · R0-18 · PPDU durations for the scheduler (`he_timing`), G0 and G1
+
+**What and why.** The TDMA scheduler (`radio_mac::sched`, `docs/gates/mac_sched.md`) took a
+400 µs PPDU from its test. It now has the duration of the TDMA profile's PPDU per MCS. ADR 0009
+decision 3 makes that PPDU 802.11ax HE SU, LDPC, one stream on a 242-tone RU, at 20 MHz or at
+half clock in 10 MHz. The non-HT PPDU is the fallback (decision 10).
+
+**G0, what is modelled** (`crates/radio-phy/src/he_timing.rs`, from 802.11ax-2021 and
+802.11bd-2022 as downloaded 2026-12-20; durations in integer ns):
+- TXTIME, Equation (27-136): 20 µs of legacy fields, T_HE-PREAMBLE of an HE SU PPDU (27-121),
+  N_SYM·T_SYM, N_MA·N_HE-LTF·T_HE-LTF-SYM, T_PE and the signal extension. Field durations
+  are from Table 27-12, and N_HE-LTF = 1 for one stream (Table 27-15).
+- N_SYM with LDPC (§27.3.12.5.2): pre-FEC padding (27-60) to (27-64), N_pld and N_avbits
+  (27-68), (27-69). Then §19.3.11.7.5 b) to d) and the LDPC Extra Symbol Segment, (27-70)
+  to (27-72). Steps b) to d) are now shared with `LdpcPlan`: `ldpc::codewords`,
+  `shorten_puncture` and `extra_symbol_needed` are the old body of `LdpcPlan::new`, moved
+  without change. The 802.11n LDPC gates pass unchanged.
+- T_PE: the nominal value of Table 27-46 from a and NOMINAL_PACKET_PADDING. N_MA comes from
+  (27-112) at a midamble period of 10 or 20. PE Disambiguity is from (27-118), and L-SIG's
+  LENGTH from (27-11). Refused: L-SIG above 4095, above aPPDUMaxTime (5.484 ms; × 2 at half
+  clock, as 802.11bd's 10.968 ms), and a guard and HE-LTF pair HE-SIG-A cannot signal without
+  DCM and STBC (Table 27-19: 1x/0.8, 2x/0.8, 2x/1.6, 4x/3.2 µs only).
+- MCS 0 to 11 with N_DBPS, N_CBPS and their short forms (Tables 27-79 and 27-33).
+- **Half clock is ours** (ADR 0009). Every duration of the format doubles, including T_PE
+  and L-SIG's 4 µs unit, as 802.11bd's (32-8) does at 10 MHz; the signal extension does not.
+- Non-HT TXTIME: 20 + 4·N_SYM µs (802.11ax Table 27-12). At 10 MHz, 40 + 8·N_SYM
+  (802.11bd Table 32-6).
+- **Not modelled:** STBC, DCM, more than one stream, other RU sizes, HE MU/TB/ER, BCC.
+
+**G1** (`cargo test -p radio-phy --test g1_he_timing`, 9 tests, pass at commit on branch
+`r0-18-ppdu-timing` from edcf5a3):
+- Table 27-79: N_CBPS, N_DBPS and the printed data rates at the three guards, for all 12 MCSs.
+- **The standard's receiver.** Equations (27-119), (27-120) and (27-122), written in the test,
+  take L-SIG's LENGTH, the PE Disambiguity bit and the midamble period, and recover N_SYM,
+  T_PE and N_MA. They must equal the transmitter's at every point of the sweep, more than
+  100 000 PPDUs: both clocks, signal extension 0 and 6 µs, 12 MCSs, the 4 guard and HE-LTF
+  pairs, 3 paddings, 3 midamble settings, and APEP lengths up to L-SIG's limit.
+  **What it cannot see:** it recovers whatever N_SYM the transmitter chose, so an error in
+  N_SYM or a passes it. Those rest on the next item alone, a second transcription by the
+  same author: self-agreement, not an outside reference, until open item 1 is closed.
+- §27.3.12.5.2 and §19.3.11.7.5 d) written out again in floating point, as printed (0.1,
+  1.2, 0.3), against the integer form, at 12 MCSs × APEP 1 to 6 000. The sweep reaches the
+  extra symbol and every a.
+- Table 27-46 over both clocks, and (27-136), (27-11) and (27-112) at one point with a
+  midamble and the extension. A non-HT PPDU, checked against both tables at every rate.
+  Lengths of 3N − 3 octets at the lowest rate come back through (27-11) and (32-8).
+- Table 27-19's four pairs; aPPDUMaxTime reached and never passed at both clocks with the
+  6 µs extension (at half clock PPDUs over 5.484 ms are accepted); the extension adds
+  exactly 6 µs at either clock and leaves L-SIG's LENGTH alone.
+- **Hand check.** MCS 7, 1 500 octets, GI 1.6 µs, 2x HE-LTF, 16 µs nominal padding, 20 MHz:
+  12 016 bits over N_DBPS 1 170 give 11 symbols with a = 2 and no extra symbol. So
+  TXTIME = 20 + 24 + 11 × 14.4 + 8 = 210.4 µs, which the model gives.
+
+**Mutants** (each restored with `cp` + `touch`):
+- In `he_timing.rs`, **12 of 12 fail**, and after the pre-PR review 4 more (the maximum
+  time dropped, its × 2 dropped, the extension scaled at half clock in one or both places,
+  4x/0.8 µs accepted), which had passed the first 7 tests:
+  - T_HE-STF-NT 8 µs;
+  - PE Disambiguity with > for ≥, and without its rounding term;
+  - N_MA without its −1;
+  - the extra symbol at a_init = 4 not added;
+  - Table 27-46's (8 µs, a = 3) entry as 0;
+  - m = 1;
+  - N_SD,short 52;
+  - non-HT preamble not scaled at half clock;
+  - T_PE not scaled;
+  - a_init floored;
+  - HE-LTF symbol without its guard.
+- In the shared LDPC condition, the 0.3 for 0.4 mutant passes this gate but fails
+  `g1_ldpc`'s hand-worked plans. The 1.2 for 1.3 mutant passes both, so it is
+  **equivalent in every case swept**. 720 000 HE SU cases (12 MCSs, APEP 1 to 60 000) were
+  counted: none falls between 1.2 and 1.3, and the 0.3 clause never decides alone.
+
+**Durations** (GI 1.6 µs, 2x HE-LTF, a midamble every 10 symbols, 16 µs nominal padding):
+
+| MCS | 1 500 octets, 20 MHz | 4 000 octets, 20 MHz | 1 500 octets, 10 MHz | 4 000 octets, 10 MHz |
+|---|---|---|---|---|
+| 0 | 1 619.2 µs | 4 217.6 µs | 3 238.4 µs | 8 435.2 µs |
+| 2 | 576.0 | 1 444.8 | 1 152.0 | 2 889.6 |
+| 4 | 315.2 | 750.4 | 630.4 | 1 500.8 |
+| 7 | 210.4 | 471.2 | 420.8 | 942.4 |
+
+**Open.**
+1. No external tool's number yet. The references are the standard's printed tables and its
+   own receive-side equations, both transcribed here. A black-box run of a PPDU-duration
+   calculator (MATLAB's WLAN toolbox, or ns-3 as a black box) would close it.
+2. The 1.2 factor of §19.3.11.7.5 d) decides no case in either sweep (HE SU here, 802.11n in
+   `g1_ldpc`). A case where it decides, from a published example, would make it tested.
+3. **Next:** `radio_mac::sched` takes these durations, in place of its test's 400 µs.

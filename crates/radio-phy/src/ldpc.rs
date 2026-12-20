@@ -294,6 +294,77 @@ impl LdpcCode {
     }
 }
 
+/// §19.3.11.7.5 b), Table 19-16: the number of codewords and their length for `n_pld`
+/// payload bits in `n_avbits` available bits. Shared with the HE timing (§27.3.12.5.2).
+pub(crate) fn codewords(n_pld: usize, n_avbits: usize, rate: LdpcRate) -> (usize, LdpcLength) {
+    let (num, den) = rate.fraction();
+    // b) Table 19-16. "N_avbits ≥ N_pld + c·(1 − R)" is kept in integers by × den.
+    let room = |c: usize| n_avbits * den >= n_pld * den + c * (den - num);
+    let (n_cw, length) = if n_avbits <= 648 {
+        (
+            1,
+            if room(912) {
+                LdpcLength::N1296
+            } else {
+                LdpcLength::N648
+            },
+        )
+    } else if n_avbits <= 1296 {
+        (
+            1,
+            if room(1464) {
+                LdpcLength::N1944
+            } else {
+                LdpcLength::N1296
+            },
+        )
+    } else if n_avbits <= 1944 {
+        (1, LdpcLength::N1944)
+    } else if n_avbits <= 2592 {
+        (
+            2,
+            if room(2916) {
+                LdpcLength::N1944
+            } else {
+                LdpcLength::N1296
+            },
+        )
+    } else {
+        ((n_pld * den).div_ceil(1944 * num), LdpcLength::N1944)
+    };
+    (n_cw, length)
+}
+
+/// §19.3.11.7.5 c) and d): N_shrt (19-37) and N_punc (19-38).
+pub(crate) fn shorten_puncture(
+    n_pld: usize,
+    n_avbits: usize,
+    n_cw: usize,
+    length: LdpcLength,
+    rate: LdpcRate,
+) -> (usize, usize) {
+    let (num, den) = rate.fraction();
+    let l = length.bits();
+    let n_shrt = (n_cw * l * num / den).saturating_sub(n_pld);
+    (n_shrt, (n_cw * l).saturating_sub(n_avbits + n_shrt))
+}
+
+/// §19.3.11.7.5 d)'s condition for one more symbol (and §27.3.12.5.2's LDPC Extra Symbol
+/// Segment): N_punc > 0.1·N_CW·L·(1 − R) and N_shrt < 1.2·N_punc·R/(1 − R), or
+/// N_punc > 0.3·N_CW·L·(1 − R); in integers, × den.
+pub(crate) fn extra_symbol_needed(
+    n_cw: usize,
+    length: LdpcLength,
+    n_shrt: usize,
+    n_punc: usize,
+    rate: LdpcRate,
+) -> bool {
+    let (num, den) = rate.fraction();
+    let parity = n_cw * length.bits() * (den - num); // N_CW·L·(1 − R), × den
+    let many = 10 * n_punc * den > parity && 10 * n_shrt * (den - num) < 12 * n_punc * num;
+    many || 10 * n_punc * den > 3 * parity
+}
+
 /// The derived parameters of an LDPC PPDU (§19.3.11.7.5, steps a to e).
 ///
 /// The fields are public to be read. A plan is consistent when it comes from
@@ -344,52 +415,12 @@ impl LdpcPlan {
         // a) (19-36): N_avbits = N_CBPS·m·⌈N_pld / (N_CBPS·R·m)⌉.
         let per_step = n_cbps * m_stbc;
         let mut n_avbits = per_step * (n_pld * den).div_ceil(per_step * num);
-        // b) Table 19-16. "N_avbits ≥ N_pld + c·(1 − R)" is kept in integers by × den.
-        let room = |c: usize| n_avbits * den >= n_pld * den + c * (den - num);
-        let (n_cw, length) = if n_avbits <= 648 {
-            (
-                1,
-                if room(912) {
-                    LdpcLength::N1296
-                } else {
-                    LdpcLength::N648
-                },
-            )
-        } else if n_avbits <= 1296 {
-            (
-                1,
-                if room(1464) {
-                    LdpcLength::N1944
-                } else {
-                    LdpcLength::N1296
-                },
-            )
-        } else if n_avbits <= 1944 {
-            (1, LdpcLength::N1944)
-        } else if n_avbits <= 2592 {
-            (
-                2,
-                if room(2916) {
-                    LdpcLength::N1944
-                } else {
-                    LdpcLength::N1296
-                },
-            )
-        } else {
-            ((n_pld * den).div_ceil(1944 * num), LdpcLength::N1944)
-        };
+        let (n_cw, length) = codewords(n_pld, n_avbits, rate);
         let l = length.bits();
-        // c) (19-37).
-        let n_shrt = (n_cw * l * num / den).saturating_sub(n_pld);
-        // d) (19-38) to (19-40).
-        let punc = |avbits: usize| (n_cw * l).saturating_sub(avbits + n_shrt);
-        let mut n_punc = punc(n_avbits);
-        let parity = n_cw * l * (den - num); // N_CW·L·(1 − R), × den
-        let many = 10 * n_punc * den > parity && 10 * n_shrt * (den - num) < 12 * n_punc * num;
-        let too_many = 10 * n_punc * den > 3 * parity;
-        if many || too_many {
+        let (n_shrt, mut n_punc) = shorten_puncture(n_pld, n_avbits, n_cw, length, rate);
+        if extra_symbol_needed(n_cw, length, n_shrt, n_punc, rate) {
             n_avbits += per_step;
-            n_punc = punc(n_avbits);
+            n_punc = shorten_puncture(n_pld, n_avbits, n_cw, length, rate).1;
         }
         // e) (19-42).
         let n_rep = n_avbits.saturating_sub(n_cw * l * (den - num) / den + n_pld);
