@@ -17,8 +17,8 @@ use crate::ppdu::{data_symbols, Rate, MAX_PSDU_LEN};
 use crate::rx_front::{
     backoff_samples, long_training_symbol, Pending, Ring, RxConfig, AUTOCORR_LEN,
     COARSE_END_BEFORE_T1, COARSE_LEN, FINE_GUARD, FINE_LEN, GI2_LEN, GI_LEN, HISTORY, LATCH_LAG,
-    LTF_SYMBOL_LEN, MAX_DECISION_LATENCY, PAIR_LEN, RISE_GAP, RISE_LONG, RISE_SHORT, RISE_WAIVER,
-    SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
+    LTF_SYMBOL_LEN, MATCHED_PERIODS, MAX_DECISION_LATENCY, PAIR_LEN, RISE_GAP, RISE_LONG,
+    RISE_SHORT, RISE_WAIVER, SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
 };
 use crate::rx_ofdm::{Signal, SignalCheck};
 use std::f64::consts::PI;
@@ -37,6 +37,120 @@ pub type IQ = (i64, i64);
 /// 2^10 at 2^−10, θ from 0 to just under 1 in steps of 0.002 or finer above θ 0.25 (Q18).
 pub const THETA_BITS: u32 = 10;
 
+/// Bits of detector B's threshold register θ_B (`FixedRxConfig::theta_b_num`), a value below
+/// 2^10 at 2^−10 (Q22).
+pub const THETA_B_BITS: u32 = 10;
+
+/// Bits of a component of detector B's taps (Q22: `rxfront slotbq`, 3 bits as good as exact).
+pub const B_TAP_BITS: u32 = 3;
+
+/// Detector B's taps q: the STF's period (IEEE 802.11-2020 §17.3.3, Table I-2's 16 samples)
+/// with each component rounded to [`B_TAP_BITS`] signed bits, the largest at ±3; ‖q‖² = 100.
+/// A table, so that no floating point enters the fixed-point path; `rx_front_fixed`'s test
+/// derives it from `rx_front::short_training_period`, the G1 from the standard's printed one.
+pub const DETECTOR_B_TAPS: [IQ; STF_PERIOD] = [
+    (1, 1),
+    (-3, 0),
+    (0, -2),
+    (3, 0),
+    (2, 0),
+    (3, 0),
+    (0, -2),
+    (-3, 0),
+    (1, 1),
+    (0, -3),
+    (-2, 0),
+    (0, 3),
+    (0, 2),
+    (0, 3),
+    (-2, 0),
+    (0, -3),
+];
+
+/// [`DETECTOR_B_TAPS`].
+pub fn detector_b_taps() -> [IQ; STF_PERIOD] {
+    DETECTOR_B_TAPS
+}
+
+/// One sample of detector B (the RTL gate's per-sample values).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DetectorBTrace {
+    /// The matched filter's output m(n) = Σ_{i<16} conj(q_i)·x(n−15+i), exact (0 before
+    /// sample 15).
+    pub m: IQ,
+    /// Σ_{p<4} |m(n−16p)|², exact.
+    pub num: i128,
+    /// E(n), the energy of the 64 samples ending at n (those before the first taken as 0).
+    pub e: i64,
+    /// 2^10·num ≥ θ_B·‖q‖²·E on a full window (n ≥ 63) with E > 0.
+    pub fire: bool,
+    /// A detection event: `fire` with the search enable set (run 1, `rx_front::MATCHED_RUN`).
+    pub event: bool,
+}
+
+/// Detector B in integer arithmetic (Q22, the founder 2026-12-20): the STF matched filter with
+/// [`DETECTOR_B_TAPS`] over four periods, normalised by the window's energy, as
+/// `rx_front::matched_filter_metric` defines it, compared exactly:
+/// 2^[`THETA_B_BITS`]·Σ_{p<4}|m(n−16p)|² ≥ `theta_b_num`·‖q‖²·E(n). The samples are `y`
+/// ([`Y_BITS`] bits a component) narrowed to `det_bits` as detector A takes them; `search`
+/// as detector A's enable (an event only with it set). With 13-bit samples |m| < 2^18 a
+/// component, the sum < 2^38, E ≤ 2^31 (all 64 samples at −4096 both ways: the RTL's E
+/// takes 32 bits unsigned). Empty for an invalid configuration or a `search` of
+/// another length.
+pub fn detector_b_trace_fixed(
+    y: &[IQ],
+    search: &[bool],
+    fx: &FixedRxConfig,
+) -> Vec<DetectorBTrace> {
+    if !fx.is_valid() || search.len() != y.len() {
+        return Vec::new();
+    }
+    let (d, span) = (STF_PERIOD, STF_PERIOD * MATCHED_PERIODS);
+    let q = DETECTOR_B_TAPS;
+    let q_energy: i128 = q.iter().map(|t| i128::from(t.0 * t.0 + t.1 * t.1)).sum();
+    let x: Vec<IQ> = y
+        .iter()
+        .map(|&s| narrow_iq(s, Y_BITS, fx.det_bits))
+        .collect();
+    let e2 = |v: IQ| v.0 * v.0 + v.1 * v.1;
+    let mut m2: Vec<i128> = Vec::with_capacity(x.len());
+    let mut e = 0i64;
+    let mut out = Vec::with_capacity(x.len());
+    for n in 0..x.len() {
+        let m = if n + 1 >= d {
+            let base = n + 1 - d;
+            q.iter().enumerate().fold((0i64, 0i64), |a, (i, t)| {
+                let v = x[base + i];
+                (a.0 + t.0 * v.0 + t.1 * v.1, a.1 + t.0 * v.1 - t.1 * v.0)
+            })
+        } else {
+            (0, 0)
+        };
+        m2.push(i128::from(m.0) * i128::from(m.0) + i128::from(m.1) * i128::from(m.1));
+        e += e2(x[n]);
+        if n >= span {
+            e -= e2(x[n - span]);
+        }
+        let full = n + 1 >= span;
+        let num: i128 = if full {
+            (0..MATCHED_PERIODS).map(|p| m2[n - d * p]).sum()
+        } else {
+            0
+        };
+        let fire = full
+            && e > 0
+            && num << THETA_B_BITS >= i128::from(fx.theta_b_num) * q_energy * i128::from(e);
+        out.push(DetectorBTrace {
+            m,
+            num,
+            e,
+            fire,
+            event: fire && search[n],
+        });
+    }
+    out
+}
+
 /// Word lengths and constants of the fixed-point receiver front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedRxConfig {
@@ -51,6 +165,11 @@ pub struct FixedRxConfig {
     pub theta_num: i64,
     /// See [`FixedRxConfig::theta_num`].
     pub theta_shift: u32,
+    /// Detector B's threshold θ_B (on Σ|m|²/(‖q‖²·E), which is ≤ 1) as
+    /// `theta_b_num / 2^THETA_B_BITS` (Q22, the founder 2026-12-20): 410/2^10 (0.4004), the
+    /// whole frame's at half the budget in `rxfront slotbq`; the slot's 20 µs window takes
+    /// 333 (0.325). A register of [`THETA_B_BITS`] bits in the RTL, below 2^[`THETA_B_BITS`].
+    pub theta_b_num: i64,
     /// Detector A's energy rise as `rho_num / 2^rho_shift`: `rx_front::RISE_RATIO`,
     /// 1624/2^10 (2.0029 dB) — the nearest 10-bit numerator at or above it with 5 set bits
     /// (1623, the nearest, has 7); 0: no rise check (the model's only: the RTL refuses 0). The fixed model reads this, not
@@ -92,6 +211,7 @@ impl Default for FixedRxConfig {
             det_bits: 13,
             theta_num: 185,
             theta_shift: 10,
+            theta_b_num: 410,
             rho_num: 1624,
             rho_shift: 10,
             cordic_iters: 16,
@@ -130,6 +250,7 @@ impl FixedRxConfig {
             && (0..=64).contains(&self.coarse_weight_64)
             && self.theta_shift <= 16
             && (0..1 << THETA_BITS).contains(&self.theta_num)
+            && (0..1 << THETA_B_BITS).contains(&self.theta_b_num)
             && (0..1 << 16).contains(&self.rho_num)
             && self.rho_shift <= 16
     }
@@ -2010,6 +2131,23 @@ mod tests {
                 all.iter().filter(|t| t.event).count(),
             );
             assert!(kept > 0 && every > kept, "θ {theta}: {kept} of {every}");
+        }
+    }
+
+    /// Q22: detector B's table is the model's STF period rounded to `B_TAP_BITS` bits a
+    /// component, the largest at ±(2^(b−1) − 1), no component within 0.1 of a rounding edge.
+    #[test]
+    fn detector_b_taps_are_the_stf_period_rounded() {
+        let p = crate::rx_front::short_training_period();
+        let max = p
+            .iter()
+            .fold(0.0f64, |m, v| m.max(v.0.abs()).max(v.1.abs()));
+        let k = f64::from((1u32 << (B_TAP_BITS - 1)) - 1) / max;
+        for (t, v) in DETECTOR_B_TAPS.iter().zip(p) {
+            for (got, c) in [(t.0, v.0 * k), (t.1, v.1 * k)] {
+                assert_eq!(got, c.round() as i64);
+                assert!((c - c.floor() - 0.5).abs() > 0.1);
+            }
         }
     }
 
