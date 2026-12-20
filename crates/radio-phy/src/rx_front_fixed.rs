@@ -2131,6 +2131,9 @@ mod tests {
                 all.iter().filter(|t| t.event).count(),
             );
             assert!(kept > 0 && every > kept, "θ {theta}: {kept} of {every}");
+        }
+    }
+
     /// Q22: detector B's table is the model's STF period rounded to `B_TAP_BITS` bits a
     /// component, the largest at ±(2^(b−1) − 1), no component within 0.1 of a rounding edge.
     #[test]

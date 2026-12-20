@@ -7110,6 +7110,7 @@ Mutants of `rx_front`'s wiring:
 
 `rx_top` and `rx_top_n` pass the pins straight to `rx_front`. Their gates (`make -C hw rx_top
 rx_top_n`) drive the reset value and the search on: the closed-loop model they replay runs so.
+
 ## 2026-12-20 · R0-08c · Q22: detector B in integer arithmetic, 3-bit taps (G0, G1, G2)
 
 The founder decided Q22 on 2026-12-20: add detector B for the TDMA slot's search, with 3-bit
