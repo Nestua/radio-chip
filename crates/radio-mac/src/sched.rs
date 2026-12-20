@@ -12,6 +12,7 @@
 //! opens a channel occupancy from the period's start, a busy one leaves the period silent.
 
 use crate::access::{Cca, Device, Frame, Kind, Timeline, Tx, MS, US};
+use radio_phy::he_timing::{he_su_time, HeSuParams, TimingError};
 
 /// Which video channel, and so which rule set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +103,8 @@ pub enum SchedError {
     Input,
     /// The command's duty above 10 % of some 50 ms (EN 300 328 §4.3.2.6.4.2).
     Duty,
+    /// The PHY's frame timing refuses the PPDU.
+    Phy(TimingError),
 }
 
 /// The 5 GHz CCA slot (EN 301 893 §4.2.7.3.1.5).
@@ -141,6 +144,45 @@ pub fn capacity(v: &Video, period: u64) -> u64 {
         return 0;
     }
     (limit + v.gap) / (v.ppdu + v.gap)
+}
+
+/// A video channel's parameters with its PPDU from `radio-phy`'s frame timing: an HE SU
+/// PPDU of `apep_length` octets carrying `ppdu_bytes` video bytes, `gap` of silence between
+/// two PPDUs, and the declared COT at 95 % of P (Q14 c), not under 1 ms.
+///
+/// The signal extension (802.11ax-2021 Table 27-54, 6 µs at 2.4 GHz) is part of TXTIME but
+/// nothing is sent in it: the PPDU on the air is TXTIME less it, and the silence after each
+/// PPDU is `gap` plus it, which must stay within the 18 µs a COT allows.
+///
+/// # Errors
+/// [`SchedError::Phy`] when the frame timing refuses the PPDU; [`SchedError::Gap`] when the
+/// gap and the extension pass 18 µs; [`SchedError::Input`] for no video bytes, or more than
+/// the PPDU's APEP length.
+pub fn video_he(
+    band: Band,
+    period: u64,
+    gap: u64,
+    apep_length: u64,
+    ppdu_bytes: u64,
+    phy: &HeSuParams,
+) -> Result<Video, SchedError> {
+    let apep = usize::try_from(apep_length).map_err(|_| SchedError::Input)?;
+    let t = he_su_time(apep, phy).map_err(SchedError::Phy)?;
+    let gap = gap.saturating_add(phy.signal_extension_ns);
+    if gap > GAP_MAX {
+        return Err(SchedError::Gap);
+    }
+    if ppdu_bytes == 0 || ppdu_bytes > apep_length {
+        return Err(SchedError::Input);
+    }
+    Ok(Video {
+        band,
+        period,
+        ppdu: t.txtime_ns - phy.signal_extension_ns,
+        gap,
+        ppdu_bytes,
+        declared_cot: (period * 95 / 100).max(MS),
+    })
 }
 
 fn check_period(p: u64) -> Result<(), SchedError> {
