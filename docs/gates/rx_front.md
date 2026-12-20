@@ -7270,3 +7270,106 @@ segments, which were added for them.
   0.16 mm², leaving B at about 0.43 mm² placed, 35 % of A.
 - **Not done yet:** that merge (B inside `rx_front`, A ∨ B at the front's event, θ_B at the
   pins) waits for the founder's Wi-Fi decision (Q22), now that the area is known.
+
+## 2026-12-20 · R0-17 · Q17: detector A's metric summed over the chains (model measurement)
+
+**Question** (the founder, 2026-12-20, Q17). Over a link the data path decodes every frame
+the front acquires from four chains on (entry of 2026-12-18), and the front searches chain 0
+alone (Q12). The founder asked: does detector A's metric summed over the chains help? Measure
+it in the model, at one θ for the same false-alarm budget, from −4 to 0 dB. If it gains
+≥ 2 dB at 4 chains, an ADR 0013 amendment goes to the founder with its area.
+
+**Rule measured** (`rxfront chains`, float model, no RTL):
+- **Metric:** |ΣC|/√(ΣP1·ΣP2), each chain's C, P1, P2 being detector A's 48 lag-16
+  products. The chains share one clock (ADR 0009), so every chain's C carries the same CFO
+  phase. Each chain's own angle cancels inside x(k)·conj(x(k+16)), so the sum is coherent
+  with no phase alignment.
+- **Rule:** run 8, and the energy rise measured on the power summed over the chains.
+- **Check:** with one chain the metric equals `autocorrelation_metric` (largest difference
+  8·10⁻¹⁴).
+- **Phase 1:** 420 M samples on 8 chains of independent ±8.3 MHz noise. θ is the lowest on a
+  0.005 grid within the shipped budget (1 FA/s with a margin of 2), for each N and each rise
+  threshold ρ.
+- **Phase 2:** 4 004 frames a point. Each chain has a gain of 1 down to 0.65 over eight (the
+  40-scene table's gains; there each chain is at the stated SNR, here the gain lowers the
+  weaker chains' SNR by up to 3.7 dB, which understates the gain of more chains), its own
+  angle and noise and, under TGn D, its own channel; the delay and CFO
+  are shared. The SNR is chain 0's. Pd counts the first event within 80 samples of the STF's
+  start.
+
+**First finding: the shipped 2 dB rise caps the summed search.**
+- Over several chains the summed rise is steady near its true value, which the weaker
+  chains lower. At −2 dB it is about 2.1 dB for chain 0, 1.9 dB summed over 4 and 1.6 dB
+  over 8 (calculated from the gains, not measured).
+- One chain's rise is noisy and sometimes crosses 2 dB. So at 2 dB the summed search gains
+  little and at 8 chains loses: AWGN −2 dB gives 0.23 at N = 1, 0.55 at 2, 0.36 at 4 and
+  0.03 at 8.
+- ρ was therefore measured at 2 (shipped), 1, 0.5 dB and none, each at its own θ:
+
+| N | ρ 2 dB | ρ 1 dB | ρ 0.5 dB | no rise |
+|---|---|---|---|---|
+| 1 | 0.425 | 0.500 | 0.520 | 0.545 |
+| 2 | 0.205 | 0.350 | 0.390 | 0.400 |
+| 4 | (0.050, floor) | 0.220 | 0.260 | 0.285 |
+| 8 | (0.050, floor) | 0.105 | 0.185 | 0.215 |
+
+At N = 1 the 420 M samples give back the shipped θ (0.425 at 2 dB).
+
+**Pd, AWGN** (rows: N and ρ; columns: chain 0's SNR):
+
+| N, ρ | −6 dB | −4 dB | −2 dB | 0 dB | 2 dB |
+|---|---|---|---|---|---|
+| 1, 2 dB (shipped) | 0.001 | 0.018 | 0.231 | 0.823 | 0.999 |
+| 2, 1 dB | 0.007 | 0.120 | 0.673 | 0.991 | 1.000 |
+| 4, 1 dB | 0.075 | 0.653 | 0.996 | 1.000 | 1.000 |
+| 4, 0.5 dB | 0.045 | 0.487 | 0.978 | 1.000 | 1.000 |
+| 8, 0.5 dB | 0.132 | 0.824 | 1.000 | 1.000 | 1.000 |
+| 8, 1 dB | 0.084 | 0.613 | 0.996 | 1.000 | 1.000 |
+
+**Pd, TGn D, a channel a chain:**
+
+| N, ρ | −6 dB | −4 dB | −2 dB | 0 dB | 2 dB |
+|---|---|---|---|---|---|
+| 1, 2 dB (shipped) | 0.028 | 0.114 | 0.305 | 0.543 | 0.783 |
+| 2, 1 dB | 0.050 | 0.224 | 0.538 | 0.834 | 0.965 |
+| 4, 1 dB | 0.153 | 0.557 | 0.905 | 0.993 | 1.000 |
+| 8, 0.5 dB | 0.200 | 0.706 | 0.981 | 0.999 | 1.000 |
+
+For one chain the shipped 2 dB stays the best ρ: lower rises cost Pd there. The full table,
+with every ρ at every N, is `rxfront chains 400` on the build server (output in the PR).
+
+**Gain at Pd 0.9** (SNR interpolated linearly between the 2 dB points):
+
+| | N = 1 (shipped) | N = 2, ρ 1 dB | N = 4, ρ 1 dB | N = 8, ρ 0.5 dB |
+|---|---|---|---|---|
+| AWGN | +0.9 dB | −0.6 dB (1.4 dB) | −2.6 dB (**3.4 dB**) | −3.1 dB (4.0 dB) |
+| TGn D | above +2 dB (0.78 there) | ≈ +1.0 dB (≥ 1 dB) | ≈ −2.0 dB (**≥ 4 dB**) | −2.6 dB (≥ 4.6 dB) |
+
+The gains pick, for each N, the best of four ρ on the same 4 004 frames they report, and
+interpolate linearly over a 2 dB grid: good to roughly ±0.3 dB, well inside the margin
+over 2 dB.
+
+**Result.** At 4 chains the summed search gains 3.4 dB in AWGN and at least 4 dB under
+TGn D. That passes the founder's 2 dB threshold, and the rise threshold must go down with
+N (1 dB at 2 and 4 chains, 0.5 dB at 8). By the founder's rule this is an ADR 0013 amendment
+for the founder, with the area (Q26 in the founder's questions).
+
+**Area, estimated from `det_a` alone** (`thb`, synthesis 1.19 mm²):
+- **Per extra chain:** stages 1 and 2 of `det_a`. That is the sixteen 13 × 13 products
+  (0.280 mm²), their pair sums and running sums (about 0.06 mm²) and the 64-sample history
+  (1 664 flip-flops, about 0.08 mm²). About 0.42 mm² synthesised, roughly 0.45 mm² placed, a
+  chain. ΣC, ΣP1 and ΣP2 then take a small adder tree, and the shared stage widens by 2 to
+  3 bits at 4 to 8 chains (the squares, P1·P2 and the compare), not counted here.
+- **Shared, once:** the squares, P1·P2, the compare, the rise memory (on the summed S) and
+  the run counter.
+- **Totals:** about +1.4 mm² at 4 chains and +3.2 mm² at 8. Against the slice per chain of
+  about 1.0 mm² placed (2026-12-16), that is roughly 45 % more a chain.
+- **Not measured:** an RTL probe. Neither is whether the hand-off slices' sample histories
+  could be shared.
+
+**Caveats.**
+- The rise check guards against the AGC's gain steps and the tail of a strong packet
+  (`riseagc`, 2026-12-14). Its lower ρ over the summed power has not been run through the
+  AGC; that run comes before any RTL.
+- Only detection is measured, not the acquisition after it. Chain 0 still places the window
+  (Q12); the closed loop over a link with a summed search was not run.
