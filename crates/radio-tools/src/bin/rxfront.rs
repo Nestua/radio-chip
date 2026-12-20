@@ -2884,6 +2884,247 @@ fn slotbfix(million: usize) {
     }
 }
 
+/// Detector A's sums over chains `0..n`: per sample the metric |ΣC|/√(ΣP1·ΣP2) over the
+/// chains (C, P1, P2 each the window of `len` lag-16 products ending at the sample, as
+/// `autocorrelation_metric`'s, 0 before a full window) and the energy rise in dB of the power
+/// summed over the chains (`energy_rise_db`'s windows).
+fn summed_metric(ys: &[Vec<C>], n: usize, len: usize) -> (Vec<f64>, Vec<f64>) {
+    const D: usize = 16;
+    let t = ys[0].len();
+    let mut c = vec![(0.0, 0.0); t];
+    let mut p1 = vec![0.0; t];
+    let mut p2 = vec![0.0; t];
+    let mut pw = vec![0.0; t];
+    for y in ys.iter().take(n) {
+        // Prefix sums of x(k)·conj(x(k+16)), |x(k)|², |x(k+16)|² over k.
+        let mut ca = vec![(0.0, 0.0); t + 1];
+        let mut a1 = vec![0.0; t + 1];
+        let mut a2 = vec![0.0; t + 1];
+        for k in 0..t {
+            let (pr, q1, q2) = if k + D < t {
+                let (a, b) = (y[k], y[k + D]);
+                (
+                    (a.0 * b.0 + a.1 * b.1, a.1 * b.0 - a.0 * b.1),
+                    a.0 * a.0 + a.1 * a.1,
+                    b.0 * b.0 + b.1 * b.1,
+                )
+            } else {
+                ((0.0, 0.0), 0.0, 0.0)
+            };
+            ca[k + 1] = (ca[k].0 + pr.0, ca[k].1 + pr.1);
+            a1[k + 1] = a1[k] + q1;
+            a2[k + 1] = a2[k] + q2;
+        }
+        for m in D..t {
+            let k = m - D;
+            if k + 1 >= len {
+                let lo = k + 1 - len;
+                c[m].0 += ca[k + 1].0 - ca[lo].0;
+                c[m].1 += ca[k + 1].1 - ca[lo].1;
+                p1[m] += a1[k + 1] - a1[lo];
+                p2[m] += a2[k + 1] - a2[lo];
+            }
+        }
+        for (w, s) in pw.iter_mut().zip(y) {
+            *w += s.0 * s.0 + s.1 * s.1;
+        }
+    }
+    let metric = (0..t)
+        .map(|m| {
+            if p1[m] > 0.0 && p2[m] > 0.0 {
+                ((c[m].0 * c[m].0 + c[m].1 * c[m].1) / (p1[m] * p2[m])).sqrt()
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    // The summed power as the power of one stream, for energy_rise_db's windows.
+    let z: Vec<C> = pw.iter().map(|&w| (w.sqrt(), 0.0)).collect();
+    (metric, energy_rise_db(&z, 64, 16, 128))
+}
+
+/// R0-17, Q17 (the founder, 2026-12-20): detector A's metric summed over the chains of a link
+/// against chain 0's alone (Q12), in the model. The shipped rule (L 48, run 8) with the sums
+/// ΣC, ΣP1, ΣP2 and the energy rise on the summed power, at the shipped rise (2 dB) and at
+/// 1, 0.5 dB and none: the summed rise is steadier than one chain's, so the shipped 2 dB
+/// gates the sensitivity (a first run showed it). One θ for each N and rise at the shipped
+/// budget (1 FA/s with a margin of 2) on independent ±8.3 MHz noise a chain (phase 1,
+/// `million` M samples on 8 chains). Phase 2: Pd (the first event within 80 samples of the
+/// STF's start) at N = 1, 2, 4, 8, chain 0's SNR −10 to 2 dB, each chain with a gain of
+/// 1 down to 0.65 over eight (the 40-scene table's gains, here lowering the weaker chains'
+/// SNR), its own angle, noise and, under TGn D, its own
+/// channel; the delay and CFO shared (one clock). The SNR is chain 0's.
+fn chains(million: usize) {
+    const NS: [usize; 4] = [1, 2, 4, 8];
+    const BUDGET: f64 = 5e-8 / 2.0;
+    const L: usize = 48;
+    const RUN: usize = 8;
+    const RHOS: [f64; 4] = [2.0, 1.0, 0.5, f64::NEG_INFINITY];
+    let grid: Vec<f64> = (0..=150).map(|i| 0.05 + 0.005 * i as f64).collect();
+    let cfg = RxConfig::new(FS);
+    let h = lowpass(0.415, 65);
+    let cases: Vec<(usize, f64)> = NS
+        .iter()
+        .flat_map(|&n| RHOS.iter().map(move |&r| (n, r)))
+        .collect();
+    let rho_label = |r: f64| {
+        if r.is_finite() {
+            format!("{r} dB")
+        } else {
+            "none".to_string()
+        }
+    };
+    {
+        // One chain: the summed metric is autocorrelation_metric's.
+        let mut rng = Rng::new(0x0170_ffff);
+        let y = front(&fir(&noise(20_000, &mut rng), &h), &cfg);
+        let (m, _) = summed_metric(std::slice::from_ref(&y), 1, L);
+        let want = autocorrelation_metric(&y, L);
+        let worst = m
+            .iter()
+            .zip(&want)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max);
+        println!(
+            "# check: one chain against autocorrelation_metric, largest difference {worst:.2e}"
+        );
+    }
+    let per_thread = million.div_ceil(threads());
+    println!("# rxfront chains: detector A's metric summed over N chains (Q17), L {L}, run {RUN}, rise on the summed power");
+    println!(
+        "# phase 1: {} threads x {per_thread} M samples on 8 chains of ±8.3 MHz noise; θ = lowest on a 0.005 grid with events/sample <= {BUDGET:.2e}",
+        threads()
+    );
+    let res = par(|t| {
+        let mut rng = Rng::new(0x0170_0000 + t as u64);
+        let mut c = vec![vec![0u64; grid.len()]; cases.len()];
+        let mut n = 0u64;
+        for _ in 0..per_thread {
+            let ys: Vec<Vec<C>> = (0..8)
+                .map(|_| front(&fir(&noise(1_000_000, &mut rng), &h), &cfg))
+                .collect();
+            n += (ys[0].len() - 400) as u64;
+            for (ni, &nc) in NS.iter().enumerate() {
+                let (m, r) = summed_metric(&ys, nc, L);
+                for (ri, &rho) in RHOS.iter().enumerate() {
+                    let ki = ni * RHOS.len() + ri;
+                    for (gi, &th) in grid.iter().enumerate() {
+                        let k = joint_events(&m[400..], &r[400..], th, rho, RUN);
+                        c[ki][gi] += k;
+                        if k == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        (c, n)
+    });
+    let n: u64 = res.iter().map(|r| r.1).sum();
+    let rate =
+        |ni: usize, gi: usize| res.iter().map(|x| x.0[ni][gi]).sum::<u64>() as f64 / n as f64;
+    let th: Vec<f64> = (0..cases.len())
+        .map(|ni| {
+            (0..grid.len())
+                .find(|&gi| rate(ni, gi) <= BUDGET)
+                .map_or(f64::NAN, |gi| grid[gi])
+        })
+        .collect();
+    println!("# θ (n = {n} samples)");
+    for (ki, &(nc, rho)) in cases.iter().enumerate() {
+        println!("  N {nc}, rise {}: θ {:.3}", rho_label(rho), th[ki]);
+    }
+
+    let f = preamble();
+    let snrs: [f64; 7] = [-10.0, -8.0, -6.0, -4.0, -2.0, 0.0, 2.0];
+    let channels: [(&str, Channel); 2] = [
+        ("AWGN", Channel::Awgn),
+        ("TGn D", Channel::Tgn(TgnModel::D)),
+    ];
+    let fpt = 4000usize.div_ceil(threads());
+    // [channel][snr][N]
+    let stats = par(|t| {
+        let mut out = vec![vec![vec![0usize; cases.len()]; snrs.len()]; channels.len()];
+        for (ci, &(_, ch)) in channels.iter().enumerate() {
+            for (si, &snr) in snrs.iter().enumerate() {
+                let mut rng = Rng::new(0x0171_0000 + ((ci * 16 + si) * 1000 + t) as u64);
+                for _ in 0..fpt {
+                    let lead = 200 + (rng.uniform() * 200.0) as usize;
+                    let delay = rng.uniform();
+                    let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
+                    let ph0 = 2.0 * PI * rng.uniform();
+                    let mut x = vec![(0.0, 0.0); lead];
+                    x.extend_from_slice(&f);
+                    x.extend(vec![(0.0, 0.0); 64]);
+                    let ys: Vec<Vec<C>> = (0..8)
+                        .map(|c| {
+                            let g = 1.0 - 0.35 * c as f64 / 7.0;
+                            let ang = 2.0 * PI * rng.uniform();
+                            let xc = match ch {
+                                Channel::Awgn => fractional_delay(&x, delay),
+                                Channel::Tgn(m) => Multipath::new(
+                                    tgn_taps(m, false),
+                                    Doppler::Static,
+                                    1,
+                                    FS,
+                                    &mut rng,
+                                )
+                                .apply(&x),
+                            };
+                            let (ca, sa) = (g * ang.cos(), g * ang.sin());
+                            let xc: Vec<C> = xc
+                                .iter()
+                                .map(|v| (v.0 * ca - v.1 * sa, v.0 * sa + v.1 * ca))
+                                .collect();
+                            let xc = frequency_offset(&xc, cfo, FS, ph0);
+                            front(&awgn(&xc, snr, mean_power(&f), &mut rng), &cfg)
+                        })
+                        .collect();
+                    for (ni, &nc) in NS.iter().enumerate() {
+                        let (m, r) = summed_metric(&ys, nc, L);
+                        for (ri, &rho) in RHOS.iter().enumerate() {
+                            let ki = ni * RHOS.len() + ri;
+                            let qa: Vec<f64> = m
+                                .iter()
+                                .zip(&r)
+                                .map(|(v, e)| if *e >= rho { *v } else { 0.0 })
+                                .collect();
+                            if let Some(d) = first_run(&qa, 0, th[ki], RUN) {
+                                if d >= lead && d < lead + 80 {
+                                    out[ci][si][ki] += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    });
+    let total = (fpt * threads()) as f64;
+    println!(
+        "\n# phase 2: {} frames per point; Pd within 80 samples, chain 0's SNR",
+        fpt * threads()
+    );
+    for (ci, &(name, _)) in channels.iter().enumerate() {
+        for &rho in &RHOS {
+            println!("  {name}, rise {}", rho_label(rho));
+            for (si, snr) in snrs.iter().enumerate() {
+                let cells: Vec<String> = cases
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.1 == rho || (c.1.is_infinite() && rho.is_infinite()))
+                    .map(|(ki, c)| {
+                        let s: usize = stats.iter().map(|st| st[ci][si][ki]).sum();
+                        format!("N {}: {:.4}", c.0, s as f64 / total)
+                    })
+                    .collect();
+                println!("    {snr:+.0} dB  {}", cells.join(" | "));
+            }
+        }
+    }
+}
+
 /// R0-08c: a threshold that follows the noise. Detector A's metric is normalised by power,
 /// so the noise's level does not move it, but its colour does: behind a filter narrower than
 /// the ±8.3 MHz the thresholds were set on, neighbouring samples correlate and the metric's
@@ -3231,10 +3472,12 @@ fn main() -> ExitCode {
         "slotbq" => slotbq(n.unwrap_or(400)),
         // n: M noise samples per filter; phase 2 is 4000 frames per point.
         "adapt" => adapt(n.unwrap_or(400)),
+        // n: M noise samples (each on 8 chains); phase 2 is 4000 frames per point.
+        "chains" => chains(n.unwrap_or(400)),
         // n: M noise samples; phase 2 is 4000 frames per point.
         "slotbfix" => slotbfix(n.unwrap_or(400)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt|slotbfix [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt|slotbfix|chains [n]");
             return ExitCode::from(2);
         }
     }
