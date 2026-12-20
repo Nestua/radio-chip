@@ -427,6 +427,56 @@ package rx_front_rom_pkg;
             default: nco_sin = '0;
         endcase
     endfunction
+
+    // Detector B (Q22): taps q_k = (b_tap_re(k), b_tap_im(k)), DETECTOR_B_TAPS; fire when
+    // 2^THETA_B_BITS·Σ_(p<MATCHED_PERIODS)|m(n−16p)|² ≥ theta_b·B_TAP_ENERGY·E(n), theta_b
+    // a THETA_B_BITS-bit input (a register the MAC writes), THETA_B_NUM its reset value.
+    localparam int THETA_B_BITS    = 10;
+    localparam int THETA_B_NUM     = 410;
+    localparam int B_TAP_ENERGY    = 100;
+    localparam int MATCHED_PERIODS = 4;
+    function automatic int b_tap_re(input int k);
+        case (k)
+             0: b_tap_re = 1;
+             1: b_tap_re = -3;
+             2: b_tap_re = 0;
+             3: b_tap_re = 3;
+             4: b_tap_re = 2;
+             5: b_tap_re = 3;
+             6: b_tap_re = 0;
+             7: b_tap_re = -3;
+             8: b_tap_re = 1;
+             9: b_tap_re = 0;
+            10: b_tap_re = -2;
+            11: b_tap_re = 0;
+            12: b_tap_re = 0;
+            13: b_tap_re = 0;
+            14: b_tap_re = -2;
+            15: b_tap_re = 0;
+            default: b_tap_re = 0;
+        endcase
+    endfunction
+    function automatic int b_tap_im(input int k);
+        case (k)
+             0: b_tap_im = 1;
+             1: b_tap_im = 0;
+             2: b_tap_im = -2;
+             3: b_tap_im = 0;
+             4: b_tap_im = 0;
+             5: b_tap_im = 0;
+             6: b_tap_im = -2;
+             7: b_tap_im = 0;
+             8: b_tap_im = 1;
+             9: b_tap_im = -3;
+            10: b_tap_im = 0;
+            11: b_tap_im = 3;
+            12: b_tap_im = 2;
+            13: b_tap_im = 3;
+            14: b_tap_im = 0;
+            15: b_tap_im = -3;
+            default: b_tap_im = 0;
+        endcase
+    endfunction
 endpackage
 
 `default_nettype wire

@@ -36,6 +36,7 @@ use radio_phy::rx_front::{
     GI2_LEN, GI_LEN, HISTORY, LATCH_LAG, LTF_SYMBOL_LEN, PAIR_LEN, RISE_GAP, RISE_LONG, RISE_SHORT,
     RISE_WAIVER, SEARCH_LEN, SEARCH_OFFSET, STF_PERIOD,
 };
+use radio_phy::rx_front::{short_training_period, MATCHED_PERIODS};
 use radio_phy::rx_front_fixed::{
     cordic_angle, cordic_table, detector_a_trace_search, detector_a_trace_waiver,
     detector_trace_fixed, latest_start, ltf_corr, ltf_taps, nco_mix, nco_table, to_adc,
@@ -43,6 +44,7 @@ use radio_phy::rx_front_fixed::{
     RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, THETA_BITS,
     Y_BITS,
 };
+use radio_phy::rx_front_fixed::{detector_b_trace_fixed, DETECTOR_B_TAPS, THETA_B_BITS};
 use radio_phy::rx_handoff::{dc_offset_of_sums, run_handoff, HandoffReader, HandoffTiming};
 use radio_phy::rx_ofdm_fixed::{fft64_twiddles, fft64_window_fixed, FixedOfdmConfig};
 use radio_phy::scrambler::Scrambler;
@@ -496,6 +498,33 @@ fn rx_front_rom(out: &mut impl Write) -> io::Result<()> {
         fx.nco_amp_bits,
         &sin,
     )?;
+    // Detector B (Q22): the STF matched filter, taps of 3 bits, θ_B a register.
+    let q_energy: i64 = DETECTOR_B_TAPS.iter().map(|q| q.0 * q.0 + q.1 * q.1).sum();
+    writeln!(
+        out,
+        "\n    // Detector B (Q22): taps q_k = (b_tap_re(k), b_tap_im(k)), DETECTOR_B_TAPS; fire when\n\
+         \x20   // 2^THETA_B_BITS·Σ_(p<MATCHED_PERIODS)|m(n−16p)|² ≥ theta_b·B_TAP_ENERGY·E(n), theta_b\n\
+         \x20   // a THETA_B_BITS-bit input (a register the MAC writes), THETA_B_NUM its reset value.\n\
+         \x20   localparam int THETA_B_BITS    = {THETA_B_BITS};\n\
+         \x20   localparam int THETA_B_NUM     = {};\n\
+         \x20   localparam int B_TAP_ENERGY    = {q_energy};\n\
+         \x20   localparam int MATCHED_PERIODS = {MATCHED_PERIODS};",
+        fx.theta_b_num
+    )?;
+    for (name, part) in [("b_tap_re", 0usize), ("b_tap_im", 1)] {
+        writeln!(
+            out,
+            "    function automatic int {name}(input int k);\n        case (k)"
+        )?;
+        for (k, tap) in DETECTOR_B_TAPS.iter().enumerate() {
+            let v = if part == 0 { tap.0 } else { tap.1 };
+            writeln!(out, "            {k:2}: {name} = {v};")?;
+        }
+        writeln!(
+            out,
+            "            default: {name} = 0;\n        endcase\n    endfunction"
+        )?;
+    }
     writeln!(out, "endpackage\n\n`default_nettype wire")
 }
 
@@ -925,6 +954,179 @@ fn det_y_segment_at(
         )));
     }
     Ok(counts)
+}
+
+/// A stream for detector B's vectors: blocks of `block` samples, noise alone and the STF's
+/// period repeated at `amps` (peak, cycling), noise uniform of `noise` peak, a frequency
+/// offset of `cfo` cycles a sample, rounded and clipped to 13 bits; `zeros` zero samples first.
+fn det_b_stream(
+    n: usize,
+    block: usize,
+    amps: &[f64],
+    noise: f64,
+    cfo: f64,
+    zeros: usize,
+    seed: u32,
+) -> Vec<(i64, i64)> {
+    let p = short_training_period();
+    let max = p
+        .iter()
+        .fold(0.0f64, |m, v| m.max(v.0.abs()).max(v.1.abs()));
+    let mut bits = XorShift32(seed);
+    let mut unit = || {
+        let w = (0..24).fold(0u32, |acc, _| (acc << 1) | u32::from(bits.next_bit()));
+        f64::from(w) / f64::from(1u32 << 23) - 1.0
+    };
+    let clip = |v: f64| (v.round() as i64).clamp(-4096, 4095);
+    (0..n)
+        .map(|k| {
+            if k < zeros {
+                return (0, 0);
+            }
+            let b = (k - zeros) / block;
+            let a = if b % 2 == 1 {
+                amps[(b / 2) % amps.len()]
+            } else {
+                0.0
+            };
+            let s = p[k % STF_PERIOD];
+            let ph = 2.0 * std::f64::consts::PI * cfo * k as f64;
+            let (c, sn) = (ph.cos(), ph.sin());
+            let (re, im) = (a * s.0 / max, a * s.1 / max);
+            (
+                clip(re * c - im * sn + noise * unit()),
+                clip(re * sn + im * c + noise * unit()),
+            )
+        })
+        .collect()
+}
+
+/// One segment of detector B's vectors at the register value `theta_b`: `reset <label>
+/// <theta_b>`, then per sample `<y re> <y im> <search> <m re> <m im> <num> <E> <fire>
+/// <event>` (`detector_b_trace_fixed`). Refuses a segment with fewer than `need` firing
+/// samples or fewer than 100 on a full window that do not fire. Returns [fire, quiet,
+/// events, E = 0 on a full window, E = 2^31, |m| ≥ 2^17].
+fn det_b_segment(
+    out: &mut impl Write,
+    label: &str,
+    theta_b: i64,
+    y: &[(i64, i64)],
+    search: &[bool],
+    need: usize,
+) -> io::Result<[usize; 6]> {
+    let fx = FixedRxConfig {
+        theta_b_num: theta_b,
+        ..FixedRxConfig::default()
+    };
+    let tr = detector_b_trace_fixed(y, search, &fx);
+    if tr.len() != y.len() {
+        return Err(io::Error::other("det_b: invalid FixedRxConfig or search"));
+    }
+    writeln!(out, "reset {label} {theta_b}")?;
+    let mut c = [0usize; 6];
+    for (n, ((s, t), &en)) in y.iter().zip(&tr).zip(search).enumerate() {
+        writeln!(
+            out,
+            "{} {} {} {} {} {} {} {} {}",
+            s.0,
+            s.1,
+            u8::from(en),
+            t.m.0,
+            t.m.1,
+            t.num,
+            t.e,
+            u8::from(t.fire),
+            u8::from(t.event)
+        )?;
+        c[0] += usize::from(t.fire);
+        c[1] += usize::from(!t.fire && n >= 63);
+        c[2] += usize::from(t.event);
+        c[3] += usize::from(t.e == 0 && n >= 63);
+        c[4] += usize::from(t.e == 1 << 31);
+        c[5] += usize::from(t.m.0.abs() >= 1 << 17 || t.m.1.abs() >= 1 << 17);
+    }
+    if c[0] < need || c[1] < 100 {
+        return Err(io::Error::other(format!(
+            "det_b {label}: the segment does not cover what the gate is for: {c:?}"
+        )));
+    }
+    Ok(c)
+}
+
+/// Vectors for `hw/rtl/det_b.sv` (gate G3: `make -C hw det_b`): detector B
+/// (`detector_b_trace_fixed`, Q22) on 13-bit samples given directly. STF bursts over noise at
+/// −6 to 10 dB and a frequency offset, at θ_B of the slot (333), the default (410), the
+/// register's ends and alternating bits; a stream at full scale (E reaches 2^31, |m| 2^17);
+/// one that opens with zeros (E = 0 on a full window, at θ_B 0 where everything else fires);
+/// the search enable in windows.
+fn det_b_vectors(out: &mut impl Write) -> io::Result<()> {
+    let fx = FixedRxConfig::default();
+    writeln!(
+        out,
+        "# rvec det_b — generated, do not edit. Regenerate: make -C hw vectors"
+    )?;
+    writeln!(
+        out,
+        "# y {Y_BITS} bits into detector B, D = {} bits, θ_B = theta_b/2^{THETA_B_BITS} (reset {}).",
+        fx.det_bits, fx.theta_b_num
+    )?;
+    writeln!(
+        out,
+        "# reset <label> <theta_b> starts a segment; then <y re> <y im> <search> <m re> <m im> <num> <E> <fire> <event>"
+    )?;
+    const AMPS: [f64; 6] = [400.0, 800.0, 1260.0, 2000.0, 3000.0, 600.0];
+    let all = |y: &[(i64, i64)]| vec![true; y.len()];
+    let mut total = [0usize; 6];
+    let mut add = |c: [usize; 6]| (0..6).for_each(|i| total[i] += c[i]);
+    // Firing samples needed: fewer where θ_B nears 1 (3-bit taps keep the metric of a clean
+    // STF below it).
+    for (k, &(label, theta, need)) in [
+        ("slot_333", 333i64, 100),
+        ("default_410", 410, 100),
+        ("theta_0x155", 0x155, 100),
+        ("theta_0x2aa", 0x2aa, 50),
+        ("theta_low_64", 64, 100),
+        ("theta_max", (1 << THETA_B_BITS) - 1, 0),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let y = det_b_stream(6000, 200, &AMPS, 400.0, 0.004, 0, 0xDE7B_0001 + k as u32);
+        add(det_b_segment(out, label, theta, &y, &all(&y), need)?);
+    }
+    let y = det_b_stream(3000, 300, &[9000.0, 6000.0], 300.0, 0.003, 0, 0xDE7B_0010);
+    let mut y = y;
+    for v in y.iter_mut().skip(2000).take(100) {
+        *v = (-4096, -4096);
+    }
+    let c = det_b_segment(out, "full_scale", 410, &y, &all(&y), 100)?;
+    if c[4] == 0 || c[5] < 50 {
+        return Err(io::Error::other(format!("det_b full_scale: {c:?}")));
+    }
+    add(c);
+    let y = det_b_stream(2000, 250, &AMPS, 400.0, 0.004, 200, 0xDE7B_0020);
+    let c = det_b_segment(out, "zeros_theta_0", 0, &y, &all(&y), 100)?;
+    if c[3] < 100 {
+        return Err(io::Error::other(format!("det_b zeros_theta_0: {c:?}")));
+    }
+    add(c);
+    let y = det_b_stream(4000, 250, &AMPS, 400.0, 0.004, 0, 0xDE7B_0030);
+    let search: Vec<bool> = (0..y.len()).map(|n| (n / 370) % 2 == 0).collect();
+    let fired = det_b_segment(&mut io::sink(), "x", 333, &y, &all(&y), 100)?[2];
+    let c = det_b_segment(out, "search_windows", 333, &y, &search, 100)?;
+    if c[2] < 50 || fired - c[2] < 50 {
+        return Err(io::Error::other(format!(
+            "det_b search_windows: {} of {fired} events kept",
+            c[2]
+        )));
+    }
+    add(c);
+    writeln!(
+        out,
+        "# totals: {} fire, {} quiet, {} events, {} with E = 0, {} with E = 2^31, {} with |m| ≥ 2^17",
+        total[0], total[1], total[2], total[3], total[4], total[5]
+    )?;
+    Ok(())
 }
 
 /// Vectors for `hw/rtl/det_a.sv` alone (gate G3: `make -C hw det_y`): detector A and its run
@@ -4859,6 +5061,7 @@ fn main() -> ExitCode {
         "nco" => nco_vectors(&mut out),
         "det" => det_vectors(&mut out),
         "det_y" => det_y_vectors(&mut out),
+        "det_b" => det_b_vectors(&mut out),
         "latch" => latch_vectors(&mut out),
         "search" => search_vectors(&mut out),
         "search_alone" => search_alone_vectors(&mut out),

@@ -7183,3 +7183,90 @@ decided once the area is known. This entry is the model.
 **Next.** The RTL `det_b` (G3 against `detector_b_trace_fixed`), then its area alone and
 beside `det_a` (Q22: the Wi-Fi decision waits for the area). The hybrid A ∨ B at the front's
 event, and B's θ_B register at the pins, come with the RTL.
+
+## 2026-12-20 · R0-08c · Q22: detector B in RTL (`det_b.sv`, G3)
+
+`hw/rtl/det_b.sv` is `detector_b_trace_fixed` in hardware. The rule, the taps and the widths
+are the model's (entry above).
+- **Inputs:** a 13-bit sample with `in_valid`, `search_en` with the sample, and `theta_b`
+  (`THETA_B_BITS`, a register the MAC writes, reset value `THETA_B_NUM` = 410 at the top).
+- **Package:** `THETA_B_BITS`, `THETA_B_NUM`, `B_TAP_ENERGY` (100), `MATCHED_PERIODS` and
+  the taps `b_tap_re(k)`/`b_tap_im(k)` come from rvec (`rx_front_rom_pkg.sv`), so the RTL has
+  no table of its own.
+- **No multipliers in the filter.** Each conj(q_i)·x is a product by a 2-bit constant, so
+  shifts and at most one add (exempt under ADR 0011). The sixteen terms of a component are
+  two `sum_alone` of eight in stage 1, added in stage 2. The block's only products are the two
+  squares of m (19 × 19) and the energy's four (13 × 13).
+- **Pipeline:**
+  1. tap terms, half-sums, |x(n)|² and |x(n−64)|²;
+  2. m and E (E 32 bits unsigned: 2^31 is reached by 64 samples at −4096 on both axes);
+  3. the squares of m, and 100·E as a product by a constant;
+  4. |m|² into a 48-deep history (flip-flops) and num, the sum of five operands;
+  5. 2^10·num ≥ Σ_k θ_k·100·E·2^k in `sumge_alone` (θ_B's bits gate the operands, as for A).
+- **Outputs and latency** (counted from the edge that takes the sample): m 1 edge later,
+  num and E 3, fire and event 4. The history has no reset; a sample counter saturating at
+  64 decides what of it is used.
+
+**G3 (`make -C hw det_b`)**, vectors `hw/vectors/det_b.txt` from rvec, nine segments, each
+from reset:
+- **θ_B segments:** STF bursts over noise at peaks 400 to 3000 against noise of 400, with a
+  frequency offset of 0.004 cycles a sample. θ_B = 333 (the slot's), 410 (default), 0x155,
+  0x2aa, 64 and 1023. At 1023 nothing fires: 3-bit taps keep a clean STF's metric below
+  1023/1024.
+- **`full_scale`:** E reaches 2^31 at 37 samples and |m| 2^17 at 88.
+- **`zeros_theta_0`:** 200 zeros first, so 137 full windows with E = 0. At θ_B 0 only the
+  E > 0 condition keeps them from firing.
+- **`search_windows`:** at 333 the enable is off for 370 samples in every 740, keeping 76
+  events of 137.
+- **Feed:** idle cycles after every 5th and 13th sample, garbage on the inputs while idle,
+  and junk in flight at each reset.
+- **Result:** 45 000 samples (4 487 fire, 40 513 do not, 4 426 events), and m, num, E, fire
+  and event of every sample equal: **0 mismatches**.
+
+**Mutants of `det_b.sv`**, each failing the gate (mismatches out of the 45 000 samples' five
+outputs):
+
+| Mutant | Mismatches |
+|---|---|
+| tap 5's real part's sign | 89 874 |
+| the tap window one sample older | 91 799 |
+| conj: QI·w_re added in the imaginary part | 91 309 |
+| the second period read at 31 for 32 | 45 300 |
+| x(n−64) subtracted from sample 63 | 41 354 |
+| ‖q‖² + 1 in 100·E | 41 |
+| θ_B's operands shifted one bit up | 1 777 |
+| θ_B's bit 9 ignored | 278 |
+| the event without the enable | 61 |
+| the E > 0 condition dropped | 137 |
+| E's top bit dropped in 100·E | 37 |
+| m from sample 16 for 15 | 16 |
+| the square's top bit dropped | 99 |
+
+The three single-bit mutants at the end bite only through the full-scale, zeros and θ
+segments, which were added for them.
+
+**Area** (`ONLY=det_b tools/syn/ihp_sg13g2/front_mem_blocks.sh db1 <src>`, IHP SG13G2,
+160 MHz, typical corner, the probe's 20 % port delays and 0.3 ns hold margin; run
+`db1_det_b` at this branch's RTL; `front_mem_blocks.sh` now takes `det_a` and `det_b` in
+`ONLY`):
+
+| Block alone | Area (final) | Setup | Hold | Worst path |
+|---|---|---|---|---|
+| `det_b` (`db1`) | 0.588 mm² | +0.86 ns (fmax 185.6 MHz) | +0.23 ns | `in_im` → `an1` (\|x\|²) |
+| `det_a` (`thb`, Q18, journal above) | 1.216 mm² | +0.34 ns | +0.26 ns | `th3` → `f5` |
+
+- **Where det_b's area goes.** Synthesis gives 0.540 mm²:
+  - 3 859 flip-flops, 0.189 mm² (35 %);
+  - the two squares of m (19 × 19), 0.071 mm²;
+  - the energy's four products (13 × 13), 0.070 mm²;
+  - the compare (`sumge_alone`, 11 operands of 49 bits), 0.040 mm²;
+  - the four half-sums of the taps, 0.032 mm².
+- **The flip-flops are mostly history:** 64 samples (1 664) and 48 values of |m|² (1 728).
+  The ports that exist only for the gate (m, num, E) and their registers add about 100.
+- **What sharing with A would save.** Beside det_a, B needs neither its own history of
+  samples nor its own E. det_a keeps x(n−1) … x(n−64), and its rise sum S(n) is the energy
+  of the 64 samples ending at n, the same as E(n) with the same zero start. Taking both from
+  det_a removes about 1 664 flip-flops, the four energy products and E's sum: roughly
+  0.16 mm², leaving B at about 0.43 mm² placed, 35 % of A.
+- **Not done yet:** that merge (B inside `rx_front`, A ∨ B at the front's event, θ_B at the
+  pins) waits for the founder's Wi-Fi decision (Q22), now that the area is known.
