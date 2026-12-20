@@ -21,6 +21,9 @@ module rx_all
     input  wire                              in_valid,
     input  wire signed [Y_BITS-2:0]          in_re,
     input  wire signed [Y_BITS-2:0]          in_im,
+    // detector A's search, with each sample, and its θ² register (Q18, from the MAC)
+    input  wire                              search_en,
+    input  wire        [THETA_BITS-1:0]      theta,
     output logic                             hold,
     // to the MAC
     output logic                             rx_start,
@@ -55,7 +58,7 @@ module rx_all
     logic [15:0]              adc_count, end_stamp;
 
     rx_front u_front (
-        .clk, .rst_n, .in_valid, .in_re, .in_im,
+        .clk, .rst_n, .in_valid, .in_re, .in_im, .search_en, .theta,
         .acq_valid, .acq_fft, .acq_t1, .acq_cfo, .acq_coarse, .acq_fine
     );
 
