@@ -41,7 +41,7 @@ TOP_ring_meter := ring_meter
 TOP_ring_osc  := ring_osc
 TOP_det_ge    := det_a
 TOP_det_y     := det_a
-TOP_det_b     := det_b
+TOP_det_b     := det_b_chain
 TOP_narrow    := narrow_bank
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
@@ -86,7 +86,7 @@ SRC_ring_osc  := asic/tt/sim/sg13g2_cells_lint.sv asic/tt/ring_osc.sv
 LINT_ONLY := ring_osc
 SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv
 SRC_det_y     := $(SRC_det_ge)
-SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_b.sv
+SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv rtl/det_b.sv tb/det_b_chain.sv
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
@@ -406,7 +406,7 @@ det_y: vectors/det_y.txt
 
 det_b: vectors/det_b.txt
 	rm -rf obj_dir/det_b && mkdir -p obj_dir/det_b
-	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det_b --top-module det_b \
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det_b --top-module det_b_chain \
 		$(SRC_det_b) tb/tb_det_b.cpp -o sim_det_b
 	./obj_dir/det_b/sim_det_b vectors/det_b.txt
 

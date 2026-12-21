@@ -100,19 +100,22 @@ module rx_front
         s_en  <= search_en;
         sb_en <= search_b_en;
     end
+    // det_a's last sixteen samples and energy sum, for detector B (Q25: one history).
+    logic [STF_PERIOD-1:0][DET_BITS-1:0] w_re, w_im;
+    logic [2*DET_BITS+4:0]        s_sum;
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(acquired),
         .search_en(s_en), .theta,
-        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire, .rise,
-        .event_o(event_d)
+        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .w_re(w_re), .w_im(w_im), .s_sum(s_sum),
+        .out_valid(d_valid), .fire, .rise, .event_o(event_d)
     );
     // Detector B on the same samples, its out_valid on det_a's d_valid.
     logic                         b_valid, b_fire, b_event, b_mv, b_sv;
     logic signed [DET_BITS+5:0]   b_m_re, b_m_im;
     logic [2*DET_BITS+11:0]       b_num;
-    logic [2*DET_BITS+5:0]        b_e;
+    logic [2*DET_BITS+4:0]        b_e;
     det_b u_det_b (
-        .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .search_en(sb_en),
+        .clk, .rst_n, .in_valid(y_valid), .w_re, .w_im, .s_sum, .search_en(sb_en),
         .theta_b, .m_valid(b_mv), .m_re(b_m_re), .m_im(b_m_im), .s_valid(b_sv), .num(b_num),
         .e(b_e), .out_valid(b_valid), .fire(b_fire), .event_o(b_event)
     );

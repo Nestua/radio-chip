@@ -1,4 +1,5 @@
-// G3 gate for detector B (hw/rtl/det_b.sv, Q22): replays hw/vectors/det_b.txt, 13-bit samples
+// G3 gate for detector B (hw/rtl/det_b.sv, Q22) on detector A's samples and
+// energy (tb/det_b_chain.sv): replays hw/vectors/det_b.txt, 13-bit samples
 // given directly, and requires m, Σ|m|² (num), E, fire and event of every sample to match
 // radio_phy::rx_front_fixed::detector_b_trace_fixed bit for bit.
 //
@@ -20,7 +21,7 @@
 #include <string>
 #include <vector>
 
-#include "Vdet_b.h"
+#include "Vdet_b_chain.h"
 #include "verilated.h"
 
 namespace {
@@ -49,7 +50,7 @@ long long sext(uint64_t v, int bits) {
 }
 
 struct Gate {
-    Vdet_b dut;
+    Vdet_b_chain dut;
     long cycle = 0, ms = 0, ss = 0, ds = 0, mismatches = 0;
     std::deque<Sample> want_m, want_s, want_d;
     const std::string* label = nullptr;

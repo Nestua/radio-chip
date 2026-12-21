@@ -45,6 +45,10 @@
 // reset after the counting of that sample in stage 5, to express the model's count reset at
 // apply_pending of sample n (step 1 first). The fifth stage (Q15) left this cycle as it was.
 //
+// Detector B (det_b, Q25) takes the samples and the energy from here, having no history of its
+// own: w_re/w_im[k] = x(n−k) for k < STF_PERIOD, combinational with the sample at the input
+// (w[0] is it), and s_sum = S(n), registered with c_valid.
+//
 // c_valid/c_re/c_im expose C(n) of the sample in stage 2 (exact, C_W bits) for the provisional
 // latch (rx_latch): C is updated at the edge that registers v2, so c_valid = v2 holds it.
 
@@ -64,6 +68,9 @@ module det_a
     output logic                          c_valid,
     output logic signed [2*DET_BITS+5:0]  c_re,      // C_W = 2D + 6
     output logic signed [2*DET_BITS+5:0]  c_im,
+    output logic [STF_PERIOD-1:0][DET_BITS-1:0] w_re, // x(n), x(n−1) … x(n−15), for det_b
+    output logic [STF_PERIOD-1:0][DET_BITS-1:0] w_im,
+    output logic [2*DET_BITS+4:0]         s_sum,     // S(n), with c_valid (P_W = 2D + 5)
     output logic                          out_valid,
     output logic                          fire,
     output logic                          rise,
@@ -126,6 +133,13 @@ module det_a
     end
 
     // x(k) = x(n−16), x(old) = x(n−64), x(old+16) = x(n−48)
+    assign w_re[0] = x_re;
+    assign w_im[0] = x_im;
+    for (genvar i = 1; i < LAG; i++) begin : g_w
+        assign w_re[i] = h_re[i-1];
+        assign w_im[i] = h_im[i-1];
+    end
+
     logic signed [D-1:0] k_re, k_im, o_re, o_im, q_re, q_im;
     assign k_re = h_re[LAG-1];
     assign k_im = h_im[LAG-1];
@@ -240,7 +254,7 @@ module det_a
     assign c_valid = v2;
 
     // ---- the rise's running sum S (from the first sample) and its memory
-    logic [P_W-1:0]  s_sum, s_sum_n;
+    logic [P_W-1:0]  s_sum_n;
     logic [RA-1:0]   i2;
     logic            g80_2, g144_2;
     sum_alone #(.W(P_W), .NA(2), .NB(1)) u_s_sum

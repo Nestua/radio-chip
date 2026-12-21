@@ -7485,3 +7485,65 @@ them with the two mutants above that keep the pins in use.
 
 **Next.** Share A's history and energy sum with B (area, same outputs), then measure the
 front's area with B in the probe. The thresholds' calibration stays with Q23.
+
+## 2026-12-22 · R0-08c · Q25 step 3: detector B on A's history and energy sum (G3)
+
+**Change.** `det_b` no longer has a history of samples or an energy sum of its own. `det_a`
+gives it both:
+- **Samples:** `w_re`/`w_im[k]` = x(n−k) for k < 16, combinational with the sample at the input.
+  The matched filter needs no more than these.
+- **Energy:** `s_sum` = S(n), the rise's power of the last 64 samples. It is the same number as
+  B's E(n), with the same zero start, registered at the same edge as B's own was. No latency
+  changes.
+
+Removed from `det_b`: 1 664 flip-flops of history, the energy's four 13 × 13 products and its
+sums. The model is unchanged.
+
+**One contract is narrower.** S(n) has 2D + 5 = 31 bits. It would wrap only on 64 samples of
+−4096 in both components (2^31), which `dc_block` never gives (`det_a.sv`'s header). `det_b`'s
+own E had 32 bits and its vectors went there. The generator now clips at ±4095, so `full_scale`
+reaches the largest value the front can give, 64·2·4095², on 37 samples.
+
+**G3** (this branch on 415948b; `make -C hw <gate>`):
+
+| Gate | Mismatches | Coverage |
+|---|---|---|
+| `det_b` | 0 | now `tb/det_b_chain.sv`, B on `det_a`'s outputs as `rx_front` wires them: 9 segments, 45 000 samples, 4 487 fire, 4 426 events |
+| `front` | 0 | 9 segments, 248 010 samples, 164 acquisitions |
+| `det`, `det_y`, `det_ge`, `latch`, `search`, `decide`, `decide_t1`, `handoff`, `handoff_n`, `rx_top`, `rx_top_n` | 0 | |
+
+`make -C hw lint` is clean. The front's vectors did not change; only `det_b.txt` did.
+
+**Mutants**, each failing `det_b`:
+
+| Mutant | Mismatches |
+|---|---|
+| `det_a`'s window one sample older | 91 799 |
+| the taps on the window in reverse | 92 394 |
+| the counter stops one short of a full window | 48 746 |
+| a full window one sample early | 8 |
+| S's top bit dropped in 100·E | 176 |
+| the E > 0 condition dropped | 137 |
+
+A seventh, E > 0 taken from S's bits 9 and up, passed: no full window in the vectors has
+0 < E < 512, so the gate does not tell it from the original.
+
+**Scripts.** `det_b.sv` was missing from the source lists of `rx_all.sh` and of
+`front_mem_blocks.sh`'s `rx_front` since step 2; both have it now. No whole run on step 2's
+RTL had been started.
+
+**Area** (`ONLY=det_b tools/syn/ihp_sg13g2/front_mem_blocks.sh db2 <src>`, the recipe of `db1`;
+synthesis):
+
+| `det_b` alone | Area | Flip-flops |
+|---|---|---|
+| `db1`, own history and energy | 0.540 mm² | 3 859 |
+| `db2`, on `det_a`'s | 0.337 mm² (−38 %) | 2 107 |
+
+That is 0.203 mm² less; the estimate in the `db1` entry was about 0.16. What is left is mostly
+the |m|² history (1 728 flip-flops), the two squares of m and the compare. `db2` was routing
+when this was written; its setup slack was +0.43 ns after global routing. The front as a whole
+with B is not measured yet: `det_a`'s window now drives B's taps as well, so its timing is a
+question for that run.
+
+**Next.** `rx_front` whole with B, area and timing. The thresholds' calibration stays with Q23.
