@@ -94,9 +94,9 @@ pub struct DetectorBTrace {
 /// 2^[`THETA_B_BITS`]·Σ_{p<4}|m(n−16p)|² ≥ `theta_b_num`·‖q‖²·E(n). The samples are `y`
 /// ([`Y_BITS`] bits a component) narrowed to `det_bits` as detector A takes them; `search`
 /// as detector A's enable (an event only with it set). With 13-bit samples |m| < 2^18 a
-/// component, the sum < 2^38, E ≤ 2^31 (all 64 samples at −4096 both ways: the RTL's E
-/// takes 32 bits unsigned). Empty for an invalid configuration or a `search` of
-/// another length.
+/// component, the sum < 2^38, E ≤ 2^31, reached only by 64 samples at −4096 both
+/// ways; `dc_block` gives ±4095 at most, so the RTL's E (detector A's S) takes 31 bits
+/// unsigned. Empty for an invalid configuration or a `search` of another length.
 pub fn detector_b_trace_fixed(
     y: &[IQ],
     search: &[bool],

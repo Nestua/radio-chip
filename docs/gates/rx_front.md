@@ -7518,8 +7518,8 @@ reaches the largest value the front can give, 64·2·4095², on 37 samples.
 
 | Mutant | Mismatches |
 |---|---|
-| `det_a`'s window one sample older | 91 799 |
-| the taps on the window in reverse | 92 394 |
+| `det_a`'s window one sample older, real part, k ≥ 1 | 91 799 |
+| the taps on the window in reverse, real part | 92 394 |
 | the counter stops one short of a full window | 48 746 |
 | a full window one sample early | 8 |
 | S's top bit dropped in 100·E | 176 |
