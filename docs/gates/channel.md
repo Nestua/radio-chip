@@ -822,3 +822,45 @@ hand in its comments:
 | window one long | unlock at 188, as worked; fails it and `the_locked_power_waits_for_a_whole_window` |
 
 `cargo test -p radio-phy --test g1_agc`: 21 pass.
+
+## 2026-12-21 · model and G1 · R0-07f: PLL-shaped phase noise (Q31)
+
+**Decision (Q31, the founder, 2026-12-21).** The AD9361 datasheet gives the RF synthesizers'
+integrated phase noise but not their loop bandwidth, and UG-570 does not give it either. So
+the bandwidth is a parameter. G1 is the datasheet's integrated figures. The receiver's PER is
+swept over 50 kHz–1 MHz, with no claim that this is the AD9361; the R3 hardware measures it.
+
+**Model** (`channel::PllPhaseNoise`, `channel::pll_phase_noise`).
+- A first-order loop: the phase is an Ornstein–Uhlenbeck process with two-sided spectrum
+  S(f) = σ²·f_c/(π(f_c² + f²)). It is flat to f_c and falls 20 dB a decade above.
+- `from_integrated(f_c, deg, f1, f2)` sets σ² so that 2∫S over [f1, f2] is `deg` rms. The
+  closed form is (2σ²/π)(atan(f2/f_c) − atan(f1/f_c)).
+- Paths use the exact AR(1) discretisation, a = e^(−2πf_c/fs), started from the stationary law.
+- `AD9361_LO_RMS_DEG` holds the datasheet figures (Rev. G, LO synthesizer: 0.13°, 0.37°, 0.59°
+  rms at 0.8, 2.4, 5.5 GHz, 100 Hz–100 MHz).
+- This models the shape only. A real synthesizer adds a reference and divider floor inside the
+  loop and a VCO floor far out; for an OFDM receiver those mostly change the share of the
+  variance that the common-phase tracking removes, and the sweep over f_c covers that.
+
+**G1** (`cargo test -p radio-phy --release --test g1_pll_phase`, 5 tests):
+
+| Check | Reference | Result |
+|---|---|---|
+| Each datasheet figure at f_c = 50 k, 100 k, 200 k, 500 k, 1 MHz | Simpson quadrature of S(f) on a log grid, 100 Hz–100 MHz | Within 1e-6 relative. The closed form is exact; the whole line holds less than 1 % more than the band. |
+| Shape | — | Flat below f_c, −3.01 dB at f_c, −20 dB from 2 to 20 MHz |
+| Welch spectrum of generated paths (fs 20 MHz, f_c 200 kHz, 0.59°; 400 × 4096 samples) | S(f) at 49, 98, 195, 391, 781 kHz | measured/model 0.975, 1.066, 1.013, 1.012, 0.977 (bound ±10 %); sample variance σ² within 5 % |
+| Stationarity | first and tenth samples of 20 000 paths | variance σ² within 5 % |
+| Error of the rotated signal | E\|e^{jφ} − 1\|² = 2(1 − e^{−σ²/2}), the Gaussian characteristic function | within 5 % at all three figures |
+
+**Mutants**, each fails:
+- the band variance's factor 2 dropped;
+- f² doubled in S(f);
+- a = e^(−πf_c/fs);
+- the datasheet's 0.59 changed to 0.6.
+
+A fifth mutant, paths started at 0 instead of the stationary law, passed the first four tests:
+the time constant is 16 samples at 200 kHz and 4096-sample paths hide the ramp. The
+stationarity test was added for it, and it now fails.
+
+**Next.** The PER sweep in `rxper`: f_c over 50 kHz–1 MHz at the 2.4 and 5.5 GHz figures,
+in AWGN near 10 % PER, against no phase noise.
