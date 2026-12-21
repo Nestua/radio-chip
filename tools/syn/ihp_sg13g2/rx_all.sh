@@ -135,6 +135,27 @@ if [ -n "$HARD" ]; then
         [ -f "$v/$m.lef" ] || { echo "rx_all: no views of $m in $v" >&2; exit 1; }
         cp "$v/$m.lef" "$t/macros/"; cp "$v/6_final.gds" "$t/macros/$m.gds"
         cells="$cells $m"; lefs="$lefs /work/macros/$m.lef"; gds="$gds /work/macros/$m.gds"
+        # The module's source replaced by its header alone: slang's blackbox of the whole body
+        # carries the localparams of its generate loops onto the cell (viterbi's P1), which
+        # yosys's hierarchy then refuses; a header has none.
+        grep -q "/repo/hw/rtl/$m.sv" "$t/rx_all/config.mk" || { echo "rx_all: $m.sv not in the files" >&2; exit 1; }
+        { echo '`default_nettype none'; awk '/^module /{p=1} p{print} p&&/\);/{exit}' "$SRC/hw/rtl/$m.sv"
+          echo 'endmodule'; echo '`default_nettype wire'; } > "$t/hard_$m.sv"
+        sed -i "s|/repo/hw/rtl/$m.sv|/work/hard_$m.sv|" "$t/rx_all/config.mk"
+        # The Liberty view, read before the sources, is the module the cell binds to, and it
+        # has no parameters: an instance that overrides one (rx_data_n's rx_track_n #(.NTX))
+        # is refused. The macro was hardened at the module's defaults, so the instantiating
+        # file is copied with the override taken out, and only for a whole at those values
+        # (NTX = 1, rx_all.sv's default; a wider whole needs a block hardened at its NTX).
+        for f in $(grep -l -E "^ *$m +#\(" "$SRC"/hw/rtl/*.sv); do
+            b=$(basename "$f")
+            grep -q "/repo/hw/rtl/$b" "$t/rx_all/config.mk" || continue
+            grep -q -E "^export (VERILOG_TOP_PARAMS|SYNTH_PARAMS).*NTX" "$t/rx_all/config.mk" &&
+                { echo "rx_all: $m hardened at NTX = 1, the whole sets NTX" >&2; exit 1; }
+            perl -0pe "s/^( *$m) +#\((?:[^()]|\([^()]*\))*\)/\$1/mg" "$f" > "$t/hard_in_$b"
+            ! grep -q -E "^ *$m +#\(" "$t/hard_in_$b" || { echo "rx_all: $m's override in $b not removed" >&2; exit 1; }
+            sed -i "s|/repo/hw/rtl/$b|/work/hard_in_$b|" "$t/rx_all/config.mk"
+        done
         for c in typ slow fast; do
             f=$v/${m}_$c.lib; [ -f "$f" ] || f=$v/${m}_typ.lib  # typical alone unless per-corner views
             cp "$f" "$t/macros/${m}_$c.lib"; eval "$c=\"\$$c /work/macros/${m}_$c.lib\""
