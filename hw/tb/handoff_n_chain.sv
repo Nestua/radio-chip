@@ -51,6 +51,7 @@ module handoff_n_chain
     rx_front #(.D_SAMPLES(D_SAMPLES), .W(W)) u_front (
         .clk, .rst_n, .in_valid, .in_re(in_re[0]), .in_im(in_im[0]),
         .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
+        .search_b_en(1'b1), .theta_b(THETA_B_BITS'(THETA_B_NUM)),
         .acq_valid, .acq_fft, .acq_t1, .acq_cfo, .acq_coarse, .acq_fine
     );
     rx_handoff_n #(.NCH(NCH), .W(W)) u_handoff (

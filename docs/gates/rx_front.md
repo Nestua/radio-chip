@@ -7425,3 +7425,63 @@ this change). The reference is each detector alone, as its own gates hold it: A 
   the whole 1 FA/s budget and B at 410 about half of it. The pair measured at one budget is A
   0.435 with B 0.410 (`rxfront slotb`). Both are registers the MAC writes; the calibration
   table (Q23) sets them.
+
+## 2026-12-21 · R0-08c · Q25 step 2: detector B in `rx_front.sv` (G1, G3)
+
+**Change.** `det_b` sits in `rx_front.sv` beside `det_a`, on the same DC-blocked samples.
+`theta_b` and `search_b_en` are pins of `rx_front`, `rx_top`, `rx_top_n` and the probe's
+`rx_all.sv`. In the model, B is on from `new`. rvec keeps the A-only scenes A-only
+(`set_search_b(false)`: latch, search) and gives the front's gate its own B segments.
+
+**Found on the way: the front's events need a gap.** The plan in step 1 was to delay B's event
+by one edge. That was wrong: `det_a` and `det_b` both register `out_valid` from their own
+stage 4, so B's event already lands on A's `d_valid`. Without the delay, the front's G3 met
+`cordic_iter: an input while busy`. A's event a few samples after B's started the latch's
+CORDIC again before it had finished. A alone never does this, since its run is 8. So the
+front takes no event sooner than `EVENT_GAP` = 8 samples after its last one:
+- **model:** `rx_front_fixed::EVENT_GAP`, a saturating counter in `step_sample`;
+- **RTL:** `since` in `rx_front.sv`; the constant comes from `rx_front_rom_pkg` (rvec);
+- the first event of a frame is never dropped.
+
+**G1** (`cargo test -p radio-phy --release --test g1_rx_front_b`, 4 tests). The references
+are the same as step 1, each detector alone, now with the gap applied to the list:
+- **B alone:** its events are already 16 apart; its four-period sum peaks once a period.
+  The gap drops none, and the test asserts that.
+- **A alone:** the gap drops none of its events (asserted).
+- **Both on:** the union minus the events within the gap. 262 events before the first
+  acquisitions: 80 A's alone, 225 B's alone, and 43 of the union inside the gap (asserted > 5).
+- **Default:** both on from `new`.
+
+**G3** (`make -C hw vectors`, then the gates, on b962fa3 plus this change):
+
+| Gate | Mismatches | Coverage |
+|---|---|---|
+| `front` | 0 | every (D, W, R) build; 9 segments, 248 010 samples, 164 acquisitions, 36 resets in flight. New segments: B alone (`b_windows`, `b_slot_theta`) and B's threshold above A's (`theta_b_high`). |
+| `decide` | 0 | 19 segments, 20 acquisitions. Its bench probes the front's event (`f_event`), no longer A's alone. |
+| `rx_top` | 0 | 21 runs, 2 498 events |
+| `rx_top_n` | 0 | 4 and 8 chains |
+| `handoff`, `handoff_n`, `latch`, `search`, `ltf_corr`, `nco`, `det_b`, `decide_t1` | 0 | |
+
+`make -C hw lint` is clean.
+
+**Mutants** of `rx_front.sv`, each fails the front's G3:
+
+| Mutant | Result |
+|---|---|
+| B's event left out | 5 mismatches |
+| `search_b_en` or'ed with `search_en` | 17 mismatches |
+| `theta_b` halved | 37 mismatches |
+| the gap set to 1 | `cordic_iter` assertion |
+
+**G2.** `g2_rx_front::fixed_detector_follows_the_float_one_at_onsets_and_high_snr` compares
+A's fixed point with its float model. With B on, it fell to the same detection in 0 of 200
+frames at 40 dB: B detects first in clean frames, and that is the front's choice, not A's
+precision. The test now builds its front with B off and passes as before (23 tests).
+`acquire_fixed` and the report tools (`rxfront`, `rxper`, `rxagc`) keep both detectors, as
+Q25 has it; their earlier reports were A's alone.
+
+Two first tries tied a pin to a constant. Lint caught those as unused pins, so I replaced
+them with the two mutants above that keep the pins in use.
+
+**Next.** Share A's history and energy sum with B (area, same outputs), then measure the
+front's area with B in the probe. The thresholds' calibration stays with Q23.

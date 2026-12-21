@@ -36,6 +36,8 @@ package rx_front_rom_pkg;
     localparam int RISE_GAP       = 16;
     localparam int RISE_LONG      = 128;
     localparam int RISE_WAIVER    = 264;
+    // The fewest samples between two of the front's events, A's or B's (Q25).
+    localparam int EVENT_GAP      = 8;
     // Provisional latch: COARSE_LEN lag-16 products ending LATCH_LAG samples back.
     localparam int LATCH_LAG      = 24;
     localparam int COARSE_LEN     = 96;

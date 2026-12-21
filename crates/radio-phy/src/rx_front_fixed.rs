@@ -210,6 +210,12 @@ impl DetBFixed {
     }
 }
 
+/// The fewest samples between two of the front's events (Q25): an event that comes sooner
+/// after the last one is not taken. Each event starts the latch's CORDIC, which takes several
+/// samples; A alone never comes sooner (its run is 8, `rx_front::AUTOCORR_RUN`), but A and B
+/// together, and B with its run of 1, can. The first event of a frame is never dropped.
+pub const EVENT_GAP: usize = 8;
+
 /// Word lengths and constants of the fixed-point receiver front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedRxConfig {
@@ -1172,8 +1178,8 @@ impl SearchAloneFixed {
 /// together (Q25, the founder 2026-12-21: in both profiles): the front's event is A's (the
 /// threshold `theta_num/2^theta_shift`, the run, the rise) or B's (`theta_b_num`, run 1,
 /// [`detector_b_trace_fixed`]), whichever comes; neither resets the other. Each has its own
-/// search enable ([`RxFrontFixed::set_search`], [`RxFrontFixed::set_search_b`]): A's on from
-/// `new`, B's off until `rx_front.sv` has B (then on, with the vectors regenerated). `RxConfig::detector` and `threshold` are not used (its sample rate, run length, DC
+/// search enable ([`RxFrontFixed::set_search`], [`RxFrontFixed::set_search_b`]), both on from
+/// `new`. `RxConfig::detector` and `threshold` are not used (its sample rate, run length, DC
 /// shift and back-off are). Does nothing (never acquires) when `fx` is not
 /// [`FixedRxConfig::is_valid`].
 #[derive(Debug, Clone)]
@@ -1191,6 +1197,8 @@ pub struct RxFrontFixed {
     det_search: bool,
     /// Detector B's search enable (Q25; `rx_front.sv`'s `search_b_en`).
     det_b_search: bool,
+    /// Samples since the front's last event, saturating at [`EVENT_GAP`].
+    since_event: usize,
     /// The rise is waived for samples before this one (`rx_front::RISE_WAIVER`).
     waive_until: usize,
     y: Ring<IQ>,
@@ -1302,7 +1310,8 @@ impl RxFrontFixed {
             n: 0,
             count: 0,
             det_search: true,
-            det_b_search: false,
+            det_b_search: true,
+            since_event: EVENT_GAP,
             waive_until: 0,
             y: Ring::new(HISTORY, (0, 0)),
             z: Ring::new(PAIR_LEN, (0, 0)),
@@ -1345,7 +1354,7 @@ impl RxFrontFixed {
 
     /// Sets detector B's search enable for the samples pushed from now on (Q25, the founder
     /// 2026-12-21; `rx_front.sv`'s `search_b_en`, with each sample): with it off B makes no
-    /// event. Off from `new` until `rx_front.sv` has B; kept across acquisitions. θ_B is the configuration's
+    /// event. On from `new`, kept across acquisitions. θ_B is the configuration's
     /// (`FixedRxConfig::theta_b_num`, the RTL's `theta_b`).
     pub fn set_search_b(&mut self, on: bool) {
         self.det_b_search = on;
@@ -1395,7 +1404,12 @@ impl RxFrontFixed {
         if event {
             self.waive_until = n + RISE_WAIVER;
         }
-        event |= event_b;
+        event = (event || event_b) && self.since_event >= EVENT_GAP;
+        self.since_event = if event {
+            1
+        } else {
+            (self.since_event + 1).min(EVENT_GAP)
+        };
         if event {
             self.search.event(n);
             if let Some(k0) = (n + 1).checked_sub(LATCH_LAG + STF_PERIOD + COARSE_LEN) {

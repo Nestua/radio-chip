@@ -26,6 +26,8 @@ module rx_top
     input  wire logic [15:0]              ratio,
     input  wire logic                     search_en,   // detector A's search, with each sample (Q18)
     input  wire logic [THETA_BITS-1:0]    theta,       // detector A's θ² = theta/2^THETA_SHIFT (Q18)
+    input  wire logic                     search_b_en, // detector B's search, with each sample (Q25)
+    input  wire logic [THETA_B_BITS-1:0]  theta_b,     // detector B's θ_B = theta_b/2^THETA_B_BITS (Q25)
     input  wire logic                     in_valid,
     input  wire logic signed [Y_BITS-2:0] in_re,       // 12-bit ADC
     input  wire logic signed [Y_BITS-2:0] in_im,
@@ -65,7 +67,7 @@ module rx_top
 
     rx_front #(.D_SAMPLES(D_SAMPLES), .W(W)) u_front (
         .clk, .rst_n, .in_valid, .in_re, .in_im,
-        .search_en, .theta,
+        .search_en, .theta, .search_b_en, .theta_b,
         .acq_valid, .acq_fft, .acq_t1, .acq_cfo, .acq_coarse, .acq_fine
     );
 

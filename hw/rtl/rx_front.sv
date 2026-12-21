@@ -1,7 +1,12 @@
 // The receiver front's top level, up to the acquisition (ADR 0006; ADR 0008, decisions 4 and
-// 6): dc_block → det_a → rx_latch → nco → ltf_corr → rx_search → rx_decide, the CORDIC
+// 6): dc_block → det_a ∨ det_b → rx_latch → nco → ltf_corr → rx_search → rx_decide, the CORDIC
 // behind cordic_arb (a unit each for the latch and the decision, the latch first; ADR 0012). The decision's `acquired` clears det_a's run
-// counter and closes the search. Golden model: radio_phy::rx_front_fixed::RxFrontFixed::push
+// counter and closes the search. Detector B (Q25, the founder 2026-12-21: in both profiles)
+// takes the same samples as A, its out_valid on det_a's edge; the front's event is A's or B's,
+// whichever comes, and none is taken sooner than EVENT_GAP samples after the front's last (each
+// starts the latch's CORDIC; A alone never comes sooner, its run being 8). Neither resets the
+// other: A's run, rise and waiver stay inside det_a; B has nothing to clear. Each has its own
+// threshold and search enable. Golden model: radio_phy::rx_front_fixed::RxFrontFixed::push
 // (the FixedAcquisition it returns). Gate G3: make -C hw front at the pins; make -C hw decide
 // (hw/tb/decide_chain.sv, which wraps this module and looks inside) for everything between.
 //
@@ -47,6 +52,8 @@ module rx_front
     input  wire logic signed [Y_BITS-2:0] in_im,
     input  wire logic                     search_en, // detector A's search, with each sample (Q18)
     input  wire logic [THETA_BITS-1:0]    theta,     // θ² = theta/2^THETA_SHIFT, between packets
+    input  wire logic                     search_b_en, // detector B's search, with each sample (Q25)
+    input  wire logic [THETA_B_BITS-1:0]  theta_b,   // θ_B = theta_b/2^THETA_B_BITS, between packets
     output logic                          acq_valid,
     output logic [POS_W-1:0]              acq_fft,
     output logic [POS_W-1:0]              acq_t1,
@@ -88,17 +95,39 @@ module rx_front
         .out_h_re(yh_re), .out_h_im(yh_im)               // the decision's copy
     );
     // search_en with its sample through dc_block's one register stage (out_valid <= in_valid).
-    logic s_en;
-    always_ff @(posedge clk) s_en <= search_en;
+    logic s_en, sb_en;
+    always_ff @(posedge clk) begin
+        s_en  <= search_en;
+        sb_en <= search_b_en;
+    end
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(acquired),
         .search_en(s_en), .theta,
         .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire, .rise,
         .event_o(event_d)
     );
+    // Detector B on the same samples, its out_valid on det_a's d_valid.
+    logic                         b_valid, b_fire, b_event, b_mv, b_sv;
+    logic signed [DET_BITS+5:0]   b_m_re, b_m_im;
+    logic [2*DET_BITS+11:0]       b_num;
+    logic [2*DET_BITS+5:0]        b_e;
+    det_b u_det_b (
+        .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .search_en(sb_en),
+        .theta_b, .m_valid(b_mv), .m_re(b_m_re), .m_im(b_m_im), .s_valid(b_sv), .num(b_num),
+        .e(b_e), .out_valid(b_valid), .fire(b_fire), .event_o(b_event)
+    );
+    // The front's event: A's or B's, EVENT_GAP samples at least after the last one taken.
+    localparam int GAP_W = $clog2(EVENT_GAP + 1);
+    logic [GAP_W-1:0] since;                       // samples since the last, saturating
+    logic             f_event;
+    assign f_event = (event_d | (b_valid & b_event)) && since >= GAP_W'(EVENT_GAP);
+    always_ff @(posedge clk)
+        if (!rst_n)       since <= GAP_W'(EVENT_GAP);
+        else if (d_valid) since <= f_event ? GAP_W'(1)
+                                  : (since == GAP_W'(EVENT_GAP) ? since : since + GAP_W'(1));
     rx_latch #(.D_SAMPLES(D_SAMPLES)) u_latch (
         .clk, .rst_n, .y_valid, .y_re, .y_im, .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im),
-        .d_valid, .event_i(event_d),
+        .d_valid, .event_i(f_event),
         .rq_valid, .rq_re, .rq_im, .a_valid, .a_angle,
         .out_valid(l_valid), .out_re(n_re), .out_im(n_im), .out_step(l_step),
         .out_event(l_event)
@@ -138,7 +167,8 @@ module rx_front
     assign acq_fft   = acq_t1 - POS_W'(GI_LEN - W);          // modulo HISTORY
 
     logic unused;
-    assign unused = &{1'b0, fire, rise, e_valid, e, s_valid, searching, acc_opened, dec_valid,
+    assign unused = &{1'b0, fire, rise, b_fire, b_mv, b_m_re, b_m_im, b_sv, b_num, b_e,
+                      e_valid, e, s_valid, searching, acc_opened, dec_valid,
                       res_valid, res_sums, res_coarse_re, res_coarse_im, res_confirmation,
                       res_coherence, res_energy, res_fine_re, res_fine_im, rot_start};
 endmodule
