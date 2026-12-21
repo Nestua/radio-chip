@@ -4019,4 +4019,6 @@ repair's choices of one run, not a structure.
 - In the whole each loses 0.2 to 1.2 ns, so any one of them can miss in a given seed.
 - Fixing them one at a time costs a probe of about 10 hours each, and is not converging.
 - The way forward is a question to the founder (Q30, 2026-12-21): keep chasing per path, add
-  pipeline stages (latency, the model's schedule), or place the blocks in regions.
+  pipeline stages (latency, the model's schedule), or harden the blocks as macros.
+- Placement regions are not an option in this flow: a test fence (an OpenDB region around the
+  tracker alone, `global_placement`) was ignored, and 7212 of 12 347 fenced cells landed outside.
