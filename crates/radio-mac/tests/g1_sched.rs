@@ -521,3 +521,44 @@ fn he_timelines_pass_the_checker_at_every_mcs() {
         }
     }
 }
+
+#[test]
+fn tdma_profile_sends_no_signal_extension() {
+    use radio_mac::sched::{signal_extension_ns, Profile};
+    // Wi-Fi follows 802.11ax-2021 Table 27-54: 6 µs at 2.4 GHz, none at 5 GHz. The TDMA
+    // profile sends none (TXVECTOR NO_SIG_EXTN; the founder, 2026-12-21, Q28).
+    assert_eq!(signal_extension_ns(Profile::Wifi, Band::Ghz24), 6_000);
+    assert_eq!(signal_extension_ns(Profile::Wifi, Band::Ghz5), 0);
+    assert_eq!(signal_extension_ns(Profile::Tdma, Band::Ghz24), 0);
+    assert_eq!(signal_extension_ns(Profile::Tdma, Band::Ghz5), 0);
+    // So a TDMA video burst at SIFS fits a 2.4 GHz COT: 14 PPDUs of MCS 4, the gap 16 µs,
+    // every period through the checker; the same burst with Wi-Fi's extension is refused.
+    let se = |p| signal_extension_ns(p, Band::Ghz24);
+    let v = video_he(
+        Band::Ghz24,
+        5 * MS,
+        16 * US,
+        1_500,
+        1_460,
+        &he(4, Clock::Full, se(Profile::Tdma)),
+    )
+    .unwrap();
+    assert_eq!((v.ppdu, v.gap), (315_200, 16 * US));
+    assert_eq!(capacity(&v, 5 * MS), 14);
+    let mut rng = Rng(0x5eed_0028);
+    let n = 2_000;
+    let clear: Vec<bool> = (0..n).map(|_| !rng.busy(30)).collect();
+    let run = video(&v, ORIGIN, &clear, &full(n), &[]).unwrap();
+    assert!(check(Band::Ghz24, &run, v.declared_cot).is_empty());
+    assert_eq!(
+        video_he(
+            Band::Ghz24,
+            5 * MS,
+            16 * US,
+            1_500,
+            1_460,
+            &he(4, Clock::Full, se(Profile::Wifi))
+        ),
+        Err(SchedError::Gap)
+    );
+}
