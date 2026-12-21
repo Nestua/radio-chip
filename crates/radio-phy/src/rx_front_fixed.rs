@@ -151,6 +151,65 @@ pub fn detector_b_trace_fixed(
     out
 }
 
+/// Detector B one sample at a time, inside [`RxFrontFixed`]: the same rule and arithmetic as
+/// [`detector_b_trace_fixed`] (which `tests` hold it to), on the samples narrowed to D bits.
+#[derive(Debug, Clone)]
+struct DetBFixed {
+    x: Ring<IQ>,
+    m2: Ring<i128>,
+    e: i64,
+    n: usize,
+}
+
+impl DetBFixed {
+    fn new() -> Self {
+        Self {
+            x: Ring::new(STF_PERIOD * MATCHED_PERIODS + 1, (0, 0)),
+            m2: Ring::new(STF_PERIOD * (MATCHED_PERIODS - 1) + 1, 0),
+            e: 0,
+            n: 0,
+        }
+    }
+
+    /// Takes sample n (D bits a component); whether B fires at it.
+    fn push(&mut self, s: IQ, fx: &FixedRxConfig) -> bool {
+        let (d, span) = (STF_PERIOD, STF_PERIOD * MATCHED_PERIODS);
+        let n = self.n;
+        self.n += 1;
+        self.x.put(n, s);
+        let m = if n + 1 >= d {
+            let base = n + 1 - d;
+            DETECTOR_B_TAPS
+                .iter()
+                .enumerate()
+                .fold((0i64, 0i64), |a, (i, t)| {
+                    let v = self.x.get(base + i);
+                    (a.0 + t.0 * v.0 + t.1 * v.1, a.1 + t.0 * v.1 - t.1 * v.0)
+                })
+        } else {
+            (0, 0)
+        };
+        self.m2.put(
+            n,
+            i128::from(m.0) * i128::from(m.0) + i128::from(m.1) * i128::from(m.1),
+        );
+        let e2 = |v: IQ| v.0 * v.0 + v.1 * v.1;
+        self.e += e2(s);
+        if n >= span {
+            self.e -= e2(self.x.get(n - span));
+        }
+        if n + 1 < span || self.e <= 0 {
+            return false;
+        }
+        let num: i128 = (0..MATCHED_PERIODS).map(|p| self.m2.get(n - d * p)).sum();
+        let q_energy: i128 = DETECTOR_B_TAPS
+            .iter()
+            .map(|t| i128::from(t.0 * t.0 + t.1 * t.1))
+            .sum();
+        num << THETA_B_BITS >= i128::from(fx.theta_b_num) * q_energy * i128::from(self.e)
+    }
+}
+
 /// Word lengths and constants of the fixed-point receiver front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedRxConfig {
@@ -1109,10 +1168,14 @@ impl SearchAloneFixed {
 }
 
 /// The fixed-point streaming receiver front; the float counterpart is
-/// [`crate::rx_front::RxFront`] (same control flow, see its documentation). Always detector A
-/// with the threshold `theta_num/2^theta_shift`: `RxConfig::detector` and `threshold` are not
-/// used (its sample rate, run length, DC shift and back-off are). Does nothing (never
-/// acquires) when `fx` is not [`FixedRxConfig::is_valid`].
+/// [`crate::rx_front::RxFront`] (same control flow, see its documentation). Detectors A and B
+/// together (Q25, the founder 2026-12-21: in both profiles): the front's event is A's (the
+/// threshold `theta_num/2^theta_shift`, the run, the rise) or B's (`theta_b_num`, run 1,
+/// [`detector_b_trace_fixed`]), whichever comes; neither resets the other. Each has its own
+/// search enable ([`RxFrontFixed::set_search`], [`RxFrontFixed::set_search_b`]): A's on from
+/// `new`, B's off until `rx_front.sv` has B (then on, with the vectors regenerated). `RxConfig::detector` and `threshold` are not used (its sample rate, run length, DC
+/// shift and back-off are). Does nothing (never acquires) when `fx` is not
+/// [`FixedRxConfig::is_valid`].
 #[derive(Debug, Clone)]
 pub struct RxFrontFixed {
     cfg: RxConfig,
@@ -1122,9 +1185,12 @@ pub struct RxFrontFixed {
     n: usize,
     dc: Option<DcFixed>,
     det: DetFixed,
+    det_b: DetBFixed,
     count: usize,
     /// Detector A's search enable for the next samples (Q18; `rx_front.sv`'s `search_en`).
     det_search: bool,
+    /// Detector B's search enable (Q25; `rx_front.sv`'s `search_b_en`).
+    det_b_search: bool,
     /// The rise is waived for samples before this one (`rx_front::RISE_WAIVER`).
     waive_until: usize,
     y: Ring<IQ>,
@@ -1228,6 +1294,7 @@ impl RxFrontFixed {
         Self {
             dc: dc_fixed(&cfg, &fx),
             det: DetFixed::new(),
+            det_b: DetBFixed::new(),
             cfg,
             fx,
             w,
@@ -1235,6 +1302,7 @@ impl RxFrontFixed {
             n: 0,
             count: 0,
             det_search: true,
+            det_b_search: false,
             waive_until: 0,
             y: Ring::new(HISTORY, (0, 0)),
             z: Ring::new(PAIR_LEN, (0, 0)),
@@ -1275,6 +1343,14 @@ impl RxFrontFixed {
         self.det_search = on;
     }
 
+    /// Sets detector B's search enable for the samples pushed from now on (Q25, the founder
+    /// 2026-12-21; `rx_front.sv`'s `search_b_en`, with each sample): with it off B makes no
+    /// event. Off from `new` until `rx_front.sv` has B; kept across acquisitions. θ_B is the configuration's
+    /// (`FixedRxConfig::theta_b_num`, the RTL's `theta_b`).
+    pub fn set_search_b(&mut self, on: bool) {
+        self.det_b_search = on;
+    }
+
     /// Processes the next ADC sample; returns the acquisition decided at it, if any.
     pub fn push(&mut self, x: (i16, i16)) -> Option<FixedAcquisition> {
         self.trace = SampleTrace::default();
@@ -1303,7 +1379,9 @@ impl RxFrontFixed {
         // The rise is waived for the search window an event opens, until an acquisition
         // (`rx_front::RISE_WAIVER`, `rx_front::RxFront::push`).
         let waived = n < self.waive_until;
-        let fire = self.det.push(narrow_iq(yv, Y_BITS, fx.det_bits), &fx);
+        let xd = narrow_iq(yv, Y_BITS, fx.det_bits);
+        let fire = self.det.push(xd, &fx);
+        let event_b = self.det_b.push(xd, &fx) && self.det_b_search;
         if self.det_search && fire && (self.det.rise || waived) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
@@ -1313,8 +1391,12 @@ impl RxFrontFixed {
         } else {
             self.count = 0;
         }
+        // A's own event opens its rise waiver (det_a's, inside the block); B's does not.
         if event {
             self.waive_until = n + RISE_WAIVER;
+        }
+        event |= event_b;
+        if event {
             self.search.event(n);
             if let Some(k0) = (n + 1).checked_sub(LATCH_LAG + STF_PERIOD + COARSE_LEN) {
                 let c = self.lag_sum(k0, COARSE_LEN, STF_PERIOD, fx.det_bits);
