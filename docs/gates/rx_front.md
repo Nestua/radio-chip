@@ -7373,3 +7373,55 @@ for the founder, with the area (Q26 in the founder's questions).
   AGC; that run comes before any RTL.
 - Only detection is measured, not the acquisition after it. Chain 0 still places the window
   (Q12); the closed loop over a link with a summed search was not run.
+
+## 2026-12-21 · R0-08c · Q25 step 1: detector B inside the front's model
+
+**Decision** (the founder, 2026-12-21, Q25, as recommended): one detector B in `rx_front`,
+beside A, in both profiles. The front's event is A's or B's, whichever comes first. B has its
+own θ_B register and search enable, so the MAC can turn it off per profile.
+
+**The model.** `RxFrontFixed` now carries B one sample at a time (`DetBFixed`: the same
+rule and arithmetic as `detector_b_trace_fixed`, on the samples narrowed to D bits, as A
+takes them).
+- The front's event is A's event (its threshold, run and rise, as before) or B's
+  (`theta_b_num`, run 1).
+- **Neither resets the other.** A's run, rise and waiver are A's own: B's event opens the LTF
+  search and the provisional latch, but not A's rise waiver, which in the RTL is inside
+  `det_a` and set by its own events. An acquisition clears A as before; B has nothing to
+  clear (`det_b.sv` has no `clear`).
+- **The enables.** `set_search` (A's, Q18) and the new `set_search_b` (B's, the RTL's
+  `search_b_en` to come).
+- **B is off from `new` for now.** Until `rx_front.sv` has B, the vectors and every gate
+  after the front stay as they were. Step 2 puts B into the RTL and turns it on, with the
+  vectors regenerated.
+
+**G1** (`cargo test -p radio-phy --release --test g1_rx_front_b`, 4 tests, on main e4010ad plus
+this change). The reference is each detector alone, as its own gates hold it: A by
+`detector_a_trace_search` (`g1_rx_rise`), B by `detector_b_trace_fixed`
+(`g1_rx_detector_b`). Both run on the DC-blocked samples the front took, in
+`g1_rx_detector_b`'s scenes at −4 to 2 dB.
+- **A off:** the front's events are B's, over whole scenes of 8 packets, at θ_B 333 and 410.
+- **B off:** the front's events are A's, up to the first acquisition. An acquisition clears
+  A's run and waiver inside the front, which A alone does not model.
+- **Both on:** the events are the union, up to the first acquisition. 305 events: 80 of them
+  A's alone and 225 B's alone.
+- **Default:** with the enables as `new` sets them, the events are A's alone, and differ
+  from the union's.
+
+**Mutants**, each fails:
+- B's event left out of the front's event;
+- B's event opening A's waiver as well;
+- B's enable ignored;
+- B on from `new`.
+
+**Next (step 2).**
+- `det_b` inside `rx_front.sv`. Its event comes 4 edges after the sample against A's 5,
+  so it is delayed by one. `theta_b` and `search_b_en` go to the pins of `rx_front`,
+  `rx_top` and `rx_top_n`.
+- B on from `new` in the model, the vectors regenerated, G3.
+- The sharing of A's history and energy sum is an area step after that, with the same
+  outputs.
+- **At the reset values the union's false-alarm rate is about 1.5 a second:** A at 0.425 is
+  the whole 1 FA/s budget and B at 410 about half of it. The pair measured at one budget is A
+  0.435 with B 0.410 (`rxfront slotb`). Both are registers the MAC writes; the calibration
+  table (Q23) sets them.
