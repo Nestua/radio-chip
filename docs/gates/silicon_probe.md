@@ -4002,7 +4002,21 @@ first product.
 - 160 MHz on this whole is at the edge in either seed. The README's rule (0.5 ns alone, the whole
   0.2 to 1.2 ns slower) is not met for the tracker.
 
-**Next.** The tracker's `mp` → `o_im`/`i_im` alone (`blocks.sh`'s `rx_track`): its margin alone,
-then a register or a placement change inside the tracker that keeps its latency (92 clocks after
-a data symbol's pilots; the model's schedule). If it needs a clock more, it becomes a question to
-the founder.
+**The tracker alone** (`trk1_rx_track`, the tree of `dd1`, `blocks.sh`'s `rx_track` with its
+present file list, 4 threads; kept as `asic-trk1_rx_track-keep`): +0.65 ns. Its worst paths are
+the same `mp` → `i_re`, `i_im`, `o_im` (+0.65 to +0.82), so the README's 0.5 ns alone holds.
+
+**In the whole** the tracker's registers sit within about 0.5 mm of each other in both runs:
+- `mp` at x 3648–4169 µm, `o_im` at x 3572–3887 µm in `dd1`; nearly the same in `dd2`.
+- `mp`'s bits drive 8 to 21 loads in the netlist.
+
+`dd2` closes those paths and `dd1` misses them by 0.37 ns on about the same placement: the
+repair's choices of one run, not a structure.
+
+**Where this leaves 160 MHz.**
+- The whole has several paths whose margin alone is 0.3 to 0.65 ns: detector A's threshold
+  comparison (+0.32), its history → `s_re1`, and the tracker (+0.65).
+- In the whole each loses 0.2 to 1.2 ns, so any one of them can miss in a given seed.
+- Fixing them one at a time costs a probe of about 10 hours each, and is not converging.
+- The way forward is a question to the founder (Q30, 2026-12-21): keep chasing per path, add
+  pipeline stages (latency, the model's schedule), or place the blocks in regions.
