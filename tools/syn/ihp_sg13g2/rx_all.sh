@@ -78,6 +78,11 @@ OUT_CLOCK_LATENCY=${OUT_CLOCK_LATENCY-2.0}; IN_CLOCK_LATENCY=${IN_CLOCK_LATENCY-
 # edits its lines) and is refused with another file: MACROS_TCL=rx_all_macros.tcl repeats
 # nb1 to nb4 and, with the settings above, the runs before them.
 MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
+# HARD="<module>:<tag> ..." (none unless given): blocks hardened as macros (R0-08d, Q30: the
+# founder, 2026-12-21). Each <module> is taken from the views hard/block.sh made in
+# asic-<tag>_<module>/views (its LEF, Liberty and GDS), is a blackbox in synthesis, gets a
+# grid over it (hard/top_pdn.tcl) and is placed by hard/place.tcl after MACROS_TCL's macros.
+HARD=${HARD:-}
 if [ "$MACROS_TCL" = rx_all_macros.tcl ]; then
     DECIDE_CHANNEL=${DECIDE_CHANNEL-240}
 elif [ -n "${DECIDE_CHANNEL:-}" ]; then
@@ -122,6 +127,26 @@ echo 'export TAPCELL_TCL = /work/rx_all/tapcell.tcl' >> "$t/rx_all/config.mk"
 if [ -n "$SETUP_SLACK_MARGIN" ]; then
     sed -i '/^export SETUP_SLACK_MARGIN/d' "$t/rx_all/config.mk"
     echo "export SETUP_SLACK_MARGIN = $SETUP_SLACK_MARGIN" >> "$t/rx_all/config.mk"
+fi
+if [ -n "$HARD" ]; then
+    cells=""; lefs=""; gds=""; typ=""; slow=""; fast=""
+    for h in $HARD; do
+        m=${h%%:*}; v=$R/asic-${h#*:}_$m/views
+        [ -f "$v/$m.lef" ] || { echo "rx_all: no views of $m in $v" >&2; exit 1; }
+        cp "$v/$m.lef" "$t/macros/"; cp "$v/6_final.gds" "$t/macros/$m.gds"
+        cells="$cells $m"; lefs="$lefs /work/macros/$m.lef"; gds="$gds /work/macros/$m.gds"
+        for c in typ slow fast; do
+            f=$v/${m}_$c.lib; [ -f "$f" ] || f=$v/$m.lib
+            cp "$f" "$t/macros/${m}_$c.lib"; eval "$c=\"\$$c /work/macros/${m}_$c.lib\""
+        done
+    done
+    sed -i -e "s|^export ADDITIONAL_LEFS = .*|&$lefs|" -e "s|^export ADDITIONAL_GDS = .*|&$gds|" \
+        -e "s|^export ADDITIONAL_TYP_LIBS = .*|&$typ|" -e "s|^export ADDITIONAL_SLOW_LIBS = .*|&$slow|" \
+        -e "s|^export ADDITIONAL_FAST_LIBS = .*|&$fast|" "$t/rx_all/config.mk"
+    cp "$D/hard/top_pdn.tcl" "$t/rx_all/pdn.tcl"
+    cat "$D/hard/place.tcl" >> "$t/rx_all/macros.tcl"
+    { echo "export SYNTH_BLACKBOXES =$cells"; echo "export HARD_CELLS =$cells"
+      echo "export PDN_TCL = /work/rx_all/pdn.tcl"; } >> "$t/rx_all/config.mk"
 fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "$OUT_CLOCK_LATENCY" ]; then

@@ -1,0 +1,77 @@
+#!/bin/bash
+# A block of the receiver hardened as a macro for the whole (R0-08d, Q30: the founder,
+# 2026-12-21, "harden the big blocks as macros"). On the build server, with block_pdn.tcl
+# beside this file and probe_run.sh under $PROBE_ROOT/tools.
+#
+#   block.sh start    <tag> <src> <module>   the block alone through the flow at 160 MHz:
+#                                            asic-<tag>_<module>, from the tree <src>
+#   block.sh abstract <tag> <module>         after it ended: its LEF and Liberty views
+#                                            (ORFS generate_abstract) and its GDS, copied to
+#                                            asic-<tag>_<module>/views for rx_all.sh's HARD
+#
+# The block is closed as the blocks alone were (constraint: inputs and outputs at 0.2 of the
+# period, as rx_all's own; 40 % utilisation), with two changes for the whole above it: the
+# signals route up to Metal4 only and the supply is a Metal4/Metal5 ring and stripes with its
+# pins there (block_pdn.tcl), so the whole's grid and wires pass over it on the top metals.
+set -euo pipefail
+R=${PROBE_ROOT:-/data/radio-chip}; D=$(cd "$(dirname "$0")" && pwd)
+die() { echo "block: $*" >&2; exit 1; }
+files() {  # the block's sources, as the runs of each alone named them
+    local p=/repo/hw/rtl
+    case $1 in
+    rx_track_n)
+        echo "$p/gen/rx_front_rom_pkg.sv $p/gen/fft64_rom_pkg.sv $p/gen/rx_channel_pkg.sv" \
+             "$p/gen/rx_symbol_pkg.sv $p/gen/rx_track_pkg.sv $p/round_sat.sv $p/lib/add_alone.sv" \
+             "$p/lib/mul_alone.sv $p/lib/smul_alone.sv $p/lib/absmul_alone.sv $p/lib/sumge_alone.sv" \
+             "$p/lib/sum_alone.sv $p/lib/abssub_alone.sv $p/cordic_iter.sv $p/cordic_share.sv" \
+             "$p/div_serial.sv $p/div_share.sv $p/rx_track_n.sv" ;;
+    viterbi)
+        echo "$p/viterbi.sv" ;;
+    *) die "no source list for $1" ;;
+    esac
+}
+case ${1:-} in
+start)
+    [ $# -eq 4 ] || die "start <tag> <src> <module>"
+    tag=$2; src=$(realpath "$3"); m=$4; name=${tag}_$m
+    tp=$R/asic-tpl_$name; rm -rf "$tp"; mkdir -p "$tp/$m"
+    cp "$D/block_pdn.tcl" "$tp/$m/pdn.tcl"
+    cat > "$tp/$m/config.mk" <<EOT
+export DESIGN_NAME = $m
+export DESIGN_NICKNAME = $m
+export PLATFORM = ihp-sg13g2
+export SYNTH_HDL_FRONTEND = slang
+export VERILOG_FILES = $(files "$m")
+export SDC_FILE = /work/$m/constraint.sdc
+export CORE_UTILIZATION = 40
+export PLACE_DENSITY ?= 0.60
+export TNS_END_PERCENT = 100
+export SYNTH_MEMORY_MAX_BITS = 16384
+export HOLD_SLACK_MARGIN = 0.3
+export MAX_ROUTING_LAYER = Metal4
+export PDN_TCL = /work/$m/pdn.tcl
+EOT
+    cat > "$tp/$m/constraint.sdc" <<EOT
+current_design $m
+set clk_period 6.25
+create_clock -name clk -period \$clk_period [get_ports clk]
+set non_clock_inputs [lsearch -inline -all -not -exact [all_inputs] [get_ports clk]]
+set_input_delay  [expr \$clk_period * 0.2] -clock clk \$non_clock_inputs
+set_output_delay [expr \$clk_period * 0.2] -clock clk [all_outputs]
+EOT
+    PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "$name" "tpl_$name" "$src"
+    rm -rf "$tp" ;;
+abstract)
+    [ $# -eq 3 ] || die "abstract <tag> <module>"
+    m=$3; d=$R/asic-$2_$m; [ -f "$d/DONE" ] && [ "$(cat "$d/DONE")" = 0 ] || die "$d has not ended well"
+    docker run --rm -v "$(cat "$d/SOURCE")":/repo:ro -v "$d":/work openroad/orfs:latest bash -lc \
+        "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; cd /OpenROAD-flow-scripts/flow; \
+         make DESIGN_CONFIG=/work/$m/config.mk WORK_HOME=/work/$m/run generate_abstract" \
+        > "$d/abstract.log" 2>&1 || die "generate_abstract failed, see $d/abstract.log"
+    res=$d/$m/run/results/ihp-sg13g2/$m/base; mkdir -p "$d/views"
+    cp "$res/$m.lef" "$res/6_final.gds" "$d/views/"
+    for c in typ slow fast; do [ -f "$res/${m}_$c.lib" ] && cp "$res/${m}_$c.lib" "$d/views/"; done
+    [ -f "$res/$m.lib" ] && cp "$res/$m.lib" "$d/views/"
+    ls -la "$d/views" ;;
+*) die "start | abstract (see the header)" ;;
+esac
