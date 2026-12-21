@@ -1,6 +1,8 @@
 # ADR 0013 — The data path over one to eight chains: a slice per chain up to the products, one back half
 
-Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · settles the item
+Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · **amended**
+2026-12-21 by the search summed over up to four chains (Q26; the amendment below, its text for the
+founder's approval) · settles the item
 "More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
 shared; combining" in ADR 0010's Open list · amends nothing decided.
 
@@ -116,6 +118,45 @@ deadline, which the radio's delay and turn-around, unknown until R1, may need.
   #182) gave about 1.0 mm² a chain, about twice this ADR's estimate. A slice per chain stays
   for the gates and the FPGA prototype; two chains per FFT (option C, decision 5) becomes an
   R1 area item, to be taken before any MPW.
+
+## Amendment, 2026-12-21: the search summed over up to four chains (Q26)
+
+**In plain words.** Q12 let chain 0 alone find packets. The model shows that adding the
+detector's sums over the chains finds weak packets 3 to 4 dB sooner. The founder decided on
+2026-12-21 to do that over at most four chains, after two more model runs pass.
+
+**Evidence** (`docs/gates/rx_front.md`, 2026-12-20, Q17: `rxfront chains 400`, the same
+false-alarm budget of 1 a second, Pd 0.9):
+- In AWGN, 4 chains gain 3.4 dB and 8 chains 4.0 dB.
+- In TGn D, with a channel per chain, 4 chains gain at least 4 dB.
+- The rise check must follow N: summed over 8 chains, the rise is about 1.6 dB at −2 dB SNR,
+  so the shipped 2 dB threshold would block the gain.
+
+**Decision** (the founder, 2026-12-21: option (a) of Q26).
+1. Detector A's correlation C and powers P1, P2 are summed over the first min(N, 4) chains
+   before the comparison. The comparison, the squares, the run counter and the rise memory
+   stay one, shared. Chains beyond the fourth do not search; they follow chain 0's hand-off
+   as Q12 has it.
+2. The energy-rise check works on the summed power, with its threshold ρ lowered from 2 dB
+   to 1 dB.
+3. Chain 0 stays the master for everything after the detection: the latch, the search, the
+   decision, the carrier estimate and the window (Q12 unchanged). Only the detection's
+   sums are shared.
+4. **No RTL before two model runs pass:**
+   - `rxfront riseagc` with the summed power and ρ 1 dB, through the AGC's gain steps
+     (R0-07e): no more false rises than at one chain with 2 dB;
+   - the closed loop over a link (`rxlink`) with the summed search: PER no worse than with
+     chain 0 alone at every SNR of the link's gate.
+5. **Area:** about +0.45 mm² placed for each searching chain beyond the first. That is det_a's
+   products, sums and history per chain, about +1.4 mm² at 4 chains. It is an R1 area item
+   beside option C (two chains per FFT), to be taken before any MPW.
+
+**Not chosen.**
+- The sum over all eight chains: 0.6 dB more in AWGN for about 1.8 mm² more.
+- Chain 0 alone: this keeps the 3–4 dB loss.
+
+**Reversible.** The number of summed chains is a build parameter (1 to 4); 1 is Q12's
+front.
 
 ## Open
 
