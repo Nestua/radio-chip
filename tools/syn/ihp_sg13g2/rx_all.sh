@@ -139,8 +139,25 @@ if [ -n "$HARD" ]; then
         # carries the localparams of its generate loops onto the cell (viterbi's P1), which
         # yosys's hierarchy then refuses; a header has none.
         grep -q "/repo/hw/rtl/$m.sv" "$t/rx_all/config.mk" || { echo "rx_all: $m.sv not in the files" >&2; exit 1; }
-        { echo '`default_nettype none'; awk '/^module /{p=1} p{print} p&&/\);/{exit}' "$SRC/hw/rtl/$m.sv"
-          echo 'endmodule'; echo '`default_nettype wire'; } > "$t/hard_$m.sv"
+        # Its parameters become a package's localparams: any parameter the stub declares is put
+        # on the cell, which the Liberty view refuses (below).
+        python3 -I - "$SRC/hw/rtl/$m.sv" "$m" > "$t/hard_$m.sv" <<'EOP' || { echo "rx_all: no stub of $m" >&2; exit 1; }
+import re, sys
+src, m = sys.argv[1], sys.argv[2]
+text = re.sub(r"//[^\n]*", "", open(src).read())
+h = re.search(r"^module\s+" + m + r"\b.*?\);", text, re.S | re.M).group(0)
+pk = re.search(r"#\s*\((.*?)\)\s*\(", h, re.S)
+lp = []
+if pk:
+    for d in pk.group(1).split(","):
+        d = d.strip()
+        assert re.fullmatch(r"parameter\s+int\s+\w+\s*=\s*\w+", d), d
+        lp.append("    localparam " + d.split(None, 1)[1] + ";")
+    h = h[:pk.start()] + "    import hard_" + m + "_pkg::*;\n(" + h[pk.end():]
+print("`default_nettype none")
+print("package hard_" + m + "_pkg;"); print("\n".join(lp)); print("endpackage")
+print(h); print("endmodule"); print("`default_nettype wire")
+EOP
         sed -i "s|/repo/hw/rtl/$m.sv|/work/hard_$m.sv|" "$t/rx_all/config.mk"
         # The Liberty view, read before the sources, is the module the cell binds to, and it
         # has no parameters: an instance that overrides one (rx_data_n's rx_track_n #(.NTX))
