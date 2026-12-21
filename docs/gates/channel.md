@@ -864,3 +864,54 @@ stationarity test was added for it, and it now fails.
 
 **Next.** The PER sweep in `rxper`: f_c over 50 kHz–1 MHz at the 2.4 and 5.5 GHz figures,
 in AWGN near 10 % PER, against no phase noise.
+
+## 2026-12-21 · measurement · R0-07f: PER over the loop bandwidth (Q31)
+
+**Run.** `cargo run -q --release -p radio-tools --bin rxper -- pll 500` (this branch, on main
+51ba782).
+- AWGN, 1000-octet frames, 500 frames a point, the 4-bit receiver.
+- Clock offset uniform in ±40 ppm, as every `rxper` report.
+- Each end (transmitter and receiver) has its own `PllPhaseNoise` path. The paths come from a
+  random stream of their own, so the frames, delays and noise are the same at every point,
+  and a point differs from "none" by the phase noise alone.
+- 0.37° and 0.59° are the AD9361's 2.4 and 5.5 GHz figures over 100 Hz–100 MHz, per end. 2° is
+  a stress figure, not a datasheet value.
+- No claim is made that this is the AD9361 (Q31): its loop bandwidth is measured on R3
+  hardware.
+
+**SNR at 10 % PER** (dB): "none" in absolute terms, the other rows as the difference to it.
+
+| Phase noise per end | 6 | 9 | 12 | 18 | 24 | 36 | 48 | 54 Mb/s |
+|---|---|---|---|---|---|---|---|---|
+| none | 3.5 | 4.4 | 6.6 | 8.6 | 11.2 | 14.6 | 18.4 | 19.9 |
+| 0.37° (2.4 GHz), f_c 50 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 100 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 200 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | -0.1 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 500 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | -0.1 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 1000 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | -0.1 | +0.1 | +0.0 |
+| 0.59° (5.5 GHz), f_c 50 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 | +0.1 | +0.0 |
+| 0.59° (5.5 GHz), f_c 100 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 |
+| 0.59° (5.5 GHz), f_c 200 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 |
+| 0.59° (5.5 GHz), f_c 500 kHz | +0.0 | +0.0 | +0.1 | -0.1 | +0.1 | +0.0 | +0.1 | +0.1 |
+| 0.59° (5.5 GHz), f_c 1000 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.1 | +0.1 |
+| 2° (stress), f_c 50 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.3 | +0.4 |
+| 2° (stress), f_c 100 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.2 | +0.1 | +0.6 | +0.8 |
+| 2° (stress), f_c 200 kHz | +0.0 | +0.0 | +0.2 | +0.0 | +0.2 | +0.1 | +0.8 | +1.1 |
+| 2° (stress), f_c 500 kHz | +0.0 | +0.0 | +0.2 | +0.1 | +0.2 | +0.2 | +1.1 | +1.4 |
+| 2° (stress), f_c 1000 kHz | +0.0 | +0.0 | +0.2 | +0.0 | +0.2 | +0.2 | +1.0 | +1.3 |
+
+**Reading.**
+- **At the AD9361 figures the receiver loses nothing measurable** at any rate or loop
+  bandwidth. The differences of ±0.1 dB are the interpolation's noise at 500 frames;
+  12 Mb/s sits at +0.1 in every row, including the stress rows at the narrow loops.
+- **At 2° per end the loop bandwidth matters at the 64-QAM rates.** 54 Mb/s loses 0.4 dB at
+  50 kHz and 1.3–1.4 dB from 500 kHz on; 48 Mb/s loses 0.3 to 1.1 dB. The pilots' common-phase
+  tracking removes a slow wander but not changes within a symbol (4 µs, 250 kHz); a wider
+  loop moves more of the same variance into that range.
+- **The lower rates do not move** (≤ 0.2 dB).
+- **For R3:** at the datasheet figures the loop bandwidth needs no constraint. A synthesizer
+  several times worse would want a narrow loop (≤ 100 kHz) for 64-QAM.
+
+**Bit-identical elsewhere.** Without phase noise `received` draws nothing new, so every other
+`rxper` report is unchanged. The "none" row equals the 4-bit column of `rxper awgn` at the
+same frames per point.
