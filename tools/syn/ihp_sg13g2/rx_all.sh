@@ -136,7 +136,7 @@ if [ -n "$HARD" ]; then
         cp "$v/$m.lef" "$t/macros/"; cp "$v/6_final.gds" "$t/macros/$m.gds"
         cells="$cells $m"; lefs="$lefs /work/macros/$m.lef"; gds="$gds /work/macros/$m.gds"
         for c in typ slow fast; do
-            f=$v/${m}_$c.lib; [ -f "$f" ] || f=$v/$m.lib
+            f=$v/${m}_$c.lib; [ -f "$f" ] || f=$v/${m}_typ.lib  # typical alone unless per-corner views
             cp "$f" "$t/macros/${m}_$c.lib"; eval "$c=\"\$$c /work/macros/${m}_$c.lib\""
         done
     done
