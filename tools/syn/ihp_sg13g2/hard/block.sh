@@ -13,6 +13,12 @@
 # period, as rx_all's own; 40 % utilisation), with two changes for the whole above it: the
 # signals route up to Metal4 only and the supply is a Metal4/Metal5 ring and stripes with its
 # pins there (block_pdn.tcl), so the whole's grid and wires pass over it on the top metals.
+#
+# IO_IN, IO_OUT (default 0.2): the share of the period left outside the block on its inputs and
+# on its outputs. OUT_LOAD (pF, none unless given): a load on every output, so that the block
+# sizes its output drivers for the wires of the whole. mt1 at 0.2/0.2 and no load left the
+# whole 0.67 ns short at CTS: an output of the tracker (cr_im) reached its pin 1.78 ns after
+# the clock with a 0.41 ns slew and then crossed 4 ns of the whole's logic.
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; D=$(cd "$(dirname "$0")" && pwd)
 die() { echo "block: $*" >&2; exit 1; }
@@ -56,9 +62,10 @@ current_design $m
 set clk_period 6.25
 create_clock -name clk -period \$clk_period [get_ports clk]
 set non_clock_inputs [lsearch -inline -all -not -exact [all_inputs] [get_ports clk]]
-set_input_delay  [expr \$clk_period * 0.2] -clock clk \$non_clock_inputs
-set_output_delay [expr \$clk_period * 0.2] -clock clk [all_outputs]
+set_input_delay  [expr \$clk_period * ${IO_IN:-0.2}] -clock clk \$non_clock_inputs
+set_output_delay [expr \$clk_period * ${IO_OUT:-0.2}] -clock clk [all_outputs]
 EOT
+    [ -z "${OUT_LOAD:-}" ] || echo "set_load $OUT_LOAD [all_outputs]" >> "$tp/$m/constraint.sdc"
     PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "$name" "tpl_$name" "$src"
     rm -rf "$tp" ;;
 abstract)
