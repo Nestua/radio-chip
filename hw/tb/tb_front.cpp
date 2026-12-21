@@ -54,14 +54,15 @@ struct Acq {
 };
 
 struct Sample {
-    long xr = 0, xi = 0, search = 1;
+    long xr = 0, xi = 0, search = 1, search_b = 1;
     int acq = -1;   // index into the segment's records
 };
 
 struct Segment {
     std::string label;
     int w = 0;
-    long theta = 0;  // detector A's threshold register (Q18), the segment's
+    long theta = 0;    // detector A's threshold register (Q18), the segment's
+    long theta_b = 0;  // detector B's (Q25)
     std::vector<Sample> s;
     std::vector<Acq> acq;
 };
@@ -113,10 +114,11 @@ struct Gate {
         if (sext(dut.acq_fine, kPBits) != g.fine) fail("fine phase", q, sext(dut.acq_fine, kPBits), g.fine);
     }
 
-    void feed(long xr, long xi, long search, size_t k) {
+    void feed(long xr, long xi, long search, long search_b, size_t k) {
         fed.push_back(cycle + 1);
         dut.in_valid = 1;
         dut.search_en = static_cast<uint8_t>(search);
+        dut.search_b_en = static_cast<uint8_t>(search_b);
         dut.in_re = static_cast<uint32_t>(xr) & ((1u << kXBits) - 1);
         dut.in_im = static_cast<uint32_t>(xi) & ((1u << kXBits) - 1);
         tick();
@@ -124,6 +126,7 @@ struct Gate {
         dut.in_re = 0x7ff;  // garbage while idle
         dut.in_im = 0x800;
         dut.search_en = static_cast<uint8_t>(!search);  // garbage while idle
+        dut.search_b_en = static_cast<uint8_t>(!search_b);
         int idle = R - 1;
         if (k % 5 == 4) idle += 1;
         if (k % 13 == 12) idle += 2;
@@ -151,12 +154,12 @@ struct Gate {
         junk = true;
         reset(1);
         fed.clear();
-        for (size_t k = 0; k <= upto; ++k) feed(s.s[k].xr, s.s[k].xi, s.s[k].search, k);
+        for (size_t k = 0; k <= upto; ++k) feed(s.s[k].xr, s.s[k].xi, s.s[k].search, s.s[k].search_b, k);
         for (int i = 0; i < more; ++i) tick();
         junk = false;
         quiet = true;
         reset(1);
-        for (int k = 0; k < kSilence; ++k) feed(0, 0, 1, static_cast<size_t>(k));
+        for (int k = 0; k < kSilence; ++k) feed(0, 0, 1, 1, static_cast<size_t>(k));
         for (int i = 0; i < 30; ++i) tick();
         quiet = false;
         if (after_reset != 0) {
@@ -168,6 +171,7 @@ struct Gate {
     void run(const Segment& s) {
         seg = &s;
         dut.theta = static_cast<uint32_t>(s.theta);
+        dut.theta_b = static_cast<uint32_t>(s.theta_b);
         for (int k = 0; k < 4; ++k) reset_in_flight(s);
         junk = true;
         reset(1);
@@ -175,7 +179,7 @@ struct Gate {
         fed.clear();
         const long before = acqs;
         const size_t n = s.s.size();
-        for (size_t k = 0; k < n; ++k) feed(s.s[k].xr, s.s[k].xi, s.s[k].search, k);
+        for (size_t k = 0; k < n; ++k) feed(s.s[k].xr, s.s[k].xi, s.s[k].search, s.s[k].search_b, k);
         for (int i = 0; i < 40; ++i) tick();
         if (acqs - before != static_cast<long>(s.acq.size()))
             fail("acquisitions in the segment", 0, acqs - before, static_cast<long long>(s.acq.size()));
@@ -224,7 +228,7 @@ int main(int argc, char** argv) {
         if (!(f >> a)) continue;
         if (a == "reset") {
             segments.push_back({});
-            if (!(f >> segments.back().label >> segments.back().w >> segments.back().theta)) return bad();
+            if (!(f >> segments.back().label >> segments.back().w >> segments.back().theta >> segments.back().theta_b)) return bad();
             continue;
         }
         if (segments.empty()) return bad();
@@ -237,7 +241,7 @@ int main(int argc, char** argv) {
         } else {
             Sample x;
             x.xr = std::stol(a);
-            if (!(f >> x.xi >> x.search)) return bad();
+            if (!(f >> x.xi >> x.search >> x.search_b)) return bad();
             s.s.push_back(x);
         }
     }

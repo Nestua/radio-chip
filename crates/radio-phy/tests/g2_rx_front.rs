@@ -20,7 +20,7 @@ use radio_phy::rx_front::{acquire, detections, ltf_dc_offset, RxConfig};
 use radio_phy::rx_front_fixed::{
     acquire_fixed, acquisitions_fixed, cordic_angle, correct_fixed, dc_block_fixed,
     detections_fixed, handoff_fixed, ltf_dc_offset_fixed, nco_mix, nco_rotator, remove_dc_fixed,
-    to_adc, FixedRxConfig, ADC_FULL_SCALE, IQ, Y_BITS,
+    to_adc, FixedRxConfig, RxFrontFixed, ADC_FULL_SCALE, IQ, Y_BITS,
 };
 use radio_phy::rx_ofdm::RxOfdmConfig;
 use radio_phy::rx_ofdm_fixed::{clock_ratio, decode_ppdu_fixed, FixedOfdmConfig, FixedTracking};
@@ -384,7 +384,11 @@ fn fixed_detector_follows_the_float_one_at_onsets_and_high_snr() {
         for _ in 0..200 {
             let (adc, _, _) = adc_scene(&f, None, snr, 20e6, &mut rng);
             let a = acquire(&as_f64(&adc), 0, &cfg).unwrap();
-            let b = acquire_fixed(&adc, &cfg, &fx).unwrap();
+            // Detector A's fixed point against its float model: B off (it detects first in
+            // most clean frames since Q25, which is the front's choice, not A's precision).
+            let mut rx = RxFrontFixed::new(cfg.clone(), fx);
+            rx.set_search_b(false);
+            let b = adc.iter().find_map(|&s| rx.push(s)).unwrap();
             assert_eq!(a.fft_start, b.fft_start, "{snr} dB timing");
             if a.detected_at == b.detected_at {
                 same += 1;

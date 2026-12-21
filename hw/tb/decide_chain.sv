@@ -48,12 +48,13 @@ module decide_chain
     rx_front #(.D_SAMPLES(D_SAMPLES), .W(W)) u_front (
         .clk, .rst_n, .in_valid, .in_re, .in_im,
         .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
+        .search_b_en(1'b1), .theta_b(THETA_B_BITS'(THETA_B_NUM)),
         .acq_valid, .acq_fft, .acq_t1, .acq_cfo, .acq_coarse, .acq_fine
     );
 
     // The gate's probes inside the front.
     assign d_valid          = u_front.d_valid;
-    assign event_d          = u_front.event_d;
+    assign event_d          = u_front.f_event;   // the front's event, A's or B's (Q25)
     assign acc_valid        = u_front.acc_valid;
     assign acc_n            = u_front.acc_n;
     assign res_valid        = u_front.res_valid;
