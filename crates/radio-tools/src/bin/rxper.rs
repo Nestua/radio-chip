@@ -3,7 +3,8 @@
 //!
 //! Usage: `cargo run -q --release -p radio-tools --bin rxper -- <command> [frames per point]`
 //! - `pll`: PER in AWGN with PLL-shaped phase noise at both ends (R0-07f, Q31): the AD9361's
-//!   2.4 and 5.5 GHz integrated figures over loop bandwidths of 50 kHz to 1 MHz, against none.
+//!   2.4 and 5.5 GHz integrated figures and a 2° stress figure over loop bandwidths of 50 kHz
+//!   to 1 MHz, against none.
 //! - `awgn`: PER against SNR for the eight rates, 1000-octet PSDUs (the frame of the standard's
 //!   sensitivity requirement, IEEE 802.11-2020 §17.3.10.2), with the decoder's 4-bit soft values
 //!   and with fine ones.
@@ -202,12 +203,14 @@ fn received(scene: Scene, seed: u64, number: u64) -> (Vec<C>, Vec<u8>, usize) {
     let p = ppm.unwrap_or_else(|| (rng.uniform() * 2.0 - 1.0) * 40.0);
     let x = resample(&x, p);
     let x = frequency_offset(&x, p * 1e-6 * CARRIER_HZ, FS, 2.0 * PI * rng.uniform());
-    // The transmitter's synthesizer and ours, each with its own path (no draw without them,
-    // so the other reports are unchanged).
+    // The transmitter's synthesizer and ours, each with its own path, from a stream of their
+    // own: the frame, its channel and its noise are the same with and without them, so a
+    // point differs from the one without phase noise by the phase noise alone.
     let x = match pn {
         Some(pn) => {
-            let x = pll_phase_noise(&x, &pn, FS, &mut rng);
-            pll_phase_noise(&x, &pn, FS, &mut rng)
+            let mut prng = Rng::new(mix(seed ^ 0x07f0_07f0, number));
+            let x = pll_phase_noise(&x, &pn, FS, &mut prng);
+            pll_phase_noise(&x, &pn, FS, &mut prng)
         }
         None => x,
     };
@@ -1130,13 +1133,19 @@ fn pll(frames: usize) {
         frames,
         None,
     );
-    for &(carrier, deg) in &AD9361_LO_RMS_DEG[1..] {
+    // The AD9361's 2.4 and 5.5 GHz figures, then 2° rms: a synthesizer well below it, to show
+    // where the loop bandwidth starts to matter.
+    let figures = [
+        (AD9361_LO_RMS_DEG[1].1, "2.4 GHz AD9361 figure"),
+        (AD9361_LO_RMS_DEG[2].1, "5.5 GHz AD9361 figure"),
+        (2.0, "stress, not a datasheet figure"),
+    ];
+    for (deg, what) in figures {
         for fc in [50e3, 100e3, 200e3, 500e3, 1e6] {
             let pn = PllPhaseNoise::from_integrated(fc, deg, 100.0, 100e6);
             sweep_pn(
                 &format!(
-                    "AWGN, {deg}° rms per end ({:.1} GHz figure), loop bandwidth {:.0} kHz",
-                    carrier / 1e9,
+                    "AWGN, {deg}° rms per end ({what}), loop bandwidth {:.0} kHz",
                     fc / 1e3
                 ),
                 Channel::Awgn,
