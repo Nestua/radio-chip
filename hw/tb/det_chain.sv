@@ -19,11 +19,12 @@ module det_chain
     output logic                          rise,
     output logic                          event_o
 );
+    /* verilator lint_off PINCONNECTEMPTY */
     dc_block u_dc (
         .clk, .rst_n, .in_valid, .in_re, .in_im,
-        .out_valid(y_valid), .out_re(y_re), .out_im(y_im)
+        .out_valid(y_valid), .out_re(y_re), .out_im(y_im),
+        .out_h_re(), .out_h_im()                // the decision's copy (gates: front, rx_top)
     );
-    /* verilator lint_off PINCONNECTEMPTY */
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(1'b0),
         .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),

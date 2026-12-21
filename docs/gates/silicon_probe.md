@@ -3950,3 +3950,75 @@ for the founder. Before it:
 
 If that needs an input register (one cycle of latency on detector A's path), it becomes a
 question to the founder.
+
+## 2026-12-21 · probe · `dc_block`'s copy for the decision's history memory: detector A's input path +0.76 / +0.84; the whole +0.11 and −0.37, the tracker now the limit
+
+**Why.** `tq1`'s only failing path (entry above, −0.00) was `dc_block`'s output → detector A's
+first product.
+- **Alone, detector A closes.** `da1_det_a` (main, alone, `front_blocks.sh`'s `det_a` with its
+  memory wrappers) ends at +0.32 ns. Its worst path is the threshold's comparison `th3` → `f5`.
+  The input → products path has +0.93.
+- **In `tq1` the path carried a hold cell.** A `dlygate4sd3` of 0.58 ns sat on the trunk that
+  `dc_block`'s `out_re[4]` shares with the decision's history memory. Hold repair put it there for
+  the macro's `A_DIN` (hold time 0.47 ns). Without it the path would have had about +0.5.
+- **The same appears in every seed-2 run.** Delay cells sit on 40 (`rq1`) and 58 (`tq1`) of the
+  60 worst `dc_block` → detector A paths. The seed-1 runs (`rq2`, `tq2`) have 1 of 60.
+
+**Change (RTL, behaviour unchanged).**
+- `dc_block` registers its output twice. `out_h_re`/`out_h_im` feed `rx_decide` only (its history
+  memory and the carries written with it); `out_re`/`out_im` feed detector A and the latch.
+- The copy is reset and `out_re` is not, so synthesis cannot merge them. `dd1`'s netlist has 26
+  copy flops beside the 13 of `out_re`.
+- The reset shows only while `out_valid` is low, when nothing is written.
+
+**Gates.**
+- G3 with 0 mismatches: `det`, `latch`, `search`, `decide`, `decide_t1`, `front`, `rx_top`,
+  `rx_top_n`.
+- The mutant feeding the copy `y_im` for `y_re` fails `decide` (941 mismatches), `front` (131) and
+  `rx_top` (304 584).
+
+**Runs.**
+- `dd1_rx_all` (seed argument 2) and `dd2_rx_all` (1), from `src-dd`, 16 threads each.
+- `rx_all.sh`'s defaults.
+- Kept as `asic-dd1_rx_all-keep` and `asic-dd2_rx_all-keep`.
+
+| Run | Placement | Clock tree | Global route | Final, setup | Hold, typical | Fast corner: setup / hold | `dc_block` → detector A | Placed area | Power |
+|---|---|---|---|---|---|---|---|---|---|
+| `tq1_rx_all` (before) | −2.44 | −0.75 | −0.46 | −0.00 | +0.19 | +1.72 / +0.12 | −0.00 | 9.18 mm² | 1.28 W |
+| `tq2_rx_all` (before) | −2.26 | −0.51 | −0.06 | +0.31 | +0.23 | +1.66 / +0.14 | +0.46 | 8.90 mm² | 1.10 W |
+| `dd1_rx_all` | −2.51 | −0.48 | −0.73 | **−0.37** (TNS −1.92) | +0.25 | +1.49 / +0.16 | **+0.76** | 9.18 mm² | 1.21 W |
+| `dd2_rx_all` | −2.70 | −0.44 | −0.06 | **+0.11** | +0.19 | +1.50 / +0.12 | **+0.84** | 9.17 mm² | 1.20 W |
+
+**Reading.**
+- **The change does what it was for.** `dc_block` → detector A gains 0.76 ns in the seed that
+  failed and 0.38 ns in the other. Delay cells on those 60 paths: 1 of 60 in both runs, as in the
+  seed-1 runs before.
+- **The whole still misses in one seed of two.** The limit has moved to the tracker:
+  - `dd1` fails on `rx_track`'s `mp` → `o_im`/`i_im` (−0.37 to −0.23).
+  - About 3.4 ns of that path is buffers (`buf_1` 1.9 ns, `buf_2` 1.05 ns), with no hold cells:
+    a long wire inside the tracker, not logic.
+  - `rq2` had the tracker's output at +0.24, and `dd1`'s global route already listed it.
+  - `dd2`'s limit is detector A's history → `s_re1` (+0.11).
+- 160 MHz on this whole is at the edge in either seed. The README's rule (0.5 ns alone, the whole
+  0.2 to 1.2 ns slower) is not met for the tracker.
+
+**The tracker alone** (`trk1_rx_track`, the tree of `dd1`, `blocks.sh`'s `rx_track` with its
+present file list, 4 threads; kept as `asic-trk1_rx_track-keep`): +0.65 ns. Its worst paths are
+the same `mp` → `i_re`, `i_im`, `o_im` (+0.65 to +0.82), so the README's 0.5 ns alone holds.
+
+**In the whole** the tracker's registers sit within about 0.5 mm of each other in both runs:
+- `mp` at x 3648–4169 µm, `o_im` at x 3572–3887 µm in `dd1`; nearly the same in `dd2`.
+- `mp`'s bits drive 8 to 21 loads in the netlist.
+
+`dd2` closes those paths and `dd1` misses them by 0.37 ns on about the same placement: the
+repair's choices of one run, not a structure.
+
+**Where this leaves 160 MHz.**
+- The whole has several paths whose margin alone is 0.3 to 0.65 ns: detector A's threshold
+  comparison (+0.32), its history → `s_re1`, and the tracker (+0.65).
+- In the whole each loses 0.2 to 1.2 ns, so any one of them can miss in a given seed.
+- Fixing them one at a time costs a probe of about 10 hours each, and is not converging.
+- The way forward is a question to the founder (Q30, 2026-12-21): keep chasing per path, add
+  pipeline stages (latency, the model's schedule), or harden the blocks as macros.
+- Placement regions are not an option in this flow: a test fence (an OpenDB region around the
+  tracker alone, `global_placement`) was ignored, and 7212 of 12 347 fenced cells landed outside.

@@ -57,10 +57,13 @@ module search_chain
         else        clr <= {clr[2:0], in_valid && in_clear};
     end
 
+    /* verilator lint_off PINCONNECTEMPTY */
     dc_block u_dc (
         .clk, .rst_n, .in_valid, .in_re, .in_im,
-        .out_valid(y_valid), .out_re(y_re), .out_im(y_im)
+        .out_valid(y_valid), .out_re(y_re), .out_im(y_im),
+        .out_h_re(), .out_h_im()                // the decision's copy (gates: front, rx_top)
     );
+    /* verilator lint_on PINCONNECTEMPTY */
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(clr[3]),
         .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
