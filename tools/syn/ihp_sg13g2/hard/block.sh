@@ -86,6 +86,9 @@ EOT
         { echo "export ADDITIONAL_LEFS =$lef"; echo "export ADDITIONAL_GDS =$gds"
           echo "export ADDITIONAL_TYP_LIBS =$typ"; echo "export ADDITIONAL_SLOW_LIBS =$slow"
           echo "export ADDITIONAL_FAST_LIBS =$fast"; } >> "$tp/$m/config.mk"
+        # The SRAMs' supply straps come in pieces of 21 um: a 40 um pitch misses some (ms1).
+        sed -i '/-layer {Metal5}/s/-pitch {40.0} -offset {10.0}/-pitch {20.0} -offset {5.0}/' "$tp/$m/pdn.tcl"
+        grep -q 'pitch {20.0}' "$tp/$m/pdn.tcl" || die "the Metal5 pitch was not changed"
         cat "$D/block_pdn_sram.tcl" >> "$tp/$m/pdn.tcl"
     fi
     [ -z "${OUT_LOAD:-}" ] || echo "set_load $OUT_LOAD [all_outputs]" >> "$tp/$m/constraint.sdc"
@@ -98,7 +101,14 @@ abstract)
         "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; cd /OpenROAD-flow-scripts/flow; \
          make DESIGN_CONFIG=/work/$m/config.mk WORK_HOME=/work/$m/run generate_abstract" \
         > "$d/abstract.log" 2>&1 || die "generate_abstract failed, see $d/abstract.log"
-    res=$d/$m/run/results/ihp-sg13g2/$m/base; mkdir -p "$d/views"
+    res=$d/$m/run/results/ihp-sg13g2/$m/base
+    # No views of a block with a supply pin that the grid does not reach.
+    printf 'read_db /r/6_final.odb\nforeach n {VDD VSS} { check_power_grid -net $n }\nputs "GRID OK"\nexit\n' > "$d/grid.tcl"
+    docker run --rm -v "$res":/r:ro -v "$d/grid.tcl":/grid.tcl:ro openroad/orfs:latest \
+        /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /grid.tcl > "$d/grid.log" 2>&1 || true
+    grep -q "GRID OK" "$d/grid.log" && ! grep -q "PSM-0038\|PSM-0039\|PSM-0069" "$d/grid.log" ||
+        die "the power grid does not reach every supply pin, see $d/grid.log"
+    mkdir -p "$d/views"
     cp "$res/$m.lef" "$res/6_final.gds" "$d/views/"
     for c in typ slow fast; do [ -f "$res/${m}_$c.lib" ] && cp "$res/${m}_$c.lib" "$d/views/"; done
     [ -f "$res/$m.lib" ] && cp "$res/$m.lib" "$d/views/"
