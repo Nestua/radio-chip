@@ -4248,7 +4248,8 @@ too low by those blocks' current: neither compares with `tq1` and `tq2`.
 ## 2026-12-22 · R0-08d · Clock gates in the whole receiver
 
 *In progress: `mg1_rx_all` and `mg2_rx_all` (seeds 1 and 2) are in the flow.* What the gates do and what they
-save in the front and in the Viterbi decoder: `rx_front.md` and `viterbi.md` of this date. `clock_gate/synth.sh`,
+save in the front and in the Viterbi decoder: `rx_front.md` and `viterbi.md` of this date. It is a trial in the
+probe; how the chip gates its clock is open (Q33). `clock_gate/synth.sh`,
 groups of at least 8 flip-flops, no RTL change, `mk7`'s set-up (above):
 
 | Netlist | Clock gates | Synthesised area, before → after |
@@ -4258,13 +4259,14 @@ groups of at least 8 flip-flops, no RTL change, `mk7`'s set-up (above):
 | Tracker | 30 | 0.275 → 0.251 mm² |
 | Symbol block | 15 | 0.806 → 0.797 mm² (not used: 1 %) |
 
-**The gated netlists against the golden vectors,** no delays; each is refused with its gates held open:
+**The gated netlists against the golden vectors,** no delays (`clock_gate/g3.sh`). With one
+netlist's gates held open the test must fail, which shows that it sees some of them, not each:
 
-| Netlist | Test | Result |
-|---|---|---|
-| The whole with the four netlists above (`clock_gate/g3_whole.sh`) | `tb_rx_top.cpp`, `rx_top.txt` | 21 runs, 85 976 samples, 2 498 events, 0 mismatches |
-| Viterbi decoder | `tb_viterbi.cpp`, `viterbi.txt` | 147 blocks, 44 837 bits, 0 mismatches |
-| Tracker (one transmitter) | `tb_rx_track.cpp`, `rx_track.txt` | 20 923 symbols, 0 mismatches |
+| Netlist | `g3.sh` | Result | Gates held open |
+|---|---|---|---|
+| The whole with the four netlists above | `rx_top` | 21 runs, 85 976 samples, 2 498 events, 0 mismatches | one netlist at a time: 408 142 (the whole), 401 966 (Viterbi), 9 010 (tracker), 382 652 (symbol block) mismatches |
+| Viterbi decoder | `viterbi` | 147 blocks, 44 837 bits, 0 mismatches | 16 384 mismatches |
+| Tracker (one transmitter) | `rx_track` | 20 923 symbols, 0 mismatches | stopped by an assertion of `div_serial.sv` |
 
 The test of the whole had the gated symbol block; `mg1` and `mg2` place the ungated one, `ms3`.
 
@@ -4274,6 +4276,11 @@ The test of the whole had the gated symbol block; `mg1` and `mg2` place the unga
 |---|---|---|---|
 | `mv2_viterbi` → `mv3`, gated | +0.39 → +0.13 | +0.29 → +0.22 | 0.946 → 0.836 mm² |
 | `mt3_rx_track_n` → `mt4`, gated | +0.27 → +0.15 | +0.29 → +0.28 | 0.283 → 0.267 mm² |
+
+Commands (RTL of a1f90d2; the blocks' trees are older, with the same files for these blocks): `clock_gate/synth.sh
+<run> <top> 8 <out>` on `mk7_rx_all`, `mv2_viterbi`, `mt3_rx_track_n` and
+`ms3_rx_symbol_n`; each block's own set-up again with `SYNTH_NETLIST_FILES=/work/gated.v`, then `hard/block.sh
+abstract`; `mg1` is `mk7`'s set-up with the two new views and the whole's `gated.v`, `mg2` the same with seed 2.
 
 ## 2026-12-22 · R0-08d · The CORDIC's input stage without its two negations (0.71 ns)
 

@@ -6,7 +6,7 @@
 # macros) is that of asic-<run>. Writes to <out directory>:
 #   gated.v       the netlist; place and route it with SYNTH_NETLIST_FILES=/work/gated.v
 #   gated_sim.v   the same with functional models of the cells, for a block's own G3 gate
-#                 (g3_front.sh), which it must pass before the first is used.
+#                 (g3.sh), which it must pass before the first is used.
 # Needs docker with openroad/orfs. docs/gates/rx_front.md, 2026-12-22.
 set -euo pipefail
 [ $# -eq 4 ] || { echo "usage: synth.sh <run> <top> <least flip-flops> <out directory>" >&2; exit 1; }
