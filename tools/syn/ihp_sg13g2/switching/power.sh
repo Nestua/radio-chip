@@ -5,14 +5,16 @@
 # (<script> <mode> <file>, format in esim.cpp). <results directory> holds 6_final.{odb,sdc,spef};
 # MACROS=<directory> has the Liberty views of the block's SRAMs. Needs docker with openroad/orfs,
 # g++ and python3. Prints the flow's default activity first, as a control. Work files stay in
-# ./power-<top>. docs/gates/viterbi.md and rx_front.md, 2026-12-22.
+# ./power-<top>. At least one mode must expect an output. docs/gates/viterbi.md and rx_front.md, 2026-12-22.
 set -euo pipefail
 [ $# -ge 4 ] || { echo "usage: power.sh <results directory> <top> <stimulus script> <mode>..." >&2; exit 1; }
 r=$(cd "$1" && pwd); top=$2; stim=$(cd "$(dirname "$3")" && pwd)/$(basename "$3"); here=$(cd "$(dirname "$0")" && pwd); shift 3
+m=; [ -z "${MACROS:-}" ] || m=$(cd "$MACROS" && pwd)
 for e in odb sdc spef; do [ -s "$r/6_final.$e" ] || { echo "no 6_final.$e in $r" >&2; exit 1; }; done
 mkdir "power-$top" || exit 1; w=$PWD/power-$top; cd "$w"
-m=${MACROS:-$w}; libs=()
-if [ -n "${MACROS:-}" ]; then for f in "$m"/*_typ_1p20V_25C.lib; do [ -s "$f" ] || { echo "no Liberty views in $m" >&2; exit 1; }; libs+=("/m/$(basename "$f")"); done; fi
+libs=()
+if [ -n "$m" ]; then for f in "$m"/*_typ_1p20V_25C.lib; do [ -s "$f" ] || { echo "no Liberty views in $m" >&2; exit 1; }; libs+=("/m/$(basename "$f")"); done; fi
+m=${m:-$w}
 lib=/OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2/lib/sg13g2_stdcell_typ_1p20V_25C.lib
 load=$(for f in $lib ${libs[@]+"${libs[@]}"}; do echo "read_liberty $f"; done
   printf 'read_db /r/6_final.odb\nread_sdc /r/6_final.sdc\nread_spef /r/6_final.spef')
@@ -27,6 +29,8 @@ p=()
 for k in "$@"; do ( python3 -I "$stim" "$k" "$k.stim" && ./esim gates.txt "$k.stim" "$k.saif" > "$k.log" 2>&1 ) & p+=($!); done
 bad=0; for k in "${p[@]}"; do wait "$k" || bad=1; done
 for k in "$@"; do sed "s/^/$k: /" "$k.log"; done
+# A netlist that never answers passes the modes that expect nothing.
+grep -hE "checked \([1-9][0-9]* ones\)" "${@/%/.log}" > /dev/null || { echo "power.sh: no mode expects an output" >&2; exit 1; }
 [ $bad = 0 ] || { echo "power.sh: a simulation failed or gave wrong outputs" >&2; exit 1; }
 { echo "$load"; echo 'puts "== the flow'"'"'s default activity"'; echo report_power
   for k in "$@"; do echo "read_saif -scope dut /t/$k.saif"; echo "puts \"== $k\""; echo report_activity_annotation; echo report_power; done
