@@ -9,7 +9,8 @@
 //!        `rxlink search [frames per point]`: the closed loop with detector A's search summed
 //! over the chains (Q26), see [`search`]; `rxlink ceiling [frames per point]`: the same frames
 //! behind a perfect front, see [`ceiling`]; `rxlink masters [frames per point]`: with the strongest
-//! chain as the master, `rxlink event [frames per point]`: chosen by the front, see [`masters`].
+//! chain as the master, `rxlink event [frames per point]`: chosen by the front, see [`masters`];
+//! `rxlink noise [million samples]`: their false alarms, see [`noise`].
 //!
 //! `S bits`: the tracker's constants over T > 1 with the pair sums cut to that many bits
 //! (`FixedOfdmConfig::link_s_bits`, R0-17 gate 3b's G2); absent, not cut. `float`: every
@@ -369,6 +370,69 @@ fn genie(s: &Scene) -> bool {
     decode_ppdu_link(&zs, &FOUR, fft_start, &cfg, &fx, tracking).is_ok_and(|d| d.psdu == s.psdu)
 }
 
+/// False alarms of the integer front on noise alone: `million` M samples of ±8.3 MHz noise on
+/// four chains at −30 dBFS, each of [`SEARCHES`] with
+/// the master chosen from the chains it sums, its events and its acquisitions. The budget of detector A is 2.5·10⁻⁸ events
+/// a sample (1 a second with a margin of 2); the rows with B add B's.
+fn noise(million: usize) -> ExitCode {
+    const BLOCK: usize = 1_000_000;
+    const SKIP: usize = 400;
+    let h = channel_filter();
+    let blocks = million.max(1);
+    let fronts: Vec<FixedRxConfig> = (0..SEARCHES.len())
+        .map(|i| {
+            let fx = front_of(i);
+            FixedRxConfig {
+                master_chains: fx.search_chains,
+                ..fx
+            }
+        })
+        .collect();
+    let n = threads();
+    let r = par(|t| {
+        let mut c = [[0usize; 2]; SEARCHES.len()];
+        for b in (t..blocks).step_by(n) {
+            let mut rng = Rng::new(mix(0x0173_0000, b as u64));
+            let sigma = f64::from(ADC_FULL_SCALE) * 10f64.powf(-30.0 / 20.0) / 2f64.sqrt();
+            let adc: Vec<Vec<(i16, i16)>> = (0..4)
+                .map(|_| {
+                    let w: Vec<C> = (0..BLOCK)
+                        .map(|_| (rng.gaussian(), rng.gaussian()))
+                        .collect();
+                    let y = filtered(&w, &h);
+                    // The filter takes a part of the noise: back to −30 dBFS.
+                    let k = sigma * (2.0 / mean_power(&y)).sqrt();
+                    to_adc(&y, k)
+                })
+                .collect();
+            for (c, fx) in c.iter_mut().zip(&fronts) {
+                let mut front = RxFrontFixed::new(RxConfig::new(FS), *fx);
+                for k in 0..BLOCK {
+                    let rest = [adc[1][k], adc[2][k], adc[3][k]];
+                    let (a, t) = front.push_link_traced(adc[0][k], &rest);
+                    if k >= SKIP {
+                        c[0] += usize::from(t.event);
+                        c[1] += usize::from(a.is_some());
+                    }
+                }
+            }
+        }
+        c
+    });
+    let samples = (blocks * (BLOCK - SKIP)) as f64;
+    println!("# rxlink noise: events and acquisitions on {samples:.3e} samples of ±8.3 MHz noise at −30 dBFS; the budget of A gives {:.0} events", samples * 2.5e-8);
+    for (i, (name, ..)) in SEARCHES.iter().enumerate() {
+        let sum = |k: usize| r.iter().map(|c| c[i][k]).sum::<usize>();
+        println!(
+            "  {name:>5}: {} events ({:.2e} a sample), {} acquisitions",
+            sum(0),
+            sum(0) as f64 / samples,
+            sum(1)
+        );
+    }
+    ExitCode::SUCCESS
+}
+
 /// The ceiling of [`search`]: its frames decoded behind a perfect front ([`genie`]).
 fn ceiling(frames: usize) -> ExitCode {
     println!("# rxlink ceiling: rxlink search's frames, {frames} a point, the window and the carrier offset known");
@@ -618,6 +682,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("event") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
         return masters(n.unwrap_or(400), true);
+    }
+    if std::env::args().nth(1).as_deref() == Some("noise") {
+        let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
+        return noise(n.unwrap_or(8));
     }
     if std::env::args().nth(1).as_deref() == Some("ceiling") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
