@@ -7745,3 +7745,52 @@ How far to trust it:
 
 Command, on the build server: `MACROS=<the SRAMs' views> switching/power.sh <fb3's results> rx_front
 switching/front_stim.py packets noise off`.
+
+## 2026-12-22 · R0-08d · Clock gates and a smaller clock tree in the front
+
+*In progress: `fg1` and `fg2` are in routing; their finals and routed power go here.*
+
+**What changed.** Nothing in the RTL. The entry above found four fifths of the flip-flops behind an
+enable built as a multiplexer. Yosys (`clockgate`) now gives every group of at least 8 flip-flops with
+one enable the library's clock gate, `sg13g2_lgcp_1`, before the flip-flops are mapped
+(`clock_gate/synth.sh`): 217 gates, about 17 000 multiplexers fewer, and the synthesised area goes
+from 5.92 to 5.18 mm² (−12.5 %).
+
+**The gated netlist against the golden model** (`clock_gate/g3_front.sh`, no delays): the front's own G3 gate.
+
+| Clocks a sample | Samples | Acquisitions | Resets in flight | Mismatches |
+|---|---|---|---|---|
+| 8 | 248 010 | 164 | 36 | 0 |
+| 11 | 248 010 | 164 | 36 | 0 |
+| 16 | 248 010 | 164 | 36 | 0 |
+
+With the clock gates held open the same test is refused, so it does look at them.
+
+**Power** from recorded activity (`switching/power.sh`, typical corner, 160 MHz, 0 wrong outputs):
+
+| W | Clock tree options | Packets | Noise | No samples | Wires |
+|---|---|---|---|---|---|
+| `fb3` | without `-sink_clustering_levels 1` | 0.609 | 0.607 | 0.527 | routed |
+| `fb7` | with it | 0.475 | 0.472 | 0.393 | routed |
+| `fg1`, clock gates | with it | 0.213 | 0.210 | 0.122 | estimated, after the clock tree |
+
+- With packets the smaller tree accounts for 0.134 W of the saving (tree 0.302 → 0.168 W) and the clock gates
+  for about 0.26: flip-flops 0.242 → 0.078, tree 0.168 → 0.074. The second step compares routed
+  wires with estimated ones until `fg1` is routed.
+- The runs also differ in slew and load margins and in SRAM places, so the split is not exact.
+
+**Two runs that are not usable: `fb6` and `fb7`** (no clock gates, the smaller tree, 20 % slew and load
+margin, seeds 1 and 2). Final, typical corner unless named:
+
+| Run | Setup | Hold | Hold, fast corner | Routing violations | Over the slew / load limit |
+|---|---|---|---|---|---|
+| `fb3` | +0.21 | +0.16 | | 0 | 8 / 9 pins |
+| `fb6` | +0.14 | **−0.29** | −0.55 | **12** | 20 / 0 pins |
+| `fb7` | +0.45 | **−0.24** | | **10** | 24 / 3 pins |
+
+- `fb6`'s worst hold path ends at an address pin of a detector SRAM: the library asks for 1.27 ns of
+  hold there, and the SRAM's clock came 0.27 ns after the flip-flop's.
+- `fb6`'s routing violations are on Metal4 at the pin edge of `u_decide`'s history SRAM. In both runs
+  the flow's macro placer put that SRAM and a detector SRAM pins to pins, 80 µm apart; in `fb3` and
+  `fg1` it did not. That is the likely cause of the violations, not shown by a run that changes only it.
+- The 20 % margin did not cure the slew violations.
