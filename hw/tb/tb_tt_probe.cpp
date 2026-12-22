@@ -269,8 +269,8 @@ int main(int argc, char** argv) {
         long cyc = 0;
         const auto step = [&](uint8_t ui, uint8_t uio) {
 #ifdef TT_RING_SIM
-            dut.rootp->tt_probe__DOT__u_ring1__DOT__drive = (cyc / 4) & 1;
-            dut.rootp->tt_probe__DOT__u_ring2__DOT__drive = (cyc / 7) & 1;
+            dut.rootp->tt_um_nestua_radio_probe__DOT__u_probe__DOT__u_ring1__DOT__drive = (cyc / 4) & 1;
+            dut.rootp->tt_um_nestua_radio_probe__DOT__u_probe__DOT__u_ring2__DOT__drive = (cyc / 7) & 1;
 #endif
             dut.ui_in = ui;
             dut.uio_in = uio;

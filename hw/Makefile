@@ -45,7 +45,7 @@ TOP_det_b     := det_b_chain
 TOP_narrow    := narrow_bank
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
-TOP_tt_probe  := tt_probe
+TOP_tt_probe  := tt_um_nestua_radio_probe
 TOP_viterbi   := viterbi
 TOP_fft64     := fft64
 TOP_rx_channel := channel_chain
@@ -93,8 +93,8 @@ SRC_conv_encoder := rtl/conv_encoder.sv
 TT_BLOCKS     := $(GEN_RTL) rtl/round_sat.sv rtl/scrambler.sv rtl/conv_encoder.sv rtl/cordic_iter.sv
 # Lint and the flow read the rings as built (PDK cells: lint through the stand-ins); the
 # simulation reads a model whose divided output the testbench drives (ADR 0014 decision 6).
-SRC_tt_probe  := $(TT_BLOCKS) asic/tt/sim/sg13g2_cells_lint.sv asic/tt/ring_osc.sv asic/tt/ring_meter.sv asic/tt/tt_probe.sv
-SIM_tt_probe  := $(TT_BLOCKS) asic/tt/sim/ring_osc_sim.sv asic/tt/ring_meter.sv asic/tt/tt_probe.sv
+SRC_tt_probe  := $(TT_BLOCKS) asic/tt/sim/sg13g2_cells_lint.sv asic/tt/ring_osc.sv asic/tt/ring_meter.sv asic/tt/tt_probe.sv asic/tt/tt_um_nestua_radio_probe.sv
+SIM_tt_probe  := $(TT_BLOCKS) asic/tt/sim/ring_osc_sim.sv asic/tt/ring_meter.sv asic/tt/tt_probe.sv asic/tt/tt_um_nestua_radio_probe.sv
 SRC_viterbi   := rtl/viterbi.sv
 SRC_fft64     := $(GEN_FFT) $(ALONE) rtl/fft64.sv
 SRC_rx_channel := $(GEN_CHAN) rtl/lib/ram_1w1r.sv rtl/div_serial.sv $(ALONE) rtl/rx_chan_slice.sv rtl/rx_channel_n.sv rtl/rx_channel.sv tb/channel_chain.sv
@@ -149,6 +149,7 @@ all: lint $(BLOCKS)
 
 lint:
 	$(foreach b,$(BLOCKS) $(LINT_ONLY),$(VERILATOR) --lint-only -Wall lint.vlt --top-module $(TOP_$(b)) $(SRC_$(b)) &&) true
+	$(VERILATOR) --lint-only -Wall lint.vlt -DTT_SG13CMOS5L --top-module $(TOP_tt_probe) $(SRC_tt_probe)
 
 vectors:
 	cd .. && for b in $(VEC_BLOCKS) $(VEC_ONLY); do $(RVEC) $$b > hw/vectors/$$b.txt || exit 1; done
@@ -213,10 +214,12 @@ conv_encoder: vectors/conv_encoder.txt
 	./obj_dir/conv_encoder/sim_conv_encoder vectors/conv_encoder.txt
 
 # The Tiny Tapeout harness (asic/tt/tt_probe.sv, R0-14 (a)): both blocks' vectors through the
-# tile's pins only, as R0-14 (c) will drive a returned chip; two cycles pin to pin.
+# tile's pins only, as R0-14 (c) will drive a returned chip; two cycles pin to pin. The top is
+# the submission's (R0-14 (b)), so its pin map is in the gate.
 tt_probe: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt vectors/round_sat.txt
+	../tools/tt_submission.sh --check
 	rm -rf obj_dir/tt_probe && mkdir -p obj_dir/tt_probe
-	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/tt_probe --top-module tt_probe \
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/tt_probe --prefix Vtt_probe --top-module tt_um_nestua_radio_probe \
 		-CFLAGS -DTT_RING_SIM $(SIM_tt_probe) tb/tb_tt_probe.cpp -o sim_tt_probe
 	./obj_dir/tt_probe/sim_tt_probe vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt \
 		vectors/round_sat.txt

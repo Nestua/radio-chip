@@ -4022,3 +4022,70 @@ repair's choices of one run, not a structure.
   pipeline stages (latency, the model's schedule), or harden the blocks as macros.
 - Placement regions are not an option in this flow: a test fence (an OpenDB region around the
   tracker alone, `global_placement`) was ignored, and 7212 of 12 347 fenced cells landed outside.
+
+## 2026-12-22 · R0-14 (b): the Tiny Tapeout submission package (prepared, not submitted)
+
+**Status.** A risk point (fab): nothing is submitted, and no submission repository exists. The
+founder decided on 2026-12-21 (Q29) to prepare it. Submitting needs an explicit go for a named
+shuttle and its cost.
+
+**Finding: the open IHP shuttle is on another process variant.** Read on 2026-12-22 from Tiny
+Tapeout's public repositories:
+
+| Shuttle | PDK (its `config.yaml`) | Closes |
+|---|---|---|
+| TTIHP26b | `ihp-sg13g2` | 2026-09-21, closed |
+| TTIHP27a | `ihp-sg13cmos5l` | 2027-03-08 |
+
+Tiny Tapeout's chips page lists no later IHP shuttle. Every result of this probe so far is on
+SG13G2.
+- **The standard cells' timing is the same.** The liberty files of the two libraries are equal,
+  apart from the library's name, at the three corners used here (typ 1.20 V 25 °C, fast 1.32 V
+  −40 °C, slow 1.08 V 125 °C; IHP-Open-PDK's default branch). So the rings on TTIHP27a test the
+  same cell models that R5 would use.
+- **The metal is not.** The technology LEF has five routing layers (Metal1 to Metal4, TopMetal1)
+  against seven, and the shuttle's tools let a tile route on fewer: up to Metal4 (four layers)
+  on SG13CMOS5L, up to TopMetal1 (six) on SG13G2. Wires and the routed result differ, so tt4's figures (area, slack, the rings'
+  363/188 MHz with wires) do not carry over and need a run on that PDK.
+
+**The package.**
+- **Top:** `hw/asic/tt/tt_um_nestua_radio_probe.sv`, the shuttle's name and ports around
+  `tt_probe`. `make -C hw tt_probe` now drives the vectors through it.
+- **Rings:** `ring_osc.sv` takes SG13CMOS5L's cell names with `TT_SG13CMOS5L` defined. Lint
+  reads both.
+- **`hw/asic/tt/submission/`:** `info.yaml` (24 pins, 10 MHz, 2x2 tiles) and the datasheet page.
+  2x2 is 0.132 mm² of die for tt4's 0.056 mm² of cells, 43 %; 3x1 would be 57 %.
+- **`tools/tt_submission.sh`:** puts the tree together on a checkout of the shuttle's template,
+  for either PDK. No template file is kept here. It adds `USE_SLANG` (the package imports) and
+  the cell define to the shuttle's configuration. `--check` tests the package alone and runs
+  first in `make -C hw tt_probe`.
+
+**Evidence** (this branch on 7d03dd9):
+- `make -C hw tt_probe`: 0 mismatches through the new top (692 282 bits, 7 ring counts).
+- `make -C hw lint` is clean with both cell sets.
+- Both trees were assembled from `ttihp-verilog-template` at 3b87b05; their `config.json` parses.
+
+| Mutant | Result |
+|---|---|
+| wrapper: `ui_in[2]` and `[3]` swapped | 85 348 mismatches |
+| wrapper: `ena` tied high | 1 mismatch |
+| wrapper: `uio_in` rotated | 70 022 mismatches |
+| wrapper: `uo_out[0]` and `[1]` swapped | 56 984 mismatches |
+| `info.yaml`: another top; the top not the first source; a source missing; a pin missing; size 2x3; a clock that is no integer | each refused by `--check` |
+
+**Not shown yet:**
+- **The shuttle's own flow and precheck.** LibreLane has not run on this design: the results
+  above are from ORFS on SG13G2. What to look at there: the rings' loops kept as instanced
+  (`ring_period.sh`'s check) and no buffer inside them.
+- **The netlist on the shuttle's side has no gate.** The template's cocotb test and netlist job
+  are left out, and `make -C hw tt_probe_gl` reads ORFS's netlist of `tt_probe`, not LibreLane's
+  flattened one of the new top. It has to be extended before a submission.
+- **The price.** Tiny Tapeout gives it only in its calculator, which I could not read.
+
+**The pre-PR review found two errors that would have stopped the shuttle's workflow**, both by
+running its tools (tt-support-tools, Yosys 0.72's slang) on the assembled tree. Both are fixed,
+and the reviewer's trial of the same two fixes passed:
+- The shuttle's port check reads the sources with plain Yosys, first file first, and stopped at
+  `cordic_iter.sv`'s package import. The top is now the first source, and `--check` requires it.
+- `tt_probe.sv` used `m_busy` above its declaration. ORFS's slang took it in tt4; stock slang
+  does not. The declaration moved up; the logic is unchanged.
