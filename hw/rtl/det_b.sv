@@ -2,7 +2,7 @@
 // filter for the TDMA slot's search. m(n) = Σ_{i<16} conj(q_i)·x(n−15+i), q the STF's period
 // in 3 bits a component (b_tap_re/b_tap_im of the package, DETECTOR_B_TAPS, ‖q‖² =
 // B_TAP_ENERGY); num(n) = Σ_{p<MATCHED_PERIODS} |m(n−16p)|²; E(n) the energy of the 64 samples
-// ending at n (those before the first taken as 0); fire when
+// ending at n (those before the first taken as 0), detector A's S(n); fire when
 // 2^THETA_B_BITS·num ≥ theta_b·B_TAP_ENERGY·E, exact, on a full window (n ≥ 63) with E > 0.
 // `theta_b` (THETA_B_BITS bits, θ_B = theta_b/2^THETA_B_BITS ≤ 1) is a register the MAC
 // writes (reset value THETA_B_NUM at the top); it is registered here and applies to every
@@ -13,20 +13,23 @@
 //
 // The taps are constants: each conj(q_i)·x is a product by a constant (shifts and at most one
 // add, exempt under ADR 0011), and the sixteen of a component are two sums of eight
-// (lib/sum_alone.sv), added in stage 2. No multipliers but the two squares of m and the two
-// of the energy's terms.
+// (lib/sum_alone.sv), added in stage 2. No multipliers but the two squares of m.
+//
+// The samples and the energy are detector A's (Q25: one history, one energy sum): w_re/w_im[k]
+// = x(n−k), combinational with in_valid, and s_sum = S(n) = E(n), registered by det_a in its
+// stage 2, the cycle m is in here. Both blocks take the same in_valid and the same reset.
 //
 // Widths at D = DET_BITS (components in [−2^(D−1), 2^(D−1)), −2^(D−1) included): a tap term
 // is at most 3·2^(D−1) in magnitude (D + 2 bits signed, |q_re| + |q_im| ≤ 3 a tap); the taps' L1 norm is 20 a half and 40 in all, so a
 // half-sum is below 2^(D+4) and m below 2^(D+5) a component (M_W = D + 6 signed); |m|² <
-// 2·1600·2^(2D−2) < 2^(2D+10), num < 2^(2D+12); E ≤ 64·2·2^(2D−2) = 2^(2D+5), reached by 64
-// samples at −2^(D−1) on both axes (E_W = 2D + 6 unsigned); B_TAP_ENERGY·E < 2^(2D+12). Both
+// 2·1600·2^(2D−2) < 2^(2D+10), num < 2^(2D+12); E < 2^(2D+5) with components in
+// ±(2^(D−1) − 1), det_a's contract (E_W = 2D + 5 unsigned); B_TAP_ENERGY·E < 2^(2D+12). Both
 // sides of the compare fit CMP_W = 2D + 13 + THETA_B_BITS bits.
 //
 // Stream: one sample per in_valid, never stalls. Pipeline: the tap terms and their half-sums
-// with the energy's terms (stage 1), m and E (2), the squares of m and B_TAP_ENERGY·E (3),
+// (stage 1), m, with E beside it in det_a (2), the squares of m and B_TAP_ENERGY·E (3),
 // |m|² into a 48-deep history and num (4), the compare (5). Counted from the edge that takes
-// the sample: m_valid 1 edge after it, s_valid (num, E) 3, out_valid (fire, event) 4. The history of samples and of |m|² has no reset: a
+// the sample: m_valid 1 edge after it, s_valid (num, E) 3, out_valid (fire, event) 4. The history of |m|² has no reset: a
 // saturating sample counter decides what of it is used, as in the model.
 
 `default_nettype none
@@ -37,8 +40,9 @@ module det_b
     input  wire logic                       clk,
     input  wire logic                       rst_n,     // synchronous, active low
     input  wire logic                       in_valid,
-    input  wire logic signed [Y_BITS-1:0]   in_re,
-    input  wire logic signed [Y_BITS-1:0]   in_im,
+    input  wire logic [STF_PERIOD-1:0][DET_BITS-1:0] w_re, // det_a's x(n), x(n−1) … x(n−15)
+    input  wire logic [STF_PERIOD-1:0][DET_BITS-1:0] w_im,
+    input  wire logic [2*DET_BITS+4:0]      s_sum,     // det_a's S(n), with m_valid
     input  wire logic                       search_en, // with the sample (in_valid)
     input  wire logic [THETA_B_BITS-1:0]    theta_b,   // θ_B = theta_b/2^THETA_B_BITS, quasi-static
     output logic                            m_valid,
@@ -46,7 +50,7 @@ module det_b
     output logic signed [DET_BITS+5:0]      m_im,
     output logic                            s_valid,
     output logic [2*DET_BITS+11:0]          num,       // NUM_W = 2D + 12
-    output logic [2*DET_BITS+5:0]           e,         // E_W = 2D + 6
+    output logic [2*DET_BITS+4:0]           e,         // E_W = 2D + 5
     output logic                            out_valid,
     output logic                            fire,
     output logic                            event_o
@@ -57,11 +61,10 @@ module det_b
     localparam int TW     = D + 2;                     // a tap term
     localparam int HW     = D + 5;                     // a half-sum of eight
     localparam int M_W    = D + 6;
-    localparam int PR_W   = 2 * D;                     // |x|² ≤ 2^(2D−1)
     localparam int SQ_W   = 2 * D + 9;                 // a square of m
     localparam int M2_W   = 2 * D + 10;
     localparam int NUM_W  = 2 * D + 12;
-    localparam int E_W    = 2 * D + 6;
+    localparam int E_W    = 2 * D + 5;
     localparam int K_W    = 2 * D + 12;                // B_TAP_ENERGY·E
     localparam int CMP_W  = 2 * D + 13 + THETA_B_BITS;
     localparam int DL     = LAG * (MATCHED_PERIODS - 1); // |m|² of the 48 samples before
@@ -87,53 +90,27 @@ module det_b
         $error("det_b: a half of the taps above 20 in L1 overflows the widths");
     end
 
-    // ---- D-bit samples (the model's narrow(y, Y_BITS, D))
-    logic signed [D-1:0] x_re, x_im;
-    if (D == Y_BITS) begin : g_full
-        assign x_re = in_re;
-        assign x_im = in_im;
-    end else begin : g_narrow
-        round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - D), .OUT_W(D)) u_re (.in(in_re), .out(x_re));
-        round_sat #(.IN_W(Y_BITS), .SHIFT(Y_BITS - D), .OUT_W(D)) u_im (.in(in_im), .out(x_im));
-    end
-
-    // ---- history x(n−1) … x(n−64) and the sample counter (saturating at 64)
-    logic signed [D-1:0] h_re [0:WIN-1];
-    logic signed [D-1:0] h_im [0:WIN-1];
-    logic [$clog2(WIN+1)-1:0] n;
+    // ---- the sample counter (saturating at 63: a full window)
+    logic [$clog2(WIN)-1:0] n;
     always_ff @(posedge clk) begin
-        if (in_valid) begin
-            h_re[0] <= x_re;
-            h_im[0] <= x_im;
-            for (int i = 1; i < WIN; i++) begin
-                h_re[i] <= h_re[i-1];
-                h_im[i] <= h_im[i-1];
-            end
-        end
-        if (!rst_n)                        n <= '0;
-        else if (in_valid && int'(n) < WIN) n <= n + 1'b1;
+        if (!rst_n)                             n <= '0;
+        else if (in_valid && int'(n) < WIN - 1) n <= n + 1'b1;
     end
 
     // ---- stage 1: conj(q_i)·x(n−15+i) and the two half-sums a component
-    // w_i = x(n−15+i): w_15 is the sample in, w_i = h(14 − i) before it.
-    logic signed [D-1:0]  w_re [LAG];
-    logic signed [D-1:0]  w_im [LAG];
+    // Tap i takes x(n−15+i) = w[15 − i].
     logic [LAG-1:0][HW-1:0] t_re, t_im;               // the terms, sign-extended to HW
     for (genvar i = 0; i < LAG; i++) begin : g_tap
         localparam int QR = b_tap_re(i);
         localparam int QI = b_tap_im(i);
         logic signed [TW-1:0] tr, ti;
-        if (i == LAG - 1) begin : g_in
-            assign w_re[i] = x_re;
-            assign w_im[i] = x_im;
-        end else begin : g_hist
-            assign w_re[i] = h_re[LAG-2-i];
-            assign w_im[i] = h_im[LAG-2-i];
-        end
+        logic signed [D-1:0]  xr, xi;
+        assign xr = signed'(w_re[LAG-1-i]);
+        assign xi = signed'(w_im[LAG-1-i]);
         // Products by constants of 2 bits (and one add where both parts of q are set):
         // conj(q)·w = (QR·w_re + QI·w_im) + j(QR·w_im − QI·w_re).
-        assign tr = TW'(QR) * TW'(w_re[i]) + TW'(QI) * TW'(w_im[i]);
-        assign ti = TW'(QR) * TW'(w_im[i]) - TW'(QI) * TW'(w_re[i]);
+        assign tr = TW'(QR) * TW'(xr) + TW'(QI) * TW'(xi);
+        assign ti = TW'(QR) * TW'(xi) - TW'(QI) * TW'(xr);
         assign t_re[i] = HW'(tr);
         assign t_im[i] = HW'(ti);
     end
@@ -143,54 +120,30 @@ module det_b
     sum_alone #(.W(HW), .NA(LAG/2), .NB(0)) u_lo_im (.a(t_im[LAG/2-1:0]),   .b('0), .y(lo_im_n));
     sum_alone #(.W(HW), .NA(LAG/2), .NB(0)) u_hi_im (.a(t_im[LAG-1:LAG/2]), .b('0), .y(hi_im_n));
 
-    // The energy's terms: |x(n)|² in, |x(n−64)|² out.
-    logic signed [D-1:0]   o_re, o_im;
-    assign o_re = h_re[WIN-1];
-    assign o_im = h_im[WIN-1];
-    logic signed [2*D-1:0] m_xr_xr, m_xi_xi, m_or_or, m_oi_oi;
-    smul_alone #(.AW(D), .BW(D)) u_m_xr_xr (.a(x_re), .b(x_re), .y(m_xr_xr));
-    smul_alone #(.AW(D), .BW(D)) u_m_xi_xi (.a(x_im), .b(x_im), .y(m_xi_xi));
-    smul_alone #(.AW(D), .BW(D)) u_m_or_or (.a(o_re), .b(o_re), .y(m_or_or));
-    smul_alone #(.AW(D), .BW(D)) u_m_oi_oi (.a(o_im), .b(o_im), .y(m_oi_oi));
-    logic [PR_W-1:0] an1_n, so1_n;
-    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_an1
-        (.a({PR_W'(m_xr_xr), PR_W'(m_xi_xi)}), .b('0), .y(an1_n));
-    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_so1
-        (.a({PR_W'(m_or_or), PR_W'(m_oi_oi)}), .b('0), .y(so1_n));
-
     logic [HW-1:0]   lo_re1, hi_re1, lo_im1, hi_im1;
-    logic [PR_W-1:0] an1, so1;
-    logic            mok1, sub1, full1, en1, v1;
+    logic            mok1, full1, en1, v1;
     always_ff @(posedge clk) begin
         lo_re1 <= lo_re_n;
         hi_re1 <= hi_re_n;
         lo_im1 <= lo_im_n;
         hi_im1 <= hi_im_n;
-        an1    <= an1_n;
-        so1    <= so1_n;
         mok1   <= int'(n) >= LAG - 1;                 // m exists from sample 15
-        sub1   <= int'(n) >= WIN;                     // x(n−64) exists
         full1  <= int'(n) >= WIN - 1;                 // a full window
         en1    <= search_en;
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
     end
 
-    // ---- stage 2: m and E
+    // ---- stage 2: m (E of the same sample is det_a's s_sum, registered at the same edge)
     logic [M_W-1:0] m_re_n, m_im_n;
-    logic [E_W-1:0] e_n, e2;
     sum_alone #(.W(M_W), .NA(2), .NB(0)) u_m_re
         (.a({M_W'(signed'(lo_re1)), M_W'(signed'(hi_re1))}), .b('0), .y(m_re_n));
     sum_alone #(.W(M_W), .NA(2), .NB(0)) u_m_im
         (.a({M_W'(signed'(lo_im1)), M_W'(signed'(hi_im1))}), .b('0), .y(m_im_n));
-    sum_alone #(.W(E_W), .NA(2), .NB(1)) u_e
-        (.a({E_W'(an1), e2}), .b(sub1 ? E_W'(so1) : '0), .y(e_n));
     logic full2, en2, v2;
     always_ff @(posedge clk) begin
         m_re <= mok1 ? signed'(m_re_n) : '0;
         m_im <= mok1 ? signed'(m_im_n) : '0;
-        if (!rst_n)  e2 <= '0;
-        else if (v1) e2 <= e_n;
         full2 <= full1;
         en2   <= en1;
         if (!rst_n) v2 <= 1'b0;
@@ -209,9 +162,9 @@ module det_b
     always_ff @(posedge clk) begin
         sq_re3 <= SQ_W'(sq_re_n);
         sq_im3 <= SQ_W'(sq_im_n);
-        ke3    <= K_W'(e2) * K_W'(B_TAP_ENERGY);      // a product by a constant (ADR 0011)
-        e3     <= e2;
-        nz3    <= e2 != '0;
+        ke3    <= K_W'(s_sum) * K_W'(B_TAP_ENERGY);      // a product by a constant (ADR 0011)
+        e3     <= s_sum;
+        nz3    <= s_sum != '0;
         full3  <= full2;
         en3    <= en2;
         if (!rst_n) v3 <= 1'b0;

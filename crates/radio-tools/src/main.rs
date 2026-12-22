@@ -979,7 +979,8 @@ fn det_b_stream(
         let w = (0..24).fold(0u32, |acc, _| (acc << 1) | u32::from(bits.next_bit()));
         f64::from(w) / f64::from(1u32 << 23) - 1.0
     };
-    let clip = |v: f64| (v.round() as i64).clamp(-4096, 4095);
+    // ±4095, as dc_block gives: detector A's S (B's E) holds 2D + 5 bits (det_a.sv).
+    let clip = |v: f64| (v.round() as i64).clamp(-4095, 4095);
     (0..n)
         .map(|k| {
             if k < zeros {
@@ -1007,7 +1008,7 @@ fn det_b_stream(
 /// <theta_b>`, then per sample `<y re> <y im> <search> <m re> <m im> <num> <E> <fire>
 /// <event>` (`detector_b_trace_fixed`). Refuses a segment with fewer than `need` firing
 /// samples or fewer than 100 on a full window that do not fire. Returns [fire, quiet,
-/// events, E = 0 on a full window, E = 2^31, |m| ≥ 2^17].
+/// events, E = 0 on a full window, E at its largest (64 samples of ±4095), |m| ≥ 2^17].
 fn det_b_segment(
     out: &mut impl Write,
     label: &str,
@@ -1044,7 +1045,7 @@ fn det_b_segment(
         c[1] += usize::from(!t.fire && n >= 63);
         c[2] += usize::from(t.event);
         c[3] += usize::from(t.e == 0 && n >= 63);
-        c[4] += usize::from(t.e == 1 << 31);
+        c[4] += usize::from(t.e == 64 * 2 * 4095 * 4095);
         c[5] += usize::from(t.m.0.abs() >= 1 << 17 || t.m.1.abs() >= 1 << 17);
     }
     if c[0] < need || c[1] < 100 {
@@ -1058,7 +1059,7 @@ fn det_b_segment(
 /// Vectors for `hw/rtl/det_b.sv` (gate G3: `make -C hw det_b`): detector B
 /// (`detector_b_trace_fixed`, Q22) on 13-bit samples given directly. STF bursts over noise at
 /// −6 to 10 dB and a frequency offset, at θ_B of the slot (333), the default (410), the
-/// register's ends and alternating bits; a stream at full scale (E reaches 2^31, |m| 2^17);
+/// register's ends and alternating bits; a stream at full scale (E reaches its largest, 64·2·4095², |m| 2^17);
 /// one that opens with zeros (E = 0 on a full window, at θ_B 0 where everything else fires);
 /// the search enable in windows.
 fn det_b_vectors(out: &mut impl Write) -> io::Result<()> {
@@ -1099,7 +1100,7 @@ fn det_b_vectors(out: &mut impl Write) -> io::Result<()> {
     let y = det_b_stream(3000, 300, &[9000.0, 6000.0], 300.0, 0.003, 0, 0xDE7B_0010);
     let mut y = y;
     for v in y.iter_mut().skip(2000).take(100) {
-        *v = (-4096, -4096);
+        *v = (-4095, -4095);
     }
     let c = det_b_segment(out, "full_scale", 410, &y, &all(&y), 100)?;
     if c[4] == 0 || c[5] < 50 {
@@ -1125,7 +1126,7 @@ fn det_b_vectors(out: &mut impl Write) -> io::Result<()> {
     add(c);
     writeln!(
         out,
-        "# totals: {} fire, {} quiet, {} events, {} with E = 0, {} with E = 2^31, {} with |m| ≥ 2^17",
+        "# totals: {} fire, {} quiet, {} events, {} with E = 0, {} with E = 64·2·4095², {} with |m| ≥ 2^17",
         total[0], total[1], total[2], total[3], total[4], total[5]
     )?;
     Ok(())

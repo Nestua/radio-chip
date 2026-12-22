@@ -58,5 +58,5 @@ want rx_decide && mk rx_decide nco.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_
 # The detectors alone (ONLY="det_a det_b"): det_a with its S memory, det_b (Q22) none.
 want det_a     && mk det_a     det_a.sv
 want det_b     && mk det_b     det_b.sv
-want rx_front  && mk rx_front  dc_block.sv det_a.sv cordic_iter.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv rx_front.sv
+want rx_front  && mk rx_front  dc_block.sv det_a.sv det_b.sv cordic_iter.sv cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv narrow_rd.sv rx_decide.sv rx_front.sv
 date +%H:%M
