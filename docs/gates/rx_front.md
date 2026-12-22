@@ -7485,3 +7485,343 @@ them with the two mutants above that keep the pins in use.
 
 **Next.** Share A's history and energy sum with B (area, same outputs), then measure the
 front's area with B in the probe. The thresholds' calibration stays with Q23.
+
+## 2026-12-22 · R0-08c · Q25 step 3: detector B on A's history and energy sum (G3)
+
+**Change.** `det_b` no longer has a history of samples or an energy sum of its own. `det_a`
+gives it both:
+- **Samples:** `w_re`/`w_im[k]` = x(n−k) for k < 16, combinational with the sample at the input.
+  The matched filter needs no more than these.
+- **Energy:** `s_sum` = S(n), the rise's power of the last 64 samples. It is the same number as
+  B's E(n), with the same zero start, registered at the same edge as B's own was. No latency
+  changes.
+
+Removed from `det_b`: 1 664 flip-flops of history, the energy's four 13 × 13 products and its
+sums. The model is unchanged.
+
+**One contract is narrower.** S(n) has 2D + 5 = 31 bits. It would wrap only on 64 samples of
+−4096 in both components (2^31), which `dc_block` never gives (`det_a.sv`'s header). `det_b`'s
+own E had 32 bits and its vectors went there. The generator now clips at ±4095, so `full_scale`
+reaches the largest value the front can give, 64·2·4095², on 37 samples.
+
+**G3** (this branch on 415948b; `make -C hw <gate>`):
+
+| Gate | Mismatches | Coverage |
+|---|---|---|
+| `det_b` | 0 | now `tb/det_b_chain.sv`, B on `det_a`'s outputs as `rx_front` wires them: 9 segments, 45 000 samples, 4 487 fire, 4 426 events |
+| `front` | 0 | 9 segments, 248 010 samples, 164 acquisitions |
+| `det`, `det_y`, `det_ge`, `latch`, `search`, `decide`, `decide_t1`, `handoff`, `handoff_n`, `rx_top`, `rx_top_n` | 0 | |
+
+`make -C hw lint` is clean. The front's vectors did not change; only `det_b.txt` did.
+
+**Mutants**, each failing `det_b`:
+
+| Mutant | Mismatches |
+|---|---|
+| `det_a`'s window one sample older, real part, k ≥ 1 | 91 799 |
+| the taps on the window in reverse, real part | 92 394 |
+| the counter stops one short of a full window | 48 746 |
+| a full window one sample early | 8 |
+| S's top bit dropped in 100·E | 176 |
+| the E > 0 condition dropped | 137 |
+
+A seventh, E > 0 taken from S's bits 9 and up, passed: no full window in the vectors has
+0 < E < 512, so the gate does not tell it from the original.
+
+**Scripts.** `det_b.sv` was missing from the source lists of `rx_all.sh` and of
+`front_mem_blocks.sh`'s `rx_front` since step 2; both have it now. No whole run on step 2's
+RTL had been started.
+
+**Area** (`ONLY=det_b tools/syn/ihp_sg13g2/front_mem_blocks.sh db2 <src>`, the recipe of `db1`;
+synthesis):
+
+| `det_b` alone | Area | Flip-flops |
+|---|---|---|
+| `db1`, own history and energy | 0.540 mm² | 3 859 |
+| `db2`, on `det_a`'s | 0.337 mm² (−38 %) | 2 107 |
+
+That is 0.203 mm² less; the estimate in the `db1` entry was about 0.16. What is left is mostly
+the |m|² history (1 728 flip-flops), the two squares of m and the compare. `db2` was routing
+when this was written; its setup slack was +0.43 ns after global routing. The front as a whole
+with B is not measured yet: `det_a`'s window now drives B's taps as well, so its timing is a
+question for that run.
+
+**Next.** `rx_front` whole with B, area and timing. The thresholds' calibration stays with Q23.
+
+## 2026-12-22 · R0-08c · Q23: the threshold registers per analog-filter setting, and Q25's final area for `det_b`
+
+**Question.** The founder decided on 2026-12-20 (Q23) that the thresholds come from a table, one
+entry per analog-filter setting, written at calibration. The entry of 2026-12-19 has the numbers
+for detector A alone. Since Q25 the front's event is A ∨ B, and B had none.
+
+**Method** (`rxfront calib 2000`, 2 000 M noise samples per filter, 4 000 frames a point, the
+same frames and noise for every filter in the Pd part; seeds per block, so the result does not depend on the
+thread count).
+- **Filters:** the tool's 65-tap low-pass at ±8.3, 7.5, 6.5 and 5 MHz, as before.
+- **Budget:** 1 FA/s with a margin of 2, spent on one sample in D. Each detector gets half, since
+  the union's rate is at most the sum.
+- **Values:** in the registers' own units, θ² = `theta`/2^10 (searched in steps of 5) and
+  θ_B = `theta_b`/2^10. B has its 3-bit taps. Both metrics are the float ones.
+
+**The table.** D 1 is a search that is always on, D 250 a slot's 20 µs in 5 ms. "At reset" is the
+rate of the reset values 185 and 410, always on, both detectors summed, against 1 FA/s.
+
+| Filter | `theta`, D 1 | `theta_b`, D 1 | `theta`, D 250 | `theta_b`, D 250 | At reset |
+|---|---|---|---|---|---|
+| ±8.3 MHz | 205 | 407 | 90 | 331 | ×0.7 |
+| ±7.5 MHz | 230 | 410 | 110 | 330 | ×2.1 |
+| ±6.5 MHz | 270 | 390 | 140 | 316 | ×9.2 |
+| ±5 MHz | 370 | 386 | 210 | 318 | ×122 |
+
+The D 1 values rest on 18 to 24 events each, so on a rate known to
+no better than about ±22 % (B counts every sample over its threshold, and neighbouring samples
+are not independent). The D 250 ones rest on about 5 000.
+
+**Pd of A ∨ B** (first event within 80 samples of the STF's start):
+
+| Filter | SNR | At reset | Table, D 1 | Table, D 250 |
+|---|---|---|---|---|
+| ±8.3 MHz | −2 dB | 0.669 | 0.638 | 0.929 |
+| ±8.3 MHz | 0 dB | 0.979 | 0.971 | 0.998 |
+| ±7.5 MHz | −2 dB | 0.601 | 0.521 | 0.898 |
+| ±7.5 MHz | 0 dB | 0.967 | 0.932 | 0.998 |
+| ±6.5 MHz | −2 dB | 0.552 | 0.402 | 0.848 |
+| ±6.5 MHz | 0 dB | 0.956 | 0.873 | 0.994 |
+| ±6.5 MHz | 2 dB | 1.000 | 0.996 | 0.999 |
+| ±5 MHz | −2 dB | 0.371 | 0.048 | 0.426 |
+| ±5 MHz | 0 dB | 0.837 | 0.335 | 0.882 |
+| ±5 MHz | 2 dB | 0.992 | 0.822 | 0.994 |
+
+At 4 dB every entry finds at least 0.993.
+
+**Reading.**
+- **Only A needs the table.** B's threshold hardly moves with the filter, and never upward by more
+  than 3 codes: its reset value 410 and the slot's 333 hold the budget behind all four filters.
+  A's grows from 205 to 370.
+- **The design's own filter needs nothing.** At ±8.3 MHz the reset pair gives 0.7 FA/s: inside
+  1 FA/s, but not inside the margin of 2. The entry that keeps the margin costs 0.03 of Pd at
+  −2 dB and 0.008 at 0 dB.
+- **In a slot the narrow filters cost little at 0 dB, not below.** Down to ±6.5 MHz the D 250
+  entries find at least 0.99 at 0 dB. At −2 dB Pd falls from 0.93 to 0.90 (±7.5 MHz), 0.85
+  (±6.5) and 0.43 (±5).
+- **Always on behind ±5 MHz, holding the budget is expensive:** Pd at 0 dB falls from 0.84 to
+  0.33. The entry of 2026-12-19 found the same for A alone with the whole budget (0.31), so the
+  filter and the budget cost it, not the union. Another split of the budget was not measured.
+
+**Nothing in the RTL or the model changes.** The reset values stay. The table is for whoever
+writes the registers (the MAC's driver, R3), and it assumes white noise ahead of the filter: a real
+RFIC's filter is not this 65-tap one, so its entries come from this method on its own response.
+
+**Q25, `db2_det_b` final** (`ONLY=det_b front_mem_blocks.sh db2` on #237's RTL, build server,
+`6_report.json` of `asic-db2_det_b`; typical corner; the entry above had synthesis only):
+
+| `det_b` alone | Placed area | Setup | Hold | DRC |
+|---|---|---|---|---|
+| `db1`, own history and energy | 0.588 mm² | +0.86 ns | +0.23 ns | |
+| `db2`, on `det_a`'s | 0.366 mm² (−38 %) | +0.86 ns | +0.29 ns | 0 |
+
+## 2026-12-22 · R0-08c · Q25: the front as a whole with detector B meets 160 MHz setup and hold, with 17 slew and load violations left
+
+`fb3_rx_front`: `rx_front` of 7d03dd9 (#237), IHP SG13G2, 160 MHz, typical corner, through the
+flow on the build server (`6_report.json`, `5_2_route.json` of the kept copy
+`asic-fb3_rx_front-keep`). `fr2` is the last front run without B (d1cd56f):
+
+| | `fr2`, without B | `fb3`, with B |
+|---|---|---|
+| Setup | +0.34 ns | **+0.21 ns**, 0 failing endpoints |
+| Hold | +0.15 ns | **+0.16 ns**, 0 failing endpoints |
+| Routing and antenna violations | 0 | 0 |
+| Pins over the slew limit (worst) | 0 | **8** (21 % over: 0.58 for 0.48 ns) |
+| Pins over the load limit (worst) | 0 | **9** (12 % over) |
+| Pins over the fanout limit | 40 | 191 |
+| Cells and SRAMs | 4.876 mm² | 5.541 mm² |
+| Flip-flops | 23 092 | 25 184 |
+| Clock buffers (count, area) | 3 799, 0.172 mm² | 9 541, 0.433 mm² |
+| Power (default activity) | 0.545 W | 0.838 W |
+
+- **The open question of the `db1`/`db2` entry is answered:** `det_a`'s window drives B's taps as
+  well, and its paths still have +0.42 ns or more. The worst path is in the latch's memory
+  (`u_latch.wa` → `u_cline.u_b.rdata`).
+- **Not clean yet:** 8 pins are over the slew limit and 9 over the load limit, where `fr2` had none.
+  The 8 slew pins are inputs of 512-word SRAMs: seven data pins of `det_a`'s history, one address
+  pin of `rx_decide`'s. They have to go before this front could be a macro.
+- **The differences are not B's price alone.** Other RTL changed between the two commits
+  (`det_a`, `dc_block`, `rx_latch`), and the clock tree is another one. `det_b` alone is 0.366 mm².
+- **0.26 mm² of the 0.665 is clock buffers.** Clock tree synthesis got no further in the H-tree on
+  `fb1` (default options, stopped after about 68 min) and `fb2` (macro clusters of 2 within 500 µm,
+  about 6 min); `fb3` is `fb1`'s placement continued with
+  `-clustering_exponent 2` added to `fb2`'s options, and its H-tree is deeper than `fr2`'s. In a
+  repeat of that step alone, one more level of register clustering (`-sink_clustering_levels 1`)
+  took the tree from 8 593 buffers to 5 459 and the estimated power from 0.833 to 0.728 W. That is
+  not carried through routing yet.
+- **IR drop** (VDD, static, typical): the flow prints 21.9 %, with the platform's wrong wire and via
+  resistances; with the LEF's values it is **3.4 %**.
+
+**Corners** (`corner.sh fb3|fr2 <corner> rx_front`, which now takes the top as a third argument; the
+cells change corner, the wires do not; the SRAMs' fast Liberty is their −55 °C one). `typ` gives the
+flow's figures back:
+
+| Setup / hold, ns | typ 1.20 V 25 °C | slow 1.08 V 125 °C | fast 1.32 V −40 °C |
+|---|---|---|---|
+| `fr2`, without B | +0.34 / +0.15 | −3.10 / +0.15 | +2.07 / +0.11 |
+| `fb3`, with B | +0.21 / +0.16 | **−3.36** / +0.15 | +2.18 / **+0.12** |
+
+Hold is met in all three. The slow corner asks for a cycle of about 9.6 ns, inside the 9.4 to 9.8 ns
+that nine wholes gave (`silicon_probe.md`): the front does not close 160 MHz there, as
+the whole does not.
+
+Not shown: the front with the smaller tree through routing; a second placement (one seed here, and
+the front has moved 0.5 ns between seeds before); main's `cordic_iter` (#240), newer than this run.
+
+## 2026-12-22 · R0-08d · The frame's age as one register of the hand-off: no logic before the output
+
+In two wholes with macros, `mk4` and `mk5` (build server, reports `paths_4_cts.out` of
+`asic-mk4_rx_all` and `asic-mk5_rx_all`, still in the flow), the worst path after the clock tree is `u_ho.u_n.end_stamp` → `rx_age`: −2.02 and −1.96 ns, a 16-bit subtraction and the wire
+to the pins. About 2.4 ns of the shortfall is the probe's own constraint (it assumes a clock arriving
+after 2.0 ns; it arrives after 3.8 to 4.8), but an output bus behind a subtraction is a cost to
+whatever reads it as well.
+
+**The change.** `rx_handoff_n` kept `adc_count` and `end_stamp`, and `rx_data_n` subtracted them. Now
+the hand-off keeps the difference, `age`: a sample adds 1; a verdict loads
+`in_valid + 1 + (wr_off or age0) − sig_hend`. `rx_age` is that register. 16 flip-flops and the
+subtraction less, in both the one-chain and the N-chain modules. No model, vector or cycle changes.
+
+**Checks** (working tree on 8040c44):
+- **Equality for any input**, `tools/syn/ihp_sg13g2/age_eq.sh <old> <new>` (Yosys SAT, on the build
+  server): the old file's counter and stamp load are put as text into the new module, beside its own
+  signals. From any state where `age = adc_count − end_stamp`, it holds a clock later, for every
+  input. "Proved" for this change; refused for five wrong versions (below: 1, 3, 4, 8, and a load
+  that ignores a declaration in its own cycle).
+- **G3**, vectors unchanged, 0 mismatches each: `handoff` (six runs), `handoff_n` (2, 4, 8 chains),
+  `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n`; `handoff_forced`: 0 of 240 cases differ. `tb_handoff`
+  now compares `age` in every cycle, before the first stamp too.
+- **Mutants**, in `make handoff` (7 in `make rx_data`): (1) the load without `in_valid`: 117 654
+  mismatches; (2) without the 1: 4 979 017; (3) with the previous verdict's length: 2 061 889;
+  (4) on a failed verdict: 297 078; (5) the count stopped: 8 998 397; (6) the increment over the
+  load: 117 654; (7) `rx_age` one more: 62; (8) `wr_off` for `age0`, a verdict in the very cycle of
+  a new declaration: **0, in `handoff` and `handoff_forced`** (the others were not tried). Those
+  vectors do not have that cycle; the proof refuses it.
+
+Not shown: the timing in a placed whole.
+
+## 2026-12-22 · R0-08d · Power from the front's own switching: 0.61 W listening, 0.53 of it the clock
+The front is the block that never sleeps. `fb3` (routed, with detector B) was simulated as a netlist
+with its own cell and wire delays, its four SRAMs included, and OpenSTA was given the toggles
+(`switching/power.sh`, the method of `viterbi.md`, 2026-12-22; the script now takes SRAMs and checks
+the outputs against their expected values cycle by cycle). Typical corner, extracted wires, 160 MHz,
+a sample every 8 clocks.
+
+| W | Flip-flops | Logic | Clock tree | Total |
+|---|---|---|---|---|
+| The flow's default activity | 0.232 | 0.297 | 0.302 | **0.838** (SRAMs 0.007) |
+| Two packets and the noise around them | 0.242 | 0.066 | 0.302 | **0.609** |
+| Noise of 100 LSB a rail | 0.240 | 0.065 | 0.302 | **0.607** |
+| Clock running, no samples | 0.225 | 0.000 | 0.302 | **0.527** |
+
+- **The clock is 0.527 of the 0.609 W, 87 %:** the tree, and the clock pins of 25 184 flip-flops. The
+  logic, a third in the flow's estimate, is a tenth. Noise of 100 LSB a rail costs as much as the
+  packets, whose 1 700 samples are 7 to 83 LSB rms a rail.
+- **Most of that clock moves nothing.** 20 076 of the flip-flops (80 %) have an enable, built as a
+  multiplexer that writes the old value back, and on average one flip-flop in twenty changes in a
+  cycle. Clock gating is the lever for the front, before any work on its logic. What it saves is not
+  measured here: the gating cells and the tree above them stay.
+- **The SRAMs are 5 mW, not the 0.8 OpenSTA reports from this activity:** it multiplies the
+  probabilities of enable pins that are one signal. From the access rates with packets (0.12 writes
+  a clock each, 0.04 to 0.12 reads; in noise the two history SRAMs are not read, 4.6 mW) and the
+  Liberty energies (42 and 36 pJ). The totals above have OpenSTA's figure.
+
+How far to trust it:
+
+- The netlist gives both acquisitions of the golden vectors' first 1 700 samples (`long_stream`) bit
+  for bit in their cycles, and no other in any mode: `acq_valid` in every cycle, the data in the two
+  that have it, 0 wrong. With 20 gates inverted, two address lines of a history SRAM swapped or one
+  of its write-mask bits low, the simulation is refused.
+- Two mistakes on the way, both mine and both in the test: inputs applied 3.5 ns after the edge,
+  where the constraint says 1.25, made the DC block's first flip-flops miss them and the netlist
+  found no packet (the same netlist in Verilator without delays did); and cell names with a `/`
+  were not accepted by OpenSTA.
+- A glitch counts as a full swing; one netlist, typical corner. `fb3` has the larger clock tree of the
+  two tried (8 593 buffers).
+
+Command, on the build server: `MACROS=<the SRAMs' views> switching/power.sh <fb3's results> rx_front
+switching/front_stim.py packets noise off`.
+
+## 2026-12-22 · R0-08d · Clock gates and a smaller clock tree in the front
+
+**Result:** `fg1_rx_front`, the front with clock gates, routed: setup +0.22 ns, hold +0.03, 0 routing
+violations. With packets it takes 0.211 W where `fb3` takes 0.609: about 0.26 W of the difference is the
+clock gates, 0.13 the smaller clock tree. Its hold is short of margin and fails at the slow corner (below).
+
+**A trial in the timing probe, not the chip's way to gate its clock.** ADR 0004 allows clock gating in the
+RTL only through a wrapper in `hw/rtl/lib/`; it does not speak of gates the synthesis inserts. `hw/rtl/` is
+untouched here. Which way the chip takes is the founder's decision (Q33).
+
+**What changed.** Nothing in the RTL. The entry above found four fifths of the flip-flops behind an
+enable built as a multiplexer. Yosys (`clockgate`) now gives every group of at least 8 flip-flops with
+one enable the library's clock gate, `sg13g2_lgcp_1`, before the flip-flops are mapped
+(`clock_gate/synth.sh`): 217 gates, about 17 000 multiplexers fewer, and the synthesised area goes
+from 5.92 to 5.18 mm² (−12.5 %).
+
+**The gated netlist against the golden model** (`clock_gate/g3.sh front`, no delays): the front's own G3 gate.
+
+| Clocks a sample | Samples | Acquisitions | Resets in flight | Mismatches |
+|---|---|---|---|---|
+| 8 | 248 010 | 164 | 36 | 0 |
+| 11 | 248 010 | 164 | 36 | 0 |
+| 16 | 248 010 | 164 | 36 | 0 |
+
+With all the clock gates held open the same test is refused (9 mismatches): it sees some of them, which does not show that
+it sees each of the 217.
+
+**Power** from recorded activity (`switching/power.sh`, typical corner, 160 MHz, 0 wrong outputs):
+
+| W | Clock tree options | Packets | Noise | No samples | Wires |
+|---|---|---|---|---|---|
+| `fb3` | without `-sink_clustering_levels 1` | 0.609 | 0.607 | 0.527 | routed |
+| `fb7` | with it | 0.475 | 0.472 | 0.393 | routed |
+| `fg1`, clock gates | with it | **0.211** | **0.208** | **0.121** | routed |
+| `fg1`, earlier | with it | 0.213 | 0.210 | 0.122 | estimated, after the clock tree |
+
+- With packets the smaller tree accounts for 0.134 W of the saving (tree 0.302 → 0.168 W) and the clock gates
+  for about 0.26: flip-flops 0.242 → 0.078, tree 0.168 → 0.073.
+- `fg1`'s figure on the flow's default activity is 0.548 W, 2.6 times the recorded one.
+- The runs also differ in slew and load margins and in SRAM places, and `fb7` is not a clean run (below), so
+  the split is not exact.
+
+**Two runs that are not usable: `fb6` and `fb7`** (no clock gates, the smaller tree, 20 % slew and load
+margin, seeds 1 and 2). Final, typical corner unless named:
+
+| Run | Setup | Hold | Hold, fast corner | Routing violations | Over the slew / load limit |
+|---|---|---|---|---|---|
+| `fb3` | +0.21 | +0.16 | +0.12 | 0 | 8 / 9 pins |
+| `fb6` | +0.14 | **−0.29** | −0.55 | **12** | 20 / 0 pins |
+| `fb7` | +0.45 | **−0.24** | −0.36 | **10** | 24 / 3 pins |
+
+- `fb6`'s worst hold path ends at an address pin of a detector SRAM: the library asks for 1.27 ns of
+  hold there, and the SRAM's clock came 0.27 ns after the flip-flop's.
+- `fb6`'s routing violations are on Metal4 at the pin edge of `u_decide`'s history SRAM. In both runs
+  the flow's macro placer put that SRAM and a detector SRAM pins to pins, 80 µm apart; in `fb3` and
+  `fg1` it did not. That is the likely cause of the violations, not shown by a run that changes only it.
+- The 20 % margin did not cure the slew violations.
+
+**`fg1`, final** (seed 1, 20 % slew and load margin, SRAMs where the flow's placer put them: a row on the bottom
+edge, pins to the logic):
+
+| | Setup, typical | Hold, typical | Hold, fast | Setup / hold, slow | Routing violations | Slew / load / fanout | Clock buffers | Area |
+|---|---|---|---|---|---|---|---|---|
+| `fb3` | +0.21 | +0.16 | +0.12 | −3.36 / +0.15 | 0 | 8 / 9 / 191 | 9 541 | 5.54 mm² |
+| `fb7` | +0.45 | −0.24 | −0.36 | −2.97 / −0.06 | 10 | 24 / 3 / 51 | 4 717 | 5.31 mm² |
+| **`fg1`** | **+0.22** | **+0.03** | **+0.04** | −3.42 / **−0.06** | 0 | 0 / 2 / 64 | 6 287 | 5.15 mm² |
+
+- IR drop 3.3 % of VDD (`ir_drop.sh`).
+- **Hold is the weak point:** the worst path at all three corners is `u_latch.l_re[27]` → `u_cordic.ar[27]`, a wire between
+  two flip-flops. At the slow corner the second one's clock comes 0.36 ns later (3.36 against 3.00 ns).
+  The flow repairs hold after the clock tree to a margin of 0.3 ns on estimated wires; that was not
+  enough here. A larger margin or a repair on the routed wires is the next thing to try.
+- `fg2`, the same netlist without the 20 % margins and with the SRAMs fixed in those places
+  (`clock_gate/front_macros.tcl`), is still in detailed routing (−0.04 ns after global route, `fg1` −0.32). It
+  changes two things against `fg1`, so it will not show what the places do by themselves.
+- Commands, on the build server, source e44c6e2 (the front's files are those of a1f90d2), this branch's scripts: `clock_gate/synth.sh fb7_rx_front rx_front 8
+  <out>`; `probe_run.sh start fg1_rx_front <fb7's set-up with gated.v> <source> SYNTH_NETLIST_FILES=/work/gated.v`;
+  `MACROS=<the SRAMs' views> switching/power.sh <fg1's results> rx_front switching/front_stim.py packets noise
+  off`; `corner.sh fg1 slow rx_front`.

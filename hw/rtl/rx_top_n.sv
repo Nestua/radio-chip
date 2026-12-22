@@ -60,7 +60,7 @@ module rx_top_n
     logic signed [NCH-1:0][Y_BITS-1:0] s_re, s_im;
     logic signed [P-1:0]      s_cfo;
     logic [7:0]               s_tag;
-    logic [15:0]              adc_count, end_stamp;
+    logic [15:0]              age;
 
     logic                     sig_valid, sig_fail, sig_patient;
     logic [7:0]               sig_tag;
@@ -78,14 +78,14 @@ module rx_top_n
         .sig_valid, .sig_tag, .sig_fail, .sig_symbols, .sig_patient,
         .out_ready(s_ready), .out_valid(s_valid), .out_end(s_end), .out_kind(s_kind),
         .out_first(s_first), .out_re(s_re), .out_im(s_im), .out_cfo(s_cfo), .out_tag(s_tag),
-        .hold, .adc_count, .end_stamp
+        .hold, .age
     );
 
     rx_data_n #(.NCH(NCH), .NTX(NTX)) u_data (
         .clk, .rst_n, .ratio, .xcvr,
         .in_valid(s_valid), .in_ready(s_ready), .in_end(s_end), .in_kind(s_kind),
         .in_first(s_first), .in_re(s_re), .in_im(s_im), .in_cfo(s_cfo), .in_tag(s_tag),
-        .adc_count, .end_stamp,
+        .age,
         .sig_valid, .sig_tag, .sig_fail, .sig_symbols, .sig_patient,
         .rx_start, .rx_rate, .rx_length,
         .oct_valid, .oct_data, .oct_first, .oct_last, .oct_seed, .oct_service,

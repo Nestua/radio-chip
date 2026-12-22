@@ -41,8 +41,10 @@ module cordic_share
         a_take  = a_valid && !c_busy;
         b_take  = b_valid && !c_busy && !a_valid;
         c_valid = a_take || b_take;
-        c_re    = a_take ? a_re : b_re;
-        c_im    = a_take ? a_im : b_im;
+        // by the request, not by a_take: without c_valid the operands are not read, and the
+        // CORDIC's busy stays off their path
+        c_re    = a_valid ? a_re : b_re;
+        c_im    = a_valid ? a_im : b_im;
         out_a   = c_out_valid && !owner_b;
         out_b   = c_out_valid && owner_b;
     end

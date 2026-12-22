@@ -42,6 +42,13 @@
 # With 2.0 the input paths read have none to two, 0.8 ns (k1 to m2; 2026-12-04). Before the
 # clock tree is built the inputs are that much harder than they will be.
 #
+# CORE_CLOCK_LATENCY=<ns> (empty unless given): the arrival assumed for the registers' own
+# clock until the clock tree is built (the flow's set_propagated_clock then drops it: checked
+# on mk5's database). With it equal to the two above, inputs and outputs are as hard in
+# placement as the flow thinks they will be. Do not take the number from the report after the
+# clock tree: its wires are estimates, and the same tree arrives after 3.9 to 5.2 ns there,
+# 2.2 to 2.8 after global routing (mk5; silicon_probe.md, 2026-12-22).
+#
 # DECIDE_CHANNEL=<um> (with MACROS_TCL=rx_all_macros.tcl only; 240 unless given; empty for
 # back to back): rx_decide's two history
 # macros with their pins facing each other across a channel that wide (the lower MX, the
@@ -78,6 +85,17 @@ OUT_CLOCK_LATENCY=${OUT_CLOCK_LATENCY-2.0}; IN_CLOCK_LATENCY=${IN_CLOCK_LATENCY-
 # edits its lines) and is refused with another file: MACROS_TCL=rx_all_macros.tcl repeats
 # nb1 to nb4 and, with the settings above, the runs before them.
 MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
+# HARD="<module>:<tag> ..." (none unless given): blocks hardened as macros (R0-08d, Q30: the
+# founder, 2026-12-21). Each <module> is taken from the views hard/block.sh made in
+# asic-<tag>_<module>/views (its LEF, Liberty and GDS), is a blackbox in synthesis, gets a
+# grid over it (hard/top_pdn.tcl) and is placed by hard/place.tcl after MACROS_TCL's macros.
+# HARD_PLACE: row (default, across the middle) or column (on the right edge).
+# CTS_ARGS (HARD only): the clock tree's options. The default is that of mk4 on; mh7 and mk1 had it without
+# -sink_clustering_levels 1, mh5 also without -clustering_exponent 2; mh1 to mh4 had the flow's
+# own: CTS_ARGS="".
+HARD=${HARD:-}
+CTS_ARGS=${CTS_ARGS--sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2 -sink_clustering_levels 1}
+case ${HARD_PLACE:-row} in row|column) ;; *) echo "rx_all: HARD_PLACE is row or column" >&2; exit 1 ;; esac
 if [ "$MACROS_TCL" = rx_all_macros.tcl ]; then
     DECIDE_CHANNEL=${DECIDE_CHANNEL-240}
 elif [ -n "${DECIDE_CHANNEL:-}" ]; then
@@ -106,7 +124,7 @@ if [ -n "$DECIDE_CHANNEL" ]; then
     grep -c "ym [-+] $hc" "$t/rx_all/macros.tcl" | grep -qx 2 || { echo "rx_all: DECIDE_CHANNEL not applied" >&2; exit 1; }
 fi
 front=""
-for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic_iter.sv \
+for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
          narrow_rd.sv rx_decide.sv rx_front.sv \
          rx_chan_slice.sv rx_channel_n.sv rx_sym_slice.sv rx_symbol_n.sv rx_track_n.sv rx_data_n.sv \
@@ -123,6 +141,73 @@ if [ -n "$SETUP_SLACK_MARGIN" ]; then
     sed -i '/^export SETUP_SLACK_MARGIN/d' "$t/rx_all/config.mk"
     echo "export SETUP_SLACK_MARGIN = $SETUP_SLACK_MARGIN" >> "$t/rx_all/config.mk"
 fi
+if [ -n "$HARD" ]; then
+    cells=""; lefs=""; gds=""; typ=""; slow=""; fast=""
+    for h in $HARD; do
+        m=${h%%:*}; v=$R/asic-${h#*:}_$m/views
+        [ -f "$v/$m.lef" ] || { echo "rx_all: no views of $m in $v" >&2; exit 1; }
+        cp "$v/$m.lef" "$t/macros/"; cp "$v/6_final.gds" "$t/macros/$m.gds"
+        cells="$cells $m"; lefs="$lefs /work/macros/$m.lef"; gds="$gds /work/macros/$m.gds"
+        # The module's source replaced by its header alone: slang's blackbox of the whole body
+        # carries the localparams of its generate loops onto the cell (viterbi's P1), which
+        # yosys's hierarchy then refuses; a header has none.
+        grep -q "/repo/hw/rtl/$m.sv" "$t/rx_all/config.mk" || { echo "rx_all: $m.sv not in the files" >&2; exit 1; }
+        # Its parameters become a package's localparams: any parameter the stub declares is put
+        # on the cell, which the Liberty view refuses (below).
+        python3 -I - "$SRC/hw/rtl/$m.sv" "$m" > "$t/hard_$m.sv" <<'EOP' || { echo "rx_all: no stub of $m" >&2; exit 1; }
+import re, sys
+src, m = sys.argv[1], sys.argv[2]
+text = re.sub(r"//[^\n]*", "", open(src).read())
+h = re.search(r"^module\s+" + m + r"\b.*?\);", text, re.S | re.M).group(0)
+pk = re.search(r"#\s*\((.*?)\)\s*\(", h, re.S)
+lp = []
+if pk:
+    for d in pk.group(1).split(","):
+        d = d.strip()
+        assert re.fullmatch(r"parameter\s+int\s+\w+\s*=\s*\w+", d), d
+        lp.append("    localparam " + d.split(None, 1)[1] + ";")
+    h = h[:pk.start()] + "    import hard_" + m + "_pkg::*;\n(" + h[pk.end():]
+print("`default_nettype none")
+print("package hard_" + m + "_pkg;"); print("\n".join(lp)); print("endpackage")
+print(h); print("endmodule"); print("`default_nettype wire")
+EOP
+        sed -i "s|/repo/hw/rtl/$m.sv|/work/hard_$m.sv|" "$t/rx_all/config.mk"
+        # The Liberty view, read before the sources, is the module the cell binds to, and it
+        # has no parameters: an instance that overrides one (rx_data_n's rx_track_n #(.NTX))
+        # is refused. The macro was hardened at the module's defaults, so the instantiating
+        # file is copied with the override taken out, and only for a whole at those values
+        # (NTX = 1, rx_all.sv's default; a wider whole needs a block hardened at its NTX).
+        for f in $(grep -l -E "^ *$m +#\(" "$SRC"/hw/rtl/*.sv); do
+            b=$(basename "$f")
+            # already copied for another block: its override goes from the copy
+            if [ -f "$t/hard_in_$b" ]; then mv "$t/hard_in_$b" "$t/in.sv"
+            elif grep -q "/repo/hw/rtl/$b" "$t/rx_all/config.mk"; then cp "$f" "$t/in.sv"
+            else continue; fi
+            grep -q -E "^export (VERILOG_TOP_PARAMS|SYNTH_PARAMS).*NTX" "$t/rx_all/config.mk" &&
+                { echo "rx_all: $m hardened at NTX = 1, the whole sets NTX" >&2; exit 1; }
+            perl -0pe "s/^( *$m) +#\((?:[^()]|\([^()]*\))*\)/\$1/mg" "$t/in.sv" > "$t/hard_in_$b"; rm "$t/in.sv"
+            ! grep -q -E "^ *$m +#\(" "$t/hard_in_$b" || { echo "rx_all: $m's override in $b not removed" >&2; exit 1; }
+            sed -i "s|/repo/hw/rtl/$b|/work/hard_in_$b|" "$t/rx_all/config.mk"
+        done
+        for c in typ slow fast; do
+            f=$v/${m}_$c.lib; [ -f "$f" ] || f=$v/${m}_typ.lib  # typical alone unless per-corner views
+            cp "$f" "$t/macros/${m}_$c.lib"; eval "$c=\"\$$c /work/macros/${m}_$c.lib\""
+        done
+    done
+    sed -i -e "s|^export ADDITIONAL_LEFS = .*|&$lefs|" -e "s|^export ADDITIONAL_GDS = .*|&$gds|" \
+        -e "s|^export ADDITIONAL_TYP_LIBS = .*|&$typ|" -e "s|^export ADDITIONAL_SLOW_LIBS = .*|&$slow|" \
+        -e "s|^export ADDITIONAL_FAST_LIBS = .*|&$fast|" "$t/rx_all/config.mk"
+    cp "$D/hard/top_pdn.tcl" "$t/rx_all/pdn.tcl"
+    cat "$D/hard/place.tcl" >> "$t/rx_all/macros.tcl"
+    { echo "export SYNTH_BLACKBOXES =$cells"; echo "export HARD_CELLS =$cells"
+      echo "export PDN_TCL = /work/rx_all/pdn.tcl"
+      echo "export HARD_PLACE = ${HARD_PLACE:-row}"
+      # The macros' clock: by default up to four share a buffer over 3.8 mm and a block's pin
+      # gets the clock half a nanosecond late; the exponent keeps the grouping from hanging
+      # (silicon_probe.md, 2026-12-22).
+      [ -z "$CTS_ARGS" ] || echo "export CTS_ARGS = $CTS_ARGS"
+    } >> "$t/rx_all/config.mk"
+fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "$OUT_CLOCK_LATENCY" ]; then
     cat >> "$t/rx_all/constraint.sdc" <<EOT
@@ -138,5 +223,6 @@ set_clock_latency $IN_CLOCK_LATENCY [get_clocks clk_in]
 set_input_delay [expr \$clk_period * 0.2] -clock clk_in \$non_clock_inputs
 EOT
 fi
+[ -z "${CORE_CLOCK_LATENCY:-}" ] || echo "set_clock_latency $CORE_CLOCK_LATENCY [get_clocks clk]" >> "$t/rx_all/constraint.sdc"
 PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "${TAG}_rx_all" "T${TAG}_rx_all" "$SRC"
 date +%H:%M
