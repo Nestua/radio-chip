@@ -20,7 +20,10 @@ load=$(for f in $lib ${libs[@]+"${libs[@]}"}; do echo "read_liberty $f"; done
   printf 'read_db /r/6_final.odb\nread_sdc /r/6_final.sdc\nread_spef /r/6_final.spef')
 or() { docker run --rm -v "$w":/t -v "$r":/r:ro -v "$m":/m:ro openroad/orfs:latest bash -lc "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; set -e; $1"; }
 printf '%s\nwrite_verilog /t/final.v\nwrite_sdf /t/delays.sdf\nexit\n' "$load" > dump.tcl
+# The clock gate's Liberty entry has no function Yosys reads; esim.cpp has its behaviour.
+echo 'module sg13g2_lgcp_1(input CLK, input GATE, output GCLK); endmodule' > clock_gate.v
 { echo "read_liberty -ignore_miss_func $lib"; for f in ${libs[@]+"${libs[@]}"}; do echo "read_liberty -lib $f"; done
+  echo 'read_verilog /t/clock_gate.v'
   printf 'read_verilog /t/final.v\nhierarchy -check -top %s\nwrite_verilog -noattr /t/cells.v\n' "$top"; } > cells.ys
 or "openroad -no_init -exit /t/dump.tcl && yosys -q -s /t/cells.ys" > dump.log 2>&1 || { tail -5 dump.log >&2; exit 1; }
 python3 -I "$here/gates.py" cells.v delays.sdf "$top" gates.txt

@@ -7,11 +7,10 @@ import re,sys
 v,sdf,top,out=sys.argv[1:5]; src=open(v).read()
 mods={}
 for m in re.finditer(r"^module (\S+?)\s*\((.*?)\);(.*?)^endmodule",src,re.S|re.M): mods[m[1]]=(m[2],m[3])
-cell={}
+cell={"sg13g2_lgcp_1":("C",["CLK","GATE"],["GCLK"],None)}   # clock gate: no function in Yosys's output
 for n,(ports,body) in mods.items():
-    if n==top: continue
+    if n==top or n in cell: continue
     ins=re.findall(r"^  input (\w+);",body,re.M); outs=re.findall(r"^  output (\w+);",body,re.M)
-    if n=="sg13g2_lgcp_1": cell[n]=("C",["CLK","GATE"],["GCLK"],None); continue   # clock gate
     if "always" in body:
         assert n.startswith("sg13g2_dfrbpq"),n; cell[n]=("F",ins,outs,None); continue
     asg=dict(re.findall(r"^  assign (\w+) = (.*?);",body,re.M))
