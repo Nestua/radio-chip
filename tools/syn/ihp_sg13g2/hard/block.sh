@@ -33,8 +33,17 @@ files() {  # the block's sources, as the runs of each alone named them
              "$p/div_serial.sv $p/div_share.sv $p/rx_track_n.sv" ;;
     viterbi)
         echo "$p/viterbi.sv" ;;
+    rx_symbol_n)
+        echo "$p/gen/rx_front_rom_pkg.sv $p/gen/fft64_rom_pkg.sv $p/gen/rx_channel_pkg.sv" \
+             "$p/gen/rx_symbol_pkg.sv $p/gen/rx_track_pkg.sv $p/round_sat.sv /work/ram_1w1r_ihp.sv" \
+             "$p/lib/mul_alone.sv $p/lib/smul_alone.sv $p/lib/absmul_alone.sv $p/lib/addround_alone.sv" \
+             "$p/lib/shclip_alone.sv $p/lib/sum_alone.sv $p/lib/abssub_alone.sv $p/nco_table.sv" \
+             "$p/rx_sym_slice.sv $p/rx_symbol_n.sv" ;;
     *) die "no source list for $1" ;;
     esac
+}
+srams() {  # the SRAM macros inside the block, from the set-up of the whole (MACROS_FROM)
+    case $1 in rx_symbol_n) echo "RM_IHPSG13_2P_64x32_c2 RM_IHPSG13_2P_64x22_c2_bm_bist" ;; esac
 }
 case ${1:-} in
 start)
@@ -65,6 +74,20 @@ set non_clock_inputs [lsearch -inline -all -not -exact [all_inputs] [get_ports c
 set_input_delay  [expr \$clk_period * ${IO_IN:-0.2}] -clock clk \$non_clock_inputs
 set_output_delay [expr \$clk_period * ${IO_OUT:-0.2}] -clock clk [all_outputs]
 EOT
+    if [ -n "$(srams "$m")" ]; then
+        from=$R/asic-${MACROS_FROM:-HL1}; lef=""; gds=""; typ=""; slow=""; fast=""
+        mkdir -p "$tp/macros"; cp "$from/ram_1w1r_ihp.sv" "$tp/"
+        for c in $(srams "$m"); do
+            cp "$from/macros/$c".gds "$from/macros/$c".lef "$from/macros/$c"_{typ,slow,fast}_*.lib "$tp/macros/"
+            lef="$lef /work/macros/$c.lef"; gds="$gds /work/macros/$c.gds"
+            typ="$typ /work/macros/${c}_typ_1p20V_25C.lib"; slow="$slow /work/macros/${c}_slow_1p08V_125C.lib"
+            fast="$fast /work/macros/${c}_fast_1p32V_m55C.lib"
+        done
+        { echo "export ADDITIONAL_LEFS =$lef"; echo "export ADDITIONAL_GDS =$gds"
+          echo "export ADDITIONAL_TYP_LIBS =$typ"; echo "export ADDITIONAL_SLOW_LIBS =$slow"
+          echo "export ADDITIONAL_FAST_LIBS =$fast"; } >> "$tp/$m/config.mk"
+        cat "$D/block_pdn_sram.tcl" >> "$tp/$m/pdn.tcl"
+    fi
     [ -z "${OUT_LOAD:-}" ] || echo "set_load $OUT_LOAD [all_outputs]" >> "$tp/$m/constraint.sdc"
     PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "$name" "tpl_$name" "$src"
     rm -rf "$tp" ;;

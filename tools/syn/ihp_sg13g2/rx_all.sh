@@ -184,7 +184,12 @@ EOP
     cp "$D/hard/top_pdn.tcl" "$t/rx_all/pdn.tcl"
     cat "$D/hard/place.tcl" >> "$t/rx_all/macros.tcl"
     { echo "export SYNTH_BLACKBOXES =$cells"; echo "export HARD_CELLS =$cells"
-      echo "export PDN_TCL = /work/rx_all/pdn.tcl"; } >> "$t/rx_all/config.mk"
+      echo "export PDN_TCL = /work/rx_all/pdn.tcl"
+      # The macros' clock: by default up to four share a buffer over 3.8 mm and a block's pin
+      # gets the clock half a nanosecond late; the exponent keeps the grouping from hanging
+      # (silicon_probe.md, 2026-12-22).
+      echo "export CTS_ARGS = -sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2"
+    } >> "$t/rx_all/config.mk"
 fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "$OUT_CLOCK_LATENCY" ]; then

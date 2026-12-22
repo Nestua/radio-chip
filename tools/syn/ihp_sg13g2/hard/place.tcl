@@ -3,7 +3,7 @@
 # (twice the SRAM rows' gap, room for the halo's cut rows and the wires between). The SRAMs
 # stay on the edges (MACROS_TCL), so the blocks sit among the logic they talk to.
 set hard {}
-foreach i {u_data.u_n.u_track u_data.u_n.u_vit u_front} {
+foreach i {u_data.u_n.u_sym u_data.u_n.u_track u_data.u_n.u_vit u_front} {
   set inst [$block findInst $i]
   if {$inst ne "NULL"} { lappend hard $inst }
 }
