@@ -7911,3 +7911,68 @@ than the fading makes them.
 **Recommendation for Q26 / PR #235** (the founder decides): do not build the sum over four
 chains. Measure first a front that chooses its master at the event; if it holds most of the
 bound, amend ADR 0013 with that in place of the sum.
+
+## 2026-12-22 · R0-17 · A front that takes its packet from the strongest chain, chosen at its event: with two chains it is most of the way to a perfect front
+
+**What.** The entry above found the bound of a better master with the frame's place known. Here
+the front chooses for itself, in the integer model (`FixedRxConfig::master_chains`, default 1:
+chain 0, Q12 and the RTL). A model for a measurement, not a decision.
+- At an event the master becomes the chain with the most power over the rise's recent window
+  (64 samples, a sum each searching chain already has). The latch, the rotator, the LTF search
+  and the decision then read that chain's samples.
+- It stays while the search has a candidate or a decision is under way.
+- Detector B stays on chain 0. The hold and the rail check stay chain 0's (Q16). The hand-off
+  is unchanged: every chain keeps its own DC offset at the shared window.
+
+**Gate** (`tests/g2_rx_handoff_link.rs`):
+- with one chain hearing the frames, the front gives acquisition for acquisition what it gives
+  with that chain in chain 0's place, for each of the four;
+- copies of one chain give that chain's own run, trace for trace;
+- a louder burst on the other chain under a candidate does not take the packet over.
+- 7 of 8 mutants fail (weakest or neighbour chosen, never switched, the latch, the rotator or
+  the confirmation left on chain 0, a switch under a candidate). The eighth breaks ties the
+  other way, which only equal powers can show, and copies give the same samples.
+
+**Closed loop** (`rxlink event 4000`, `reports/rx_link_event.txt`; the frames of `rxlink search`,
+detector B on). Frames decoded in TGn D, 6 Mb/s, 60 octets:
+
+| SNR | shipped | sum over 4, chain 0 | choice of 2, no sum | **sum and choice of 2** | sum and choice of 4 | perfect front (1000 frames) |
+|---|---|---|---|---|---|---|
+| −3 dB | 0.099 | 0.126 | 0.101 | **0.144** | 0.163 | 0.169 |
+| −2 dB | 0.247 | 0.306 | 0.249 | **0.345** | 0.369 | 0.362 |
+| −1 dB | 0.412 | 0.505 | 0.417 | **0.561** | 0.595 | 0.586 |
+| 0 dB | 0.635 | 0.724 | 0.638 | **0.774** | 0.802 | 0.827 |
+| 2 dB | 0.869 | 0.928 | 0.875 | **0.962** | 0.973 | 0.972 |
+
+- **Sum and choice belong together.** The choice without the sum gives nothing: chain 0 has to
+  see the packet first.
+- **Two chains give most of it:** 10 % of frames lost at 1.3 dB, against 2.7 dB shipped, 1.7 dB
+  for the sum over four with chain 0 the master, and 1.1 dB with four (interpolated).
+- **AWGN is unchanged within the noise at two chains** (0.487 at −2 dB against 0.485, 0.868 at
+  −1 dB against 0.870). At four it loses up to 0.007 there.
+
+**False alarms of the integer search** (`rxlink noise 800`, `reports/rx_link_noise.txt`: 8·10⁸
+samples of ±8.3 MHz noise at −30 dBFS; the master chosen from the chains summed). Detector A's
+budget, 2.5·10⁻⁸ a sample, allows 20 events:
+
+| Summed over | A alone | A and B |
+|---|---|---|
+| 1 | 21 | 32 |
+| 2 | 16 | 27 |
+| 4 | 18 | 29 |
+
+No acquisition from noise in any. The summed θ and ρ, set on the float model, hold in integers.
+
+**Cost, estimated:** detector A's products, sums and history for one more chain, about 0.45 mm²
+placed (entry of 2026-12-20), a compare of two power sums, and a second blocker-output history
+of the decision's depth with the switches in front of its readers. The last two are not
+synthesised.
+
+**Not measured.**
+- Behind the AGC the chains' gains differ once a gain has moved, and the powers then compare
+  wrongly. At such levels any chain serves, but no run shows it.
+- Chains with unequal noise. A chain that is louder without being better would be chosen.
+- Longer frames and other rates; Doppler.
+
+**For the founder (Q26, PR #235):** amend ADR 0013 with "the search summed over two chains, the
+master the stronger of them at the event", in place of the sum over four. It changes Q12.
