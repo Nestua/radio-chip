@@ -8,7 +8,7 @@
 //
 // The joins: rx_data's in_ready is rx_handoff's out_ready (a register in rx_data, so the loop
 // has no combinational path); rx_data's verdict (sig_*) goes to rx_handoff, which takes it on
-// the next edge; rx_handoff's adc_count and end_stamp give rx_data its age.
+// the next edge; rx_handoff's age register gives rx_data its age.
 //
 // In: the ADC (in_valid with 12-bit in_re/in_im), ratio (the MAC's fs/fc register for rx_track).
 // Out: the MAC's events (rx_data's), and hold for the gain control (rx_handoff's).
@@ -59,7 +59,7 @@ module rx_top
     logic signed [Y_BITS-1:0] s_re, s_im;
     logic signed [P-1:0]      s_cfo;
     logic [7:0]               s_tag;
-    logic [15:0]              adc_count, end_stamp;
+    logic [15:0]              age;
 
     logic                     sig_valid, sig_fail, sig_patient;
     logic [7:0]               sig_tag;
@@ -77,14 +77,14 @@ module rx_top
         .sig_valid, .sig_tag, .sig_fail, .sig_symbols, .sig_patient,
         .out_ready(s_ready), .out_valid(s_valid), .out_end(s_end), .out_kind(s_kind),
         .out_first(s_first), .out_re(s_re), .out_im(s_im), .out_cfo(s_cfo), .out_tag(s_tag),
-        .hold, .adc_count, .end_stamp
+        .hold, .age
     );
 
     rx_data u_data (
         .clk, .rst_n, .ratio,
         .in_valid(s_valid), .in_ready(s_ready), .in_end(s_end), .in_kind(s_kind),
         .in_first(s_first), .in_re(s_re), .in_im(s_im), .in_cfo(s_cfo), .in_tag(s_tag),
-        .adc_count, .end_stamp,
+        .age,
         .sig_valid, .sig_tag, .sig_fail, .sig_symbols, .sig_patient,
         .rx_start, .rx_rate, .rx_length,
         .oct_valid, .oct_data, .oct_first, .oct_last, .oct_seed, .oct_service,

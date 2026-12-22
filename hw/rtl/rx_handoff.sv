@@ -37,14 +37,12 @@ module rx_handoff
     output logic signed [P-1:0]           out_cfo,
     output logic [7:0]                    out_tag,
     output logic                          hold,
-    output logic [CNT_W-1:0]              adc_count,
-    output logic [CNT_W-1:0]              end_stamp
+    output logic [CNT_W-1:0]              age
 );
     rx_handoff_n #(.NCH(1), .W(W)) u_n (
         .clk, .rst_n, .in_valid, .in_re, .in_im, .acq_valid, .acq_fft, .acq_cfo, .sig_valid,
         .sig_tag, .sig_fail, .sig_symbols, .sig_patient, .out_ready, .out_valid, .out_end,
-        .out_kind, .out_first, .out_re, .out_im, .out_cfo, .out_tag, .hold, .adc_count,
-        .end_stamp
+        .out_kind, .out_first, .out_re, .out_im, .out_cfo, .out_tag, .hold, .age
     );
 endmodule
 

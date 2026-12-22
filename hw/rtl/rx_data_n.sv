@@ -43,9 +43,9 @@
 // windows complete have been decoded (their last trellis step + 7 cycles), and never before the
 // verdict when SIGNAL's window was complete. The drop to every block is the end itself.
 //
-// The age (the founder, 2026-11-25; docs/gates/rx_data.md): rx_age = adc_count − end_stamp
-// modulo 2^16, both from rx_handoff (the samples written before this cycle, and the frame's
-// end in that count, taken when the verdict was applied), with rx_age_valid on the decoded and
+// The age (the founder, 2026-11-25; docs/gates/rx_data.md): rx_age is age, a register
+// of rx_handoff: the samples written before this cycle less the frame's end in that count,
+// taken on the verdict's edge, modulo 2^16, with rx_age_valid on the decoded and
 // the seed-zero ends only (status 0 and 1). rx_age means nothing without rx_age_valid. Golden
 // model: radio_phy::rx_data::rx_end_age.
 
@@ -76,9 +76,8 @@ module rx_data_n
     input  wire        [NCH-1:0][2:0]        xcvr,        // chain c's transceiver, held
     input  wire signed [NCO_PHASE_BITS-1:0]  in_cfo,
     input  wire        [7:0]                 in_tag,
-    // the age's count and the frame's end in it, from rx_handoff
-    input  wire        [15:0]                adc_count,
-    input  wire        [15:0]                end_stamp,
+    // the age, a register of rx_handoff
+    input  wire        [15:0]                age,
     // the verdict, to rx_handoff
     output logic                             sig_valid,
     output logic       [7:0]                 sig_tag,
@@ -245,7 +244,7 @@ module rx_data_n
         end
     end
     assign rx_age_valid = rx_end && rx_end_status <= 3'd1;
-    assign rx_age       = adc_count - end_stamp;
+    assign rx_age       = age;
 
     // ------------------------------------------------------------------ next state
     logic            open_d, mark_d, ended_d, drain_d, vseen_d, vok_d, sigblk_d, mend_d, ready_d;
