@@ -4022,3 +4022,35 @@ repair's choices of one run, not a structure.
   pipeline stages (latency, the model's schedule), or harden the blocks as macros.
 - Placement regions are not an option in this flow: a test fence (an OpenDB region around the
   tracker alone, `global_placement`) was ignored, and 7212 of 12 347 fenced cells landed outside.
+
+## 2026-12-22 · R0-08d · The whole's power grid: the flow's IR-drop figure is wrong, and what the LEF gives
+
+ORFS's `6_report.log` has a static IR-drop report that this journal had not read. It gives a worst
+drop on VDD of 40.9 % in `mh2_rx_all`, 22.7 % in `tq1`, 16.8 % in `tq2` and 19.9 % in `rq1`, with
+an average near 0.02 %.
+
+**Where.** In `mh2` 188 of 2.35 million supply nodes are below 1.0 V, in a few cell rows of
+detector A's multipliers (x 880–1080 µm, y 3500–3610 µm).
+- Every VDD row there has all its connections to the TopMetal1 stripes, 75.6 µm apart.
+- No cell draws an unusual power. The rows are dense: 4 to 7 mW each over 200 µm, against 5.3 mW
+  at the 99th percentile of all rows in the same columns.
+
+**Why the figure is wrong.** The platform's `setRC.tcl` replaces the resistances the report uses:
+
+| Layer | Used by the report | `sg13g2_tech.lef` |
+|---|---|---|
+| Metal1 | 1.367 Ω/sq | 0.135 Ω/sq |
+| Via1 to Via4 | 2 Ω a cut | 20 Ω a cut |
+| TopVia1 | 0.4 Ω a cut | 4 Ω a cut |
+
+**With the LEF's values** (`tools/syn/ihp_sg13g2/ir_drop.sh <run>`; typical corner, VDD only,
+the flow's default activity):
+
+| Run | Worst drop, platform values | Worst drop, LEF values |
+|---|---|---|
+| `mh2_rx_all` | 40.9 % (491 mV; recomputed, equal to the flow's) | **6.1 %** (74 mV) |
+| `tq2_rx_all` | 16.8 % | **3.1 %** (37 mV) |
+
+**Not shown:** VSS, the other corners, real activity, and dynamic drop. Timing here is at the full
+1.20 V, so a cell in the worst rows is slower than its report says. The project has no budget for
+the drop yet; one is needed before a tape-out of the whole.
