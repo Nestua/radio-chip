@@ -12,8 +12,9 @@
 #
 # Ours: info.yaml, docs/info.md, src/*.sv. From the template: the shuttle's configuration (two
 # keys added, USE_SLANG and VERILOG_DEFINES) and its workflows. Left out: the template's cocotb
-# test, its FPGA build and its netlist job, which runs that test. The shuttle's netlist has no
-# gate yet (silicon_probe.md 2026-12-22).
+# test, its FPGA build and its netlist job, which runs that test. The gate for the shuttle's
+# netlist is ours: ring_check.py, gl_file.sh, make -C hw tt_probe_gl (silicon_probe.md
+# 2026-12-22).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 pkg=$repo/hw/asic/tt/submission

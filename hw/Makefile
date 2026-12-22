@@ -228,11 +228,14 @@ tt_probe: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt vect
 # the gate-level netlist"). Not in BLOCKS: the netlist comes from the open flow on the build
 # server (tools/syn/ihp_sg13g2/gl_netlist.sh), not from this tree. Zero-delay; lint off for the
 # generated netlist only. Usage: make -C hw tt_probe_gl GL=/path/to/tt_probe_gl.v
+# The shuttle's netlist has the submission's top: GL_TOP=tt_um_nestua_radio_probe, with GL made
+# by tools/syn/ihp_sg13g2/gl_file.sh from LibreLane's netlist.
+GL_TOP ?= tt_probe
 tt_probe_gl: vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt vectors/round_sat.txt
 	@test -n "$(GL)" || { echo "give GL=<path to tt_probe_gl.v>"; exit 2; }
 	rm -rf obj_dir/tt_probe_gl && mkdir -p obj_dir/tt_probe_gl
 	$(VERILATOR) --cc --exe --build -Wno-fatal -Wno-lint -Wno-style --x-assign unique --x-initial unique \
-		--Mdir obj_dir/tt_probe_gl --top-module tt_probe $(GL) tb/tb_tt_probe.cpp -o sim_tt_probe_gl
+		--Mdir obj_dir/tt_probe_gl --prefix Vtt_probe --top-module $(GL_TOP) $(GL) tb/tb_tt_probe.cpp -o sim_tt_probe_gl
 	./obj_dir/tt_probe_gl/sim_tt_probe_gl vectors/scrambler.txt vectors/conv_encoder.txt vectors/cordic.txt \
 		vectors/round_sat.txt +verilator+rand+reset+2
 
