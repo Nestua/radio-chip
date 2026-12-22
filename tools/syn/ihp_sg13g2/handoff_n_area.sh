@@ -23,7 +23,7 @@ module $top (input wire clk, input wire rst_n, input wire in_valid,
   output logic out_valid, output logic out_end, output logic [1:0] out_kind,
   output logic out_first, output logic [$n*13-1:0] out_re, output logic [$n*13-1:0] out_im,
   output logic [21:0] out_cfo, output logic [7:0] out_tag, output logic hold,
-  output logic [15:0] adc_count, output logic [15:0] end_stamp);
+  output logic [15:0] age);
   rx_handoff_n #(.NCH($n)) u (.*);
 endmodule
 \`default_nettype wire

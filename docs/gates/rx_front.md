@@ -7619,3 +7619,87 @@ RFIC's filter is not this 65-tap one, so its entries come from this method on it
 |---|---|---|---|---|
 | `db1`, own history and energy | 0.588 mm² | +0.86 ns | +0.23 ns | |
 | `db2`, on `det_a`'s | 0.366 mm² (−38 %) | +0.86 ns | +0.29 ns | 0 |
+
+## 2026-12-22 · R0-08c · Q25: the front as a whole with detector B meets 160 MHz setup and hold, with 17 slew and load violations left
+
+`fb3_rx_front`: `rx_front` of 7d03dd9 (#237), IHP SG13G2, 160 MHz, typical corner, through the
+flow on the build server (`6_report.json`, `5_2_route.json` of the kept copy
+`asic-fb3_rx_front-keep`). `fr2` is the last front run without B (d1cd56f):
+
+| | `fr2`, without B | `fb3`, with B |
+|---|---|---|
+| Setup | +0.34 ns | **+0.21 ns**, 0 failing endpoints |
+| Hold | +0.15 ns | **+0.16 ns**, 0 failing endpoints |
+| Routing and antenna violations | 0 | 0 |
+| Pins over the slew limit (worst) | 0 | **8** (21 % over: 0.58 for 0.48 ns) |
+| Pins over the load limit (worst) | 0 | **9** (12 % over) |
+| Pins over the fanout limit | 40 | 191 |
+| Cells and SRAMs | 4.876 mm² | 5.541 mm² |
+| Flip-flops | 23 092 | 25 184 |
+| Clock buffers (count, area) | 3 799, 0.172 mm² | 9 541, 0.433 mm² |
+| Power (default activity) | 0.545 W | 0.838 W |
+
+- **The open question of the `db1`/`db2` entry is answered:** `det_a`'s window drives B's taps as
+  well, and its paths still have +0.42 ns or more. The worst path is in the latch's memory
+  (`u_latch.wa` → `u_cline.u_b.rdata`).
+- **Not clean yet:** 8 pins are over the slew limit and 9 over the load limit, where `fr2` had none.
+  The 8 slew pins are inputs of 512-word SRAMs: seven data pins of `det_a`'s history, one address
+  pin of `rx_decide`'s. They have to go before this front could be a macro.
+- **The differences are not B's price alone.** Other RTL changed between the two commits
+  (`det_a`, `dc_block`, `rx_latch`), and the clock tree is another one. `det_b` alone is 0.366 mm².
+- **0.26 mm² of the 0.665 is clock buffers.** Clock tree synthesis got no further in the H-tree on
+  `fb1` (default options, stopped after about 68 min) and `fb2` (macro clusters of 2 within 500 µm,
+  about 6 min); `fb3` is `fb1`'s placement continued with
+  `-clustering_exponent 2` added to `fb2`'s options, and its H-tree is deeper than `fr2`'s. In a
+  repeat of that step alone, one more level of register clustering (`-sink_clustering_levels 1`)
+  took the tree from 8 593 buffers to 5 459 and the estimated power from 0.833 to 0.728 W. That is
+  not carried through routing yet.
+- **IR drop** (VDD, static, typical): the flow prints 21.9 %, with the platform's wrong wire and via
+  resistances; with the LEF's values it is **3.4 %**.
+
+**Corners** (`corner.sh fb3|fr2 <corner> rx_front`, which now takes the top as a third argument; the
+cells change corner, the wires do not; the SRAMs' fast Liberty is their −55 °C one). `typ` gives the
+flow's figures back:
+
+| Setup / hold, ns | typ 1.20 V 25 °C | slow 1.08 V 125 °C | fast 1.32 V −40 °C |
+|---|---|---|---|
+| `fr2`, without B | +0.34 / +0.15 | −3.10 / +0.15 | +2.07 / +0.11 |
+| `fb3`, with B | +0.21 / +0.16 | **−3.36** / +0.15 | +2.18 / **+0.12** |
+
+Hold is met in all three. The slow corner asks for a cycle of about 9.6 ns, inside the 9.4 to 9.8 ns
+that nine wholes gave (`silicon_probe.md`): the front does not close 160 MHz there, as
+the whole does not.
+
+Not shown: the front with the smaller tree through routing; a second placement (one seed here, and
+the front has moved 0.5 ns between seeds before); main's `cordic_iter` (#240), newer than this run.
+
+## 2026-12-22 · R0-08d · The frame's age as one register of the hand-off: no logic before the output
+
+In two wholes with macros, `mk4` and `mk5` (build server, reports `paths_4_cts.out` of
+`asic-mk4_rx_all` and `asic-mk5_rx_all`, still in the flow), the worst path after the clock tree is `u_ho.u_n.end_stamp` → `rx_age`: −2.02 and −1.96 ns, a 16-bit subtraction and the wire
+to the pins. About 2.4 ns of the shortfall is the probe's own constraint (it assumes a clock arriving
+after 2.0 ns; it arrives after 3.8 to 4.8), but an output bus behind a subtraction is a cost to
+whatever reads it as well.
+
+**The change.** `rx_handoff_n` kept `adc_count` and `end_stamp`, and `rx_data_n` subtracted them. Now
+the hand-off keeps the difference, `age`: a sample adds 1; a verdict loads
+`in_valid + 1 + (wr_off or age0) − sig_hend`. `rx_age` is that register. 16 flip-flops and the
+subtraction less, in both the one-chain and the N-chain modules. No model, vector or cycle changes.
+
+**Checks** (working tree on 8040c44):
+- **Equality for any input**, `tools/syn/ihp_sg13g2/age_eq.sh <old> <new>` (Yosys SAT, on the build
+  server): the old file's counter and stamp load are put as text into the new module, beside its own
+  signals. From any state where `age = adc_count − end_stamp`, it holds a clock later, for every
+  input. "Proved" for this change; refused for five wrong versions (below: 1, 3, 4, 8, and a load
+  that ignores a declaration in its own cycle).
+- **G3**, vectors unchanged, 0 mismatches each: `handoff` (six runs), `handoff_n` (2, 4, 8 chains),
+  `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n`; `handoff_forced`: 0 of 240 cases differ. `tb_handoff`
+  now compares `age` in every cycle, before the first stamp too.
+- **Mutants**, in `make handoff` (7 in `make rx_data`): (1) the load without `in_valid`: 117 654
+  mismatches; (2) without the 1: 4 979 017; (3) with the previous verdict's length: 2 061 889;
+  (4) on a failed verdict: 297 078; (5) the count stopped: 8 998 397; (6) the increment over the
+  load: 117 654; (7) `rx_age` one more: 62; (8) `wr_off` for `age0`, a verdict in the very cycle of
+  a new declaration: **0, in `handoff` and `handoff_forced`** (the others were not tried). Those
+  vectors do not have that cycle; the proof refuses it.
+
+Not shown: the timing in a placed whole.

@@ -12,10 +12,9 @@
 //     out_first on a mark;
 //   - the offset (a probe the wrapper brings out of the block): registered in exactly the
 //     cycle the schedule says, not the cycle before, with the model's value;
-//   - adc_count in every cycle: the samples played before that cycle since the reset, mod
-//     2^16 (run_handoff's count_before);
-//   - end_stamp in every cycle from the segment's first stamp on: the vectors' latest stamp
-//     (S lines: the cycle it is first seen in, the value), and not seen a cycle early.
+//   - age in every cycle: the samples played before that cycle since the reset (run_handoff's
+//     count_before) less the vectors' latest stamp (S lines: the cycle it is first seen in,
+//     the value; 0 before the first), mod 2^16, and a stamp not seen a cycle early.
 // A segment with a digest lists no beats: their count and a digest over cycle and fields.
 //
 // usage: sim_handoff <vectors.txt> <R> <D> <W>   (segments of other R or W are skipped; D
@@ -284,15 +283,16 @@ struct Gate {
                 ++cycles;
                 hold_cycles += hold;
                 if (dut.hold != hold) fail("hold", c, dut.hold, hold);
-                if (dut.adc_count != (played & 0xffff)) fail("adc_count", c, dut.adc_count, played & 0xffff);
+                const long age = (played - (stamp >= 0 ? stamp : 0)) & 0xffff;
+                if (dut.age != age) fail("age", c, dut.age, age);
                 if (stamp >= 0) {
                     ++stamp_cycles;
                     if (st != s.stamps.end()) ++stamps;
-                    if (dut.end_stamp != stamp) fail("end_stamp", c, dut.end_stamp, stamp);
                 }
                 const auto early = s.stamps.find(c + 1);
-                if (early != s.stamps.end() && dut.end_stamp == early->second && early->second != stamp)
-                    fail("end_stamp registered a cycle early", c, dut.end_stamp, stamp);
+                if (early != s.stamps.end() && early->second != stamp &&
+                    dut.age == ((played - early->second) & 0xffff))
+                    fail("the stamp shows in age a cycle early", c, dut.age, age);
                 const auto o = s.offsets.find(c);
                 if (o != s.offsets.end()) {
                     ++offsets;

@@ -54,15 +54,16 @@
 // not wait for out_ready. A beat that is not taken may be replaced at a tick: a sample by
 // the mark of its stream's end, and the pins go quiet until the next stream's first cycle.
 //
-// The age's count and stamp (the founder, 2026-11-25; docs/gates/rx_data.md): adc_count, the
-// ADC samples written since reset, modulo 2^16 (a register: in cycle c, the samples whose
-// cycle is before c); end_stamp, the frame's end in that count, registered on the edge of a
-// verdict strobe that is kept with a length (the tag of the packet declared last): the count of T1's first window sample (adc_count − 1 −
-// wr_off, fixed for the packet) plus the frame's end from it (SIGNAL_END + BACKOFF + 80 per data
-// symbol, the model's packet_end). rx_data gives rx_age = adc_count − end_stamp.
+// The age (the founder, 2026-11-25; docs/gates/rx_data.md): in cycle c, the ADC samples written
+// before c less the frame's end in the same count, modulo 2^16. One register: a sample adds 1,
+// and a verdict strobe that is kept with a length (the tag of the packet declared last) loads
+// it on its own edge with the samples written since the frame's end. T1's first window sample
+// is 1 + wr_off samples back, fixed for the packet, and the frame's end is SIGNAL_END + BACKOFF
+// + 80 per data symbol after it (the model's packet_end; the vectors' S lines carry it as a
+// stamp in the count since reset). rx_data gives it out as rx_age, with no logic behind it.
 //
-// After a reset nothing of a packet is left: no beat, no hold, the tag 0, the count and the
-// stamp 0.
+// After a reset nothing of a packet is left: no beat, no hold, the tag 0, the age
+// 0 (until the first stamp it counts the samples since the reset).
 
 `default_nettype none
 
@@ -101,8 +102,7 @@ module rx_handoff_n
     output logic signed [P-1:0]           out_cfo,
     output logic [7:0]                    out_tag,
     output logic                          hold,
-    output logic [CNT_W-1:0]              adc_count,
-    output logic [CNT_W-1:0]              end_stamp
+    output logic [CNT_W-1:0]              age
 );
     // The model's constants (rx_front_fixed.rs: HandoffConfig::default, HANDOFF_TAIL,
     // MAX_DATA_SYMBOLS; IEEE 802.11-2020 §17.3.5.4 for the longest PPDU).
@@ -127,10 +127,6 @@ module rx_handoff_n
     always_ff @(posedge clk) begin
         if (!rst_n)        wr_cnt <= '0;
         else if (in_valid) wr_cnt <= wr_cnt + 1'b1;
-    end
-    always_ff @(posedge clk) begin
-        if (!rst_n)        adc_count <= '0;
-        else if (in_valid) adc_count <= adc_count + 1'b1;
     end
     // The history itself, a chain's, is in its slice (rx_hand_slice.sv): written at wr_cnt,
     // read at rd_ptr, the same addresses in every chain.
@@ -275,7 +271,7 @@ module rx_handoff_n
             tag       <= '0;
             rails     <= '0;
             c32       <= '0;
-            end_stamp <= '0;
+            age       <= '0;
             declared  <= 1'b0;
         end else begin
             if (declare) declared <= 1'b1;
@@ -301,11 +297,13 @@ module rx_handoff_n
                 end
             end
             if (accept && !sig_fail && (declared || declare))
-                // The stamp on the strobe's own edge, from the packet declared last (the one
-                // whose tag it carries): its window's count is adc_count − 1 − wr_off, or, in
-                // a declaration's cycle, − age0. Not at the tick that applies the verdict: a
-                // paused ADC gives no tick (the review of 2026-11-25).
-                end_stamp <= adc_count - CNT_W'(1) - CNT_W'(declare ? age0 : wr_off) + CNT_W'(sig_hend);
+                // On the strobe's own edge, from the packet declared last (the one whose tag it
+                // carries): its window began 1 + wr_off samples back, or, in a declaration's
+                // cycle, 1 + age0; this cycle's sample is one more. Not at the tick that applies
+                // the verdict: a paused ADC gives no tick (the review of 2026-11-25).
+                age <= CNT_W'(in_valid) + CNT_W'(1) + CNT_W'(declare ? age0 : wr_off) - CNT_W'(sig_hend);
+            else if (in_valid)
+                age <= age + 1'b1;
             if (accept) begin
                 slot_v    <= 1'b1;
                 slot_fail <= sig_fail;

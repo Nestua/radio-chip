@@ -269,6 +269,7 @@ pub struct HandoffRun {
 }
 
 /// Bits of the free-running count of samples written (`adc_count`) and of the stamp.
+/// Both are the model's: the RTL keeps their difference, the age, in one register.
 pub const COUNT_BITS: u32 = 16;
 
 /// A count of samples modulo 2^[`COUNT_BITS`].
