@@ -4049,8 +4049,60 @@ the flow's default activity):
 | Run | Worst drop, platform values | Worst drop, LEF values |
 |---|---|---|
 | `mh2_rx_all` | 40.9 % (491 mV; recomputed, equal to the flow's) | **6.1 %** (74 mV) |
+| `tq1_rx_all` | 22.7 % | **4.3 %** (52 mV) |
 | `tq2_rx_all` | 16.8 % | **3.1 %** (37 mV) |
 
 **Not shown:** VSS, the other corners, real activity, and dynamic drop. Timing here is at the full
 1.20 V, so a cell in the worst rows is slower than its report says. The project has no budget for
 the drop yet; one is needed before a tape-out of the whole.
+
+## 2026-12-22 · R0-08d · Q30: the tracker and the Viterbi decoder as macros, and the clock tree
+
+*In progress: `mh5` and `mh7` have no final yet.* The two blocks are hardened alone
+(`hard/block.sh`) and placed in the whole as macros (`HARD` in `rx_all.sh`). Setup in ns at the
+typical corner, 160 MHz:
+
+| Run | Clock tree options | Placement | Clock tree | Global route | Final, setup | Hold |
+|---|---|---|---|---|---|---|
+| `mh1_rx_all` | default | −2.95 | −0.67 | −0.48 | **−0.22** (30 endpoints) | −0.10 (1 endpoint) |
+| `mh2_rx_all` | default | −2.60 | −0.51 | −0.79 | **−0.54** (30 endpoints) | +0.12 |
+| `mh3_rx_all` | default | −3.58 | −0.68 | stopped | | |
+| `mh5_rx_all` | macro groups of 2 within 500 µm | `mh3`'s | −0.66 | −0.58 | | |
+| `mh7_rx_all` | the same, clustering exponent 2 | `mh4`'s, −3.03 | −0.27 | | | |
+
+`mh1` and `mh2` have 0 routing violations. All 30 endpoints of both are the tracker macro's output
+into `u_cordic`'s input registers.
+
+**Why: the macros' clock.** In `mh3` the clock reaches the tracker's pin at 4.38 ns and the
+register that takes its output at 3.85 ns. TritonCTS puts up to four macros on one buffer, up to
+3.8 mm apart, and repairs the long wires with more buffers. The clock tree alone on `mh3`'s
+placement, before timing repair (`hard/cts_trial.tcl`):
+
+| Macro groups | Clock at the tracker | Worst from the tracker | Worst from the Viterbi |
+|---|---|---|---|
+| default (4, 3 816 µm) | 4.42 ns | −0.87 | +0.19 |
+| 2, 500 µm | 3.66 ns | **−0.11** | +0.68 |
+
+In `mh5` that path is at −0.05 after global route. Groups of 1 within 50 µm crash OpenROAD.
+
+**The clock tree can hang.** `fb1_rx_front` and `mh6_rx_all` (`mh5`'s options on `mh4`'s
+placement) stood for over an hour in the macros' H-tree, which takes seconds. On `fb1`'s
+placement only `-clustering_exponent 2` (default 4) got through; other group sizes, no sink
+clustering, buffer distance, wire unit, obstruction awareness and the unbalance ratio did not.
+
+**What limits `mh5` now** is `rx_symbol_n`'s `r4_re`/`r4_im` → `r5_m` and `sum_*`. About 2.6 ns
+of the worst path is buffers on the wire from `r4_im`, and 16 small buffers in a row were added
+by timing repair. Another repair does not help (`hard/repair_trial.tcl`, `mh3`'s placement,
+clock tree and setup repair only):
+
+| Repair | After repair | After legalising | TNS |
+|---|---|---|---|
+| default (reproduces `mh5`: −0.66, 481 buffers) | −0.66 | −0.81 | −17.7 |
+| no buffer insertion | −1.00 | −1.00 | −19.2 |
+| sizing first | −0.66 | −0.81 | −17.7 |
+| default, clustering exponent 2 | −0.63 | −0.87 | −19.8 |
+
+So the exponent is not what makes `mh7` better: its placement is.
+
+**`mh1`'s hold violation** is one pair of FFT registers with no logic between them
+(`g_stage[4].q[32]` → `g_stage[5].pprev`), on different branches of the clock tree.
