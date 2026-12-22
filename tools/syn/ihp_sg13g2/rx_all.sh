@@ -45,8 +45,9 @@
 # CORE_CLOCK_LATENCY=<ns> (empty unless given): the arrival assumed for the registers' own
 # clock until the clock tree is built (the flow's set_propagated_clock then drops it: checked
 # on mk5's database). With it equal to the two above, inputs and outputs are as hard in
-# placement as after the tree. The trees of mk4, mk5 and mh7 arrive after 3.5 to 4.8 ns, not
-# 2.0 to 2.5 (silicon_probe.md, 2026-12-22).
+# placement as the flow thinks they will be. Do not take the number from the report after the
+# clock tree: its wires are estimates, and the same tree arrives after 3.9 to 5.2 ns there,
+# 2.2 to 2.8 after global routing (mk5; silicon_probe.md, 2026-12-22).
 #
 # DECIDE_CHANNEL=<um> (with MACROS_TCL=rx_all_macros.tcl only; 240 unless given; empty for
 # back to back): rx_decide's two history

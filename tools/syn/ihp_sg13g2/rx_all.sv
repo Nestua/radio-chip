@@ -8,8 +8,8 @@
 // top level, which has its own G0 to come. Every connection is by the modules' own port
 // names and widths; nothing is between them but the reset's flip-flop: a chip gives its blocks a
 // reset registered on their clock, and without it the pin's delay counts against a path through
-// every block (mk6: -0.88 ns; silicon_probe.md, 2026-12-22). The front's acq_t1, acq_coarse and
-// acq_fine (for the gates and the block above) end here.
+// every block (since 2026-12-22, mk7 on; to repeat a run before it take this file of a1f90d2). The
+// front's acq_t1, acq_coarse and acq_fine (for the gates and the block above) end here.
 
 `default_nettype none
 

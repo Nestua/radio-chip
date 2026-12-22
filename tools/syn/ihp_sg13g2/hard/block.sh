@@ -104,6 +104,8 @@ EOT
 abstract)
     [ $# -eq 3 ] || die "abstract <tag> <module>"
     m=$3; d=$R/asic-$2_$m; [ -f "$d/DONE" ] && [ "$(cat "$d/DONE")" = 0 ] || die "$d has not ended well"
+    # Views of an earlier try do not outlive a failure of this one.
+    [ ! -d "$d/views" ] || rm -r "$d/views"
     docker run --rm -v "$(cat "$d/SOURCE")":/repo:ro -v "$d":/work openroad/orfs:latest bash -lc \
         "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; cd /OpenROAD-flow-scripts/flow; \
          make DESIGN_CONFIG=/work/$m/config.mk WORK_HOME=/work/$m/run generate_abstract" \

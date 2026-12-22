@@ -27,7 +27,10 @@ proc row {y top o names widths heights x0 x1 g} {
   global block
   set nn {}; set ww {}; set hh {}
   foreach n $names wi $widths hi $heights {
-    if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
+    if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} {
+      if {[info exists ::env(HARD_CELLS)]} continue
+      error "row: no SRAM $n in the whole, and no hardened block to hold it"
+    }
     lappend nn $n; lappend ww $wi; lappend hh $hi
   }
   if {[llength $nn] == 0} { return }
