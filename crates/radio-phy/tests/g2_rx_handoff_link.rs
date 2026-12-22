@@ -796,3 +796,47 @@ fn the_chosen_master_is_chain_0_of_the_reordered_scene() {
     }
     assert!(acquisitions >= 80, "{acquisitions}");
 }
+
+/// The master stays once the search has a candidate: a louder periodic burst that starts on
+/// chain 1 at the end of chain 0's long symbols makes an event, and chain 0's packet is still taken
+/// from chain 0.
+#[test]
+fn a_louder_chain_does_not_take_over_a_candidate() {
+    let cfg = RxConfig::new(FS);
+    for seed in 0..8u64 {
+        let mut adc = scene(2, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa600 + seed);
+        let mut rng = Rng::new(seed);
+        for (n, v) in adc[1].iter_mut().enumerate() {
+            let a = f64::from(u8::from(n >= 500 + 320)) * 1800.0;
+            let th = std::f64::consts::TAU * (3 * n) as f64 / 16.0;
+            *v = (
+                (a * th.cos() + rng.gaussian() * 20.0) as i16,
+                (a * th.sin() + rng.gaussian() * 20.0) as i16,
+            );
+        }
+        let first = |master_chains| {
+            let mut front = RxFrontFixed::new(
+                cfg.clone(),
+                FixedRxConfig {
+                    master_chains,
+                    ..summed(2)
+                },
+            );
+            front.set_search_b(false);
+            let mut late_event = false;
+            let acquired = (0..adc[0].len()).find_map(|n| {
+                let (a, t) = front.push_link_traced(adc[0][n], &[adc[1][n]]);
+                late_event |= t.event && n >= 820;
+                a
+            });
+            (acquired.unwrap(), late_event)
+        };
+        let (want, late_event) = first(1);
+        assert!(late_event, "seed {seed}: no event under the candidate");
+        assert!(
+            (680..=700).contains(&want.fft_start),
+            "seed {seed}: {want:?}"
+        );
+        assert_eq!(first(2).0, want, "seed {seed}");
+    }
+}
