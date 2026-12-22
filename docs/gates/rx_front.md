@@ -7554,8 +7554,8 @@ question for that run.
 entry per analog-filter setting, written at calibration. The entry of 2026-12-19 has the numbers
 for detector A alone. Since Q25 the front's event is A ∨ B, and B had none.
 
-**Method** (`rxfront calib 2000`, 2 000 M noise samples per filter, 4 000 frames a point; the
-same frames and noise for every filter; seeds per block, so the result does not depend on the
+**Method** (`rxfront calib 2000`, 2 000 M noise samples per filter, 4 000 frames a point, the
+same frames and noise for every filter in the Pd part; seeds per block, so the result does not depend on the
 thread count).
 - **Filters:** the tool's 65-tap low-pass at ±8.3, 7.5, 6.5 and 5 MHz, as before.
 - **Budget:** 1 FA/s with a margin of 2, spent on one sample in D. Each detector gets half, since
@@ -7573,8 +7573,9 @@ rate of the reset values 185 and 410, always on, both detectors summed, against 
 | ±6.5 MHz | 270 | 390 | 140 | 316 | ×9.2 |
 | ±5 MHz | 370 | 386 | 210 | 318 | ×122 |
 
-The D 1 values rest on 18 to 24 events each, so on a rate known to about ±22 %. The D 250 ones
-rest on about 5 000.
+The D 1 values rest on 18 to 24 events each, so on a rate known to
+no better than about ±22 % (B counts every sample over its threshold, and neighbouring samples
+are not independent). The D 250 ones rest on about 5 000.
 
 **Pd of A ∨ B** (first event within 80 samples of the STF's start):
 
@@ -7582,9 +7583,12 @@ rest on about 5 000.
 |---|---|---|---|---|
 | ±8.3 MHz | −2 dB | 0.669 | 0.638 | 0.929 |
 | ±8.3 MHz | 0 dB | 0.979 | 0.971 | 0.998 |
+| ±7.5 MHz | −2 dB | 0.601 | 0.521 | 0.898 |
 | ±7.5 MHz | 0 dB | 0.967 | 0.932 | 0.998 |
+| ±6.5 MHz | −2 dB | 0.552 | 0.402 | 0.848 |
 | ±6.5 MHz | 0 dB | 0.956 | 0.873 | 0.994 |
 | ±6.5 MHz | 2 dB | 1.000 | 0.996 | 0.999 |
+| ±5 MHz | −2 dB | 0.371 | 0.048 | 0.426 |
 | ±5 MHz | 0 dB | 0.837 | 0.335 | 0.882 |
 | ±5 MHz | 2 dB | 0.992 | 0.822 | 0.994 |
 
@@ -7597,16 +7601,19 @@ At 4 dB every entry finds at least 0.993.
 - **The design's own filter needs nothing.** At ±8.3 MHz the reset pair gives 0.7 FA/s: inside
   1 FA/s, but not inside the margin of 2. The entry that keeps the margin costs 0.03 of Pd at
   −2 dB and 0.008 at 0 dB.
-- **In a slot the narrow filters cost little.** Down to ±6.5 MHz the D 250 entries find at least
-  0.99 at 0 dB.
-- **Always on behind ±5 MHz, the even split of the budget is a poor choice:** A at 370 finds
-  little, and Pd at 0 dB falls to 0.33. Whoever needs that case should split the budget again.
+- **In a slot the narrow filters cost little at 0 dB, not below.** Down to ±6.5 MHz the D 250
+  entries find at least 0.99 at 0 dB. At −2 dB Pd falls from 0.93 to 0.90 (±7.5 MHz), 0.85
+  (±6.5) and 0.43 (±5).
+- **Always on behind ±5 MHz, holding the budget is expensive:** Pd at 0 dB falls from 0.84 to
+  0.33. The entry of 2026-12-19 found the same for A alone with the whole budget (0.31), so the
+  filter and the budget cost it, not the union. Another split of the budget was not measured.
 
 **Nothing in the RTL or the model changes.** The reset values stay. The table is for whoever
 writes the registers (the MAC's driver, R3), and it assumes white noise ahead of the filter: a real
 RFIC's filter is not this 65-tap one, so its entries come from this method on its own response.
 
-**Q25, `db2_det_b` final** (typical corner; the entry above had synthesis only):
+**Q25, `db2_det_b` final** (`ONLY=det_b front_mem_blocks.sh db2` on #237's RTL, build server,
+`6_report.json` of `asic-db2_det_b`; typical corner; the entry above had synthesis only):
 
 | `det_b` alone | Placed area | Setup | Hold | DRC |
 |---|---|---|---|---|
