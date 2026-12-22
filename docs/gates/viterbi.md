@@ -361,3 +361,46 @@ has not been tried.
 **Decision (the founder, 2026-11-23, asked with these figures): register exchange stays**
 (ADR 0010, decision 4, confirmed). The gated clock and a switching simulation for power
 come later, with the clock-gating wrapper; the traceback memory is not built.
+*The switching simulation: 2026-12-22, last entry.*
+
+## 2026-12-22 · probe · power from the netlist's own switching: 0.22 W steady, 0.11 W doing nothing
+
+The flow's 0.394 W assumes how often inputs switch. `switching/power.sh` (new, in
+`tools/syn/ihp_sg13g2/`) instead simulates the routed netlist of `mv2` with its own cell and wire
+delays (SDF) and gives OpenSTA the toggles it saw. Typical corner, extracted wires, 160 MHz.
+Stimulus: random bits through the standard's encoder, soft values of amplitude 48, noise 24.
+
+| W | Flip-flops | Logic | Clock tree | Total |
+|---|---|---|---|---|
+| The flow's default activity | 0.079 | 0.275 | 0.040 | **0.394** |
+| A step every cycle | 0.093 | 0.085 | 0.040 | **0.219** |
+| A step every third cycle (54 Mb/s) | 0.077 | 0.042 | 0.040 | **0.160** |
+| No input, clock running | 0.065 | 0.000 | 0.040 | **0.106** |
+
+- **The flow's estimate is 1.8 times too high here,** 2.5 times at the highest rate of the 20 MHz
+  legacy modes. Its powers for the other blocks rest on the same assumption and have not been checked
+  this way: they may be off in either direction.
+- **0.106 W is the clock alone** (tree and the clock pins of 7 012 flip-flops): half of the power in
+  steady decoding, two thirds at 54 Mb/s, all of it between packets. A gated clock could save up to
+  that in the cycles without a step, before its own cells; with a step in every cycle nearly nothing,
+  because the metrics and paths load each time. Not tried.
+- **Glitches** are 44 % of the combinational cells' toggles: 73.0 million in 2 700 cycles against 40.8
+  million between settled values. Without delays (Verilator's activity) the steady total is 0.176 W.
+
+How far to trust it:
+
+- The simulated netlist decodes every bit sent in the three modes (2 900, 2 904 and 205 bits). With 20
+  gates inverted, with gate delays tripled, or with the output stopped half way it does not, and the
+  script refuses the result.
+- Without its delays' effect (settled values only) the simulator was compared with Verilator on the
+  same netlist and an equivalent stimulus: of 52 496 cells one differs by more than two toggles in the
+  steady mode, none in the third-rate one.
+- 52 496 of the 53 606 drivers have a recorded activity; the other 1 110 are clock buffers, whose
+  activity OpenSTA takes from the clock. A first try had none for most of the logic (Verilator
+  leaves out names that start with an underscore) and filled the gaps with assumptions; the count
+  of annotated pins showed it, and the script now refuses more than 0.1 % without one.
+- A glitch counts as a full swing or not at all, and the delays are the longest of each arc. One noise
+  level, one netlist, typical corner; no SRAM in this block.
+
+Command, on the build server: `switching/power.sh <mv2's results> viterbi
+switching/viterbi_stim.py out_valid out_bit 100`.
