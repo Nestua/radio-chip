@@ -7672,3 +7672,30 @@ the whole does not.
 
 Not shown: the front with the smaller tree through routing; a second placement (one seed here, and
 the front has moved 0.5 ns between seeds before); main's `cordic_iter` (#240), newer than this run.
+
+## 2026-12-22 · R0-08d · The frame's age as one register of the hand-off: no logic before the output
+
+In the placed wholes `mk4` and `mk5` (`silicon_probe.md`, with that branch) the worst path after the
+clock tree is `u_ho.u_n.end_stamp` → `rx_age`: −2.02 and −1.96 ns, a 16-bit subtraction and the wire
+to the pins. About 2.4 ns of the shortfall is the probe's own constraint (it assumes a clock arriving
+after 2.0 ns; it arrives after 3.8 to 4.8), but an output bus behind a subtraction is a cost to
+whatever reads it as well.
+
+**The change.** `rx_handoff_n` kept `adc_count` and `end_stamp`, and `rx_data_n` subtracted them. Now
+the hand-off keeps the difference, `age`: a sample adds 1; a verdict loads
+`in_valid + 1 + (wr_off or age0) − sig_hend`. `rx_age` is that register. 16 flip-flops and the
+subtraction less, in both the one-chain and the N-chain modules. No model, vector or cycle changes.
+
+**Checks** (working tree on 8040c44):
+- **Equality for any input:** if `age = adc_count − end_stamp` holds in a cycle, it holds in the next,
+  for every value of the inputs and of the two registers (yosys `sat`, one step; it holds at the
+  reset, 0 = 0 − 0). The same proof refuses the load without `in_valid`.
+- **G3**, vectors unchanged, 0 mismatches each: `handoff` (six runs), `handoff_n` (2, 4, 8 chains),
+  `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n`; `handoff_forced`: 0 of 240 cases differ. `tb_handoff`
+  now compares `age` in every cycle, before the first stamp too.
+- **Mutants:** seven of eight fail: the load without `in_valid`, without the 1, with the previous
+  verdict's length, on a failed verdict; the count stopped; the count's increment over the load;
+  `rx_age` one more. **One passes every gate:** `wr_off` for `age0`, a verdict in the very cycle of a
+  new declaration. No vector has that cycle (nor had the old code's); only the proof covers it.
+
+Not shown: the timing in a placed whole.
