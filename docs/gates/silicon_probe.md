@@ -4060,7 +4060,7 @@ the drop yet; one is needed before a tape-out of the whole.
 
 ## 2026-12-22 · R0-08d · Q30: the tracker and the Viterbi decoder as macros, and the clock tree
 
-*In progress: `mk4`, `mk5` and `mk7` are in the flow.* The two blocks are hardened alone
+*In progress: `mk7` is in the flow.* The two blocks are hardened alone
 (`hard/block.sh`) and placed in the whole as macros (`HARD` in `rx_all.sh`). Setup in ns at the
 typical corner, 160 MHz:
 
@@ -4170,6 +4170,20 @@ The totals of `mh3` leave out its two hardened blocks (see below). The option is
 | `mk1` | row | −3.89 | −2.38 | −2.38 |
 | `mk4` | column | −1.93 | −1.90 | −0.70 (`rx_symbol_n` → `u_cordic`) |
 | `mk5` | column | −1.96 | −1.93 | **−0.16** (the same path) |
+
+Routed, both without routing violations, 13.5 and 13.6 mm² of placed cells and macros, typical
+corner unless named:
+
+| Run | Global route | Setup | Hold | Fast corner, hold | Over the slew / load limit | Clock buffers | IR drop |
+|---|---|---|---|---|---|---|---|
+| `mk4` | −0.20 | **−0.37** (TNS −5.0) | +0.20 | +0.15 | 0 / 32 pins | 6 805 | 4.4 % |
+| `mk5` | −0.09 | **−0.32** (131 endpoints, TNS −11.6) | +0.14 | +0.09 | 9 / 44 pins | 7 312 | 3.1 % |
+
+- **What fails in `mk5`:** 29 endpoints on the symbol block's request into the CORDIC (−0.32), and 102
+  in groups whose worst path starts at the pin `rst_n` (−0.19 at worst), which the wrapper's new flip-flop removes in `mk7`.
+- The slow corner fails as in every run so far: `mk4` −3.45 and `mk5` −3.36 ns.
+- **The column is not better than `mh7` at the end** (−0.32, two macros, no symbol block): it removed
+  the row's −2.38, and the third macro has not gained anything in setup yet.
 
 **A wrong turn: the clock assumed at the pins.** After the clock tree the worst path of `mk4` and
 `mk5` is a register to the output `rx_age`. The pins are constrained against clocks that arrive
