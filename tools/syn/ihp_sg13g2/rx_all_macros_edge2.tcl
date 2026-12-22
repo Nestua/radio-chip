@@ -23,6 +23,19 @@ set w512 685.49 ; set h512 219.77
 # One row of macros, centred: at the bottom edge (top 0) every macro starts at y; at the
 # top edge (top 1) every macro ends at y.
 proc row {y top o names widths heights x0 x1 g} {
+  # an SRAM inside a hardened block (rx_all.sh's HARD) is not in the whole: the row closes up
+  global block
+  set nn {}; set ww {}; set hh {}
+  foreach n $names wi $widths hi $heights {
+    if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} {
+      if {[info exists ::env(HARD_CELLS)]} continue
+      error "row: no SRAM $n in the whole, and no hardened block to hold it"
+    }
+    lappend nn $n; lappend ww $wi; lappend hh $hi
+  }
+  if {[llength $nn] == 0} { return }
+  if {[llength $nn] < [llength $names]} { puts "row: [expr {[llength $names] - [llength $nn]}] of [llength $names] SRAMs not in the whole" }
+  set names $nn; set widths $ww; set heights $hh
   set w [expr {([llength $widths] - 1) * $g}]
   foreach wi $widths { set w [expr {$w + $wi}] }
   set x [expr {($x0 + $x1 - $w) / 2.0}]
