@@ -7703,3 +7703,45 @@ subtraction less, in both the one-chain and the N-chain modules. No model, vecto
   vectors do not have that cycle; the proof refuses it.
 
 Not shown: the timing in a placed whole.
+
+## 2026-12-22 · R0-08d · Power from the front's own switching: 0.61 W listening, 0.53 of it the clock
+The front is the block that never sleeps. `fb3` (routed, with detector B) was simulated as a netlist
+with its own cell and wire delays, its four SRAMs included, and OpenSTA was given the toggles
+(`switching/power.sh`, the method of `viterbi.md`, 2026-12-22; the script now takes SRAMs and checks
+the outputs against their expected values cycle by cycle). Typical corner, extracted wires, 160 MHz,
+a sample every 8 clocks.
+
+| W | Flip-flops | Logic | Clock tree | Total |
+|---|---|---|---|---|
+| The flow's default activity | 0.232 | 0.297 | 0.302 | **0.838** (SRAMs 0.007) |
+| Two packets and the noise around them | 0.242 | 0.066 | 0.302 | **0.609** |
+| Noise of 100 LSB a rail | 0.240 | 0.065 | 0.302 | **0.607** |
+| Clock running, no samples | 0.225 | 0.000 | 0.302 | **0.527** |
+
+- **The clock is 0.527 of the 0.609 W, 87 %:** the tree, and the clock pins of 25 184 flip-flops. The
+  logic, a third in the flow's estimate, is a tenth. Noise of 100 LSB a rail costs as much as the
+  packets, whose 1 700 samples are 7 to 83 LSB rms a rail.
+- **Most of that clock moves nothing.** 20 076 of the flip-flops (80 %) have an enable, built as a
+  multiplexer that writes the old value back, and on average one flip-flop in twenty changes in a
+  cycle. Clock gating is the lever for the front, before any work on its logic. What it saves is not
+  measured here: the gating cells and the tree above them stay.
+- **The SRAMs are 5 mW, not the 0.8 OpenSTA reports from this activity:** it multiplies the
+  probabilities of enable pins that are one signal. From the access rates with packets (0.12 writes
+  a clock each, 0.04 to 0.12 reads; in noise the two history SRAMs are not read, 4.6 mW) and the
+  Liberty energies (42 and 36 pJ). The totals above have OpenSTA's figure.
+
+How far to trust it:
+
+- The netlist gives both acquisitions of the golden vectors' first 1 700 samples (`long_stream`) bit
+  for bit in their cycles, and no other in any mode: `acq_valid` in every cycle, the data in the two
+  that have it, 0 wrong. With 20 gates inverted, two address lines of a history SRAM swapped or one
+  of its write-mask bits low, the simulation is refused.
+- Two mistakes on the way, both mine and both in the test: inputs applied 3.5 ns after the edge,
+  where the constraint says 1.25, made the DC block's first flip-flops miss them and the netlist
+  found no packet (the same netlist in Verilator without delays did); and cell names with a `/`
+  were not accepted by OpenSTA.
+- A glitch counts as a full swing; one netlist, typical corner. `fb3` has the larger clock tree of the
+  two tried (8 593 buffers).
+
+Command, on the build server: `MACROS=<the SRAMs' views> switching/power.sh <fb3's results> rx_front
+switching/front_stim.py packets noise off`.

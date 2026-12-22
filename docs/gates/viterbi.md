@@ -402,5 +402,6 @@ How far to trust it:
 - A glitch counts as a full swing or not at all, and the delays are the longest of each arc. One noise
   level, one netlist, typical corner; no SRAM in this block.
 
-Command, on the build server: `switching/power.sh <mv2's results> viterbi
-switching/viterbi_stim.py out_valid out_bit 100`.
+Command, on the build server: `switching/power.sh <mv2's results> viterbi switching/viterbi_stim.py
+steady third idle` (the script's form since the front's entry in `rx_front.md` of this date; it now
+checks each bit in its cycle).
