@@ -99,7 +99,8 @@ MAC model and the Linux driver arrive with the stages that need them (see `ROADM
 - One clock domain per block unless an ADR says otherwise. Synchronous, active-low `rst_n`.
 - No `initial` blocks, no vendor primitives, no vendor IP (FFT, FIR, DDS are written here).
   FPGA-specific code lives only in `hw/fpga/` wrappers.
-- Memories and clock gating only through wrappers in `hw/rtl/lib/` (added with the first block that needs them).
+- Memories only through wrappers in `hw/rtl/lib/`. Clock gates: the synthesis inserts them from the RTL's
+  enables (ADR 0004, amended 2026-12-22); one written by hand only through a wrapper there.
 - Wide adds and products are instances of the `*_alone` modules in `hw/rtl/lib/`, not expressions in
   the block's body (ADR 0011 has the widths and the exemptions).
 - Streaming interfaces: `valid`/`ready`, or document why a block never stalls.
