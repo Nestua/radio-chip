@@ -33,7 +33,7 @@ cat > "$o/sim.ys" <<Y
 read_liberty -ignore_miss_func $flow/platforms/ihp-sg13g2/lib/sg13g2_stdcell_typ_1p20V_25C.lib
 read_verilog -sv -lib -overwrite /work/cells_sim.v
 read_verilog /work/gated.v
-hierarchy -check -top $top
+hierarchy -top $top   # no -check: SRAMs and hardened blocks without a model here stay instances
 write_verilog -noattr /work/gated_sim.v
 Y
 docker run --rm --cpus 2 -v "$o":/work openroad/orfs:latest bash -lc "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; yosys -q -s /work/sim.ys" > "$o/sim.log" 2>&1 || { tail -5 "$o/sim.log" >&2; exit 1; }
