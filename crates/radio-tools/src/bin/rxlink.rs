@@ -9,7 +9,7 @@
 //!        `rxlink search [frames per point]`: the closed loop with detector A's search summed
 //! over the chains (Q26), see [`search`]; `rxlink ceiling [frames per point]`: the same frames
 //! behind a perfect front, see [`ceiling`]; `rxlink masters [frames per point]`: with the strongest
-//! chain as the master, see [`masters`].
+//! chain as the master, `rxlink event [frames per point]`: chosen by the front, see [`masters`].
 //!
 //! `S bits`: the tracker's constants over T > 1 with the pair sums cut to that many bits
 //! (`FixedOfdmConfig::link_s_bits`, R0-17 gate 3b's G2); absent, not cut. `float`: every
@@ -483,8 +483,15 @@ const MASTERED: [usize; 3] = [1, 3, 5];
 /// choice is made with the frame's place known, before the search, so detector B and a
 /// one-chain search look at the strongest chain as well: an upper bound for a front that
 /// would choose at its event.
-fn masters(frames: usize) -> ExitCode {
-    println!("# rxlink masters: rxlink search's frames, {frames} a point; A,B  2A,B  4A,B with chain 0 the master | with the strongest");
+///
+/// `at_event`: instead, the front chooses for itself at its event, from chains 0 and 1 and
+/// from all four (`FixedRxConfig::master_chains`).
+fn masters(frames: usize, at_event: bool) -> ExitCode {
+    if at_event {
+        println!("# rxlink event: rxlink search's frames, {frames} a point; A,B  2A,B  4A,B with the master chosen at the event from 2 chains | from 4");
+    } else {
+        println!("# rxlink masters: rxlink search's frames, {frames} a point; A,B  2A,B  4A,B with chain 0 the master | with the strongest");
+    }
     for (si, (name, rate, octets, tgn, snrs)) in SECTIONS.into_iter().enumerate().take(2) {
         println!("\n## {name}");
         for (ki, &snr) in snrs
@@ -507,8 +514,16 @@ fn masters(frames: usize) -> ExitCode {
                         let best = (0..4).max_by_key(power)?;
                         let mut o = [[false; 4]; 6];
                         for (i, &q) in MASTERED.iter().enumerate() {
-                            o[i] = closed_loop(&s, &front_of(q), 0)?;
-                            o[i + 3] = closed_loop(&s, &front_of(q), best)?;
+                            let fx = front_of(q);
+                            let from = |master_chains| FixedRxConfig {
+                                master_chains,
+                                ..fx
+                            };
+                            (o[i], o[i + 3]) = if at_event {
+                                (closed_loop(&s, &from(2), 0)?, closed_loop(&s, &from(4), 0)?)
+                            } else {
+                                (closed_loop(&s, &fx, 0)?, closed_loop(&s, &fx, best)?)
+                            };
                         }
                         Some(o)
                     })
@@ -598,7 +613,11 @@ fn main() -> ExitCode {
     }
     if std::env::args().nth(1).as_deref() == Some("masters") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
-        return masters(n.unwrap_or(400));
+        return masters(n.unwrap_or(400), false);
+    }
+    if std::env::args().nth(1).as_deref() == Some("event") {
+        let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
+        return masters(n.unwrap_or(400), true);
     }
     if std::env::args().nth(1).as_deref() == Some("ceiling") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());

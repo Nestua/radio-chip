@@ -216,6 +216,15 @@ impl DetBFixed {
 /// together, and B with its run of 1, can. The first event of a frame is never dropped.
 pub const EVENT_GAP: usize = 8;
 
+/// A chain beside chain 0 at the front: its DC blocker, detector A's sums and the history of
+/// its blocker's outputs.
+#[derive(Debug, Clone)]
+struct OtherChain {
+    dc: Option<DcFixed>,
+    det: DetFixed,
+    y: Ring<IQ>,
+}
+
 /// Word lengths and constants of the fixed-point receiver front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedRxConfig {
@@ -247,6 +256,11 @@ pub struct FixedRxConfig {
     /// θ and ρ are this number's own (`rxfront chains`); detector B stays chain 0's. Read by
     /// [`RxFrontFixed`] and what is built on it; the traces of one chain's detector do not.
     pub search_chains: usize,
+    /// The chains the front chooses its master from at an event, 1 to 8, chain 0 first: the
+    /// one with the most power over the rise's recent window (`rx_front::RISE_SHORT` samples)
+    /// gives the samples of everything after the event. 1: chain 0 always (Q12, the RTL). A
+    /// model for a measurement (`rxlink event`), not a decision.
+    pub master_chains: usize,
     /// CORDIC micro-rotations N.
     pub cordic_iters: u32,
     /// Width W_c the CORDIC input is block-normalised to.
@@ -285,6 +299,7 @@ impl Default for FixedRxConfig {
             rho_num: 1624,
             rho_shift: 10,
             search_chains: 1,
+            master_chains: 1,
             cordic_iters: 16,
             cordic_bits: 18,
             angle_bits: 16,
@@ -325,6 +340,12 @@ impl FixedRxConfig {
             && (0..1 << 16).contains(&self.rho_num)
             && self.rho_shift <= 16
             && (1..=4).contains(&self.search_chains)
+            && (1..=8).contains(&self.master_chains)
+    }
+
+    /// The chains whose samples the front reads.
+    pub(crate) fn front_chains(&self) -> usize {
+        self.search_chains.max(self.master_chains)
     }
 }
 
@@ -1083,6 +1104,11 @@ impl LtfSearch {
         }
     }
 
+    /// Whether the open search holds a maximum.
+    fn has_candidate(&self) -> bool {
+        self.search.is_some_and(|s| s.best.is_some())
+    }
+
     /// An acquisition closes the search.
     fn close(&mut self) {
         self.search = None;
@@ -1233,8 +1259,10 @@ pub struct RxFrontFixed {
     n: usize,
     dc: Option<DcFixed>,
     det: DetFixed,
-    /// The other searching chains' blockers and detector sums (Q26).
-    others: Vec<(Option<DcFixed>, DetFixed)>,
+    /// The other chains' blockers, detector sums (Q26) and histories.
+    others: Vec<OtherChain>,
+    /// The chain whose samples the latch, the rotator and the decision read.
+    master: usize,
     det_b: DetBFixed,
     count: usize,
     /// Detector A's search enable for the next samples (Q18; `rx_front.sv`'s `search_en`).
@@ -1346,7 +1374,15 @@ impl RxFrontFixed {
         Self {
             dc: dc_fixed(&cfg, &fx),
             det: DetFixed::new(),
-            others: vec![(dc_fixed(&cfg, &fx), DetFixed::new()); fx.search_chains.clamp(1, 4) - 1],
+            others: vec![
+                OtherChain {
+                    dc: dc_fixed(&cfg, &fx),
+                    det: DetFixed::new(),
+                    y: Ring::new(HISTORY, (0, 0)),
+                };
+                fx.front_chains().clamp(1, 8) - 1
+            ],
+            master: 0,
             det_b: DetBFixed::new(),
             cfg,
             fx,
@@ -1377,9 +1413,17 @@ impl RxFrontFixed {
         self.search.searching()
     }
 
+    /// The master's history.
+    fn history(&self) -> &Ring<IQ> {
+        match self.master.checked_sub(1).and_then(|i| self.others.get(i)) {
+            Some(o) => &o.y,
+            None => &self.y,
+        }
+    }
+
     /// Σ_{k<len} v(start+k)·v*(start+k+lag) over the history narrowed to `bits`.
     fn lag_sum(&self, start: usize, len: usize, lag: usize, bits: u32) -> IQ {
-        let v = |k: usize| narrow_iq(self.y.get(k), Y_BITS, bits);
+        let v = |k: usize| narrow_iq(self.history().get(k), Y_BITS, bits);
         (start..start + len).fold((0, 0), |a, k| iadd(a, imul(v(k), iconj(v(k + lag)))))
     }
 
@@ -1458,9 +1502,17 @@ impl RxFrontFixed {
         let waived = n < self.waive_until;
         let xd = narrow_iq(yv, Y_BITS, fx.det_bits);
         let mut sums = self.det.push(xd);
-        for ((dc, det), v) in self.others.iter_mut().zip(rest) {
-            let y = dc_out(dc, (i64::from(v.0), i64::from(v.1)));
-            sums.add(&det.push(narrow_iq(y, Y_BITS, fx.det_bits)));
+        let mut strongest = (0, sums.short);
+        for (i, (o, v)) in self.others.iter_mut().zip(rest).enumerate() {
+            let y = dc_out(&mut o.dc, (i64::from(v.0), i64::from(v.1)));
+            o.y.put(n, y);
+            let own = o.det.push(narrow_iq(y, Y_BITS, fx.det_bits));
+            if i + 1 < fx.search_chains {
+                sums.add(&own);
+            }
+            if i + 1 < fx.master_chains && own.short > strongest.1 {
+                strongest = (i + 1, own.short);
+            }
         }
         let event_b = self.det_b.push(xd, &fx) && self.det_b_search;
         if self.det_search && sums.fire(&fx) && (sums.rise(&fx) || waived) {
@@ -1483,6 +1535,11 @@ impl RxFrontFixed {
             (self.since_event + 1).min(EVENT_GAP)
         };
         if event {
+            // The master stays while the search has a candidate or a decision is under way:
+            // both rest on its samples.
+            if self.pending.is_none() && !self.search.has_candidate() {
+                self.master = strongest.0;
+            }
             self.search.event(n);
             if let Some(k0) = (n + 1).checked_sub(LATCH_LAG + STF_PERIOD + COARSE_LEN) {
                 let c = self.lag_sum(k0, COARSE_LEN, STF_PERIOD, fx.det_bits);
@@ -1493,7 +1550,7 @@ impl RxFrontFixed {
         }
 
         // 2. NCO: z = y·e^(jφ), rounded to Z bits.
-        let zv = nco_mix_with(yv, self.phase, &fx, &self.nco);
+        let zv = nco_mix_with(self.history().get(n), self.phase, &fx, &self.nco);
         self.z.put(n, zv);
         self.trace = SampleTrace {
             y: yv,
@@ -1583,7 +1640,7 @@ impl RxFrontFixed {
         let rot: Vec<IQ> = (0..PAIR_LEN + w)
             .map(|m| {
                 let ph = (step as i128 * m as i128).rem_euclid(1i128 << fx.nco_phase_bits) as i64;
-                nco_mix_with(self.y.get(sym + m), ph, &fx, &self.nco)
+                nco_mix_with(self.history().get(sym + m), ph, &fx, &self.nco)
             })
             .collect();
         let xc = |o: usize| {

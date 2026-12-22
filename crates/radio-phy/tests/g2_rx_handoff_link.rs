@@ -696,6 +696,7 @@ fn a_search_over_copies_of_one_chain_is_that_chains() {
                     cfg.clone(),
                     FixedRxConfig {
                         search_chains,
+                        master_chains: search_chains,
                         ..one
                     },
                 )
@@ -750,4 +751,48 @@ fn both_hand_offs_take_the_summed_search() {
         }
     }
     assert!(found[1] >= 9 && found[0] <= 4, "{found:?}");
+}
+
+/// A front that chooses its master is the front of the scene with that chain in chain 0's
+/// place: one chain hears the frames and the others noise 20 dB down, so the choice is known;
+/// the search sums all four, which no order of the chains changes (detector B, chain 0's own,
+/// off).
+#[test]
+fn the_chosen_master_is_chain_0_of_the_reordered_scene() {
+    let cfg = RxConfig::new(FS);
+    let mut acquisitions = 0;
+    for seed in 0..12u64 {
+        let frames = [(Rate::R6, 30), (Rate::R12, 40)];
+        let mut adc = scene(4, 6.0, &frames, 500, 300, 8.0, 0xa500 + seed);
+        let mut rng = Rng::new(seed);
+        for c in &mut adc[1..] {
+            for v in c.iter_mut() {
+                *v = (
+                    (rng.gaussian() * 20.0) as i16,
+                    (rng.gaussian() * 20.0) as i16,
+                );
+            }
+        }
+        for heard in 0..4 {
+            let mut moved = adc.clone();
+            moved.swap(0, heard);
+            let choice = FixedRxConfig {
+                master_chains: 4,
+                ..summed(4)
+            };
+            let mut fixed = RxFrontFixed::new(cfg.clone(), summed(4));
+            let mut choosing = RxFrontFixed::new(cfg.clone(), choice);
+            for f in [&mut fixed, &mut choosing] {
+                f.set_search_b(false);
+            }
+            for n in 0..adc[0].len() {
+                let of = |a: &[Vec<(i16, i16)>]| [a[1][n], a[2][n], a[3][n]];
+                let want = fixed.push_link(adc[0][n], &of(&adc));
+                let got = choosing.push_link(moved[0][n], &of(&moved));
+                assert_eq!(got, want, "seed {seed} chain {heard}");
+                acquisitions += usize::from(want.is_some());
+            }
+        }
+    }
+    assert!(acquisitions >= 80, "{acquisitions}");
 }

@@ -521,7 +521,7 @@ pub fn run_handoff_link(
     idle: &dyn Fn(usize) -> usize,
     reader: &mut dyn HandoffReader,
 ) -> Result<HandoffRun, ScheduleError> {
-    if others.iter().any(|o| o.len() < x.len()) || others.len() + 1 < fx.search_chains {
+    if others.iter().any(|o| o.len() < x.len()) || others.len() + 1 < fx.front_chains() {
         return Err(ScheduleError::Late);
     }
     let other = |k: usize, n: usize| -> IQ {
@@ -756,7 +756,7 @@ pub fn run_handoff_link(
             m.kept = false;
             let rest: Vec<(i16, i16)> = others
                 .iter()
-                .take(fx.search_chains - 1)
+                .take(fx.front_chains() - 1)
                 .map(|o| o[n])
                 .collect();
             let acquired = front.push_link(sample, &rest);
