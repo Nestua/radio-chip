@@ -166,10 +166,13 @@ EOP
         # (NTX = 1, rx_all.sv's default; a wider whole needs a block hardened at its NTX).
         for f in $(grep -l -E "^ *$m +#\(" "$SRC"/hw/rtl/*.sv); do
             b=$(basename "$f")
-            grep -q "/repo/hw/rtl/$b" "$t/rx_all/config.mk" || continue
+            # already copied for another block: its override goes from the copy
+            if [ -f "$t/hard_in_$b" ]; then mv "$t/hard_in_$b" "$t/in.sv"
+            elif grep -q "/repo/hw/rtl/$b" "$t/rx_all/config.mk"; then cp "$f" "$t/in.sv"
+            else continue; fi
             grep -q -E "^export (VERILOG_TOP_PARAMS|SYNTH_PARAMS).*NTX" "$t/rx_all/config.mk" &&
                 { echo "rx_all: $m hardened at NTX = 1, the whole sets NTX" >&2; exit 1; }
-            perl -0pe "s/^( *$m) +#\((?:[^()]|\([^()]*\))*\)/\$1/mg" "$f" > "$t/hard_in_$b"
+            perl -0pe "s/^( *$m) +#\((?:[^()]|\([^()]*\))*\)/\$1/mg" "$t/in.sv" > "$t/hard_in_$b"; rm "$t/in.sv"
             ! grep -q -E "^ *$m +#\(" "$t/hard_in_$b" || { echo "rx_all: $m's override in $b not removed" >&2; exit 1; }
             sed -i "s|/repo/hw/rtl/$b|/work/hard_in_$b|" "$t/rx_all/config.mk"
         done
