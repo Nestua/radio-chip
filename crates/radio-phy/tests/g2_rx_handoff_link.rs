@@ -840,3 +840,120 @@ fn a_louder_chain_does_not_take_over_a_candidate() {
         assert_eq!(first(2).0, want, "seed {seed}");
     }
 }
+
+/// The hand-off behind a chosen master: with one chain hearing the frames, a link that chooses
+/// hands on what the link with that chain in chain 0's place does, sample for sample with the
+/// two chains exchanged; the cycle model acquires as it does. A chain beyond `master_chains`
+/// is not chosen.
+#[test]
+fn both_hand_offs_follow_the_chosen_master() {
+    let cfg = RxConfig::new(FS);
+    let pace = HandoffConfig::default();
+    let t = HandoffTiming::default();
+    let choice = FixedRxConfig {
+        master_chains: 2,
+        theta_b_num: 1023,
+        ..summed(4)
+    };
+    let fixed = FixedRxConfig {
+        master_chains: 1,
+        ..choice
+    };
+    let (mut acquisitions, mut samples) = (0, 0);
+    for seed in 0..8u64 {
+        let mut adc = scene(4, 6.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa700 + seed);
+        let mut rng = Rng::new(seed);
+        for c in &mut adc[1..] {
+            for v in c.iter_mut() {
+                *v = (
+                    (rng.gaussian() * 20.0) as i16,
+                    (rng.gaussian() * 20.0) as i16,
+                );
+            }
+        }
+        let run = |adc: &[Vec<(i16, i16)>], fx: FixedRxConfig| -> Vec<_> {
+            let mut rx = RxHandoffFixed::new_link(cfg.clone(), fx, pace, 4);
+            (0..adc[0].len())
+                .map(|n| {
+                    let x: Vec<(i16, i16)> = adc.iter().map(|c| c[n]).collect();
+                    rx.push_link(&x, 2)
+                })
+                .collect()
+        };
+        let want = run(&adc, fixed);
+        for heard in [0, 1, 2] {
+            let mut moved = adc.clone();
+            moved.swap(0, heard);
+            let got = run(&moved, choice);
+            if heard == 2 {
+                assert!(got.iter().all(|s| s.acquired.is_none()), "seed {seed}");
+                continue;
+            }
+            for (g, w) in got.iter().zip(&want) {
+                let mut g = g.clone();
+                for b in &mut g.beats {
+                    if let HandoffLinkBeat::Sample { z, .. } = b {
+                        z.swap(0, heard);
+                        samples += 1;
+                    }
+                }
+                assert_eq!(&g, w, "seed {seed} chain {heard}");
+                acquisitions += usize::from(w.acquired.is_some());
+            }
+            let others: Vec<&[(i16, i16)]> = moved[1..].iter().map(Vec::as_slice).collect();
+            let mut none = Replay {
+                ready: Default::default(),
+                strobes: Default::default(),
+            };
+            let cycles = run_handoff_link(
+                &moved[0],
+                &others,
+                &cfg,
+                &choice,
+                &pace,
+                &t,
+                &|_| 0,
+                &mut none,
+            )
+            .unwrap();
+            let steps: Vec<_> = got.iter().map(|s| s.acquired).collect();
+            assert_eq!(cycles.acquired, steps, "seed {seed} chain {heard}");
+        }
+    }
+    assert!(
+        acquisitions >= 14 && samples > 0,
+        "{acquisitions} {samples}"
+    );
+}
+
+/// The master is chosen from `master_chains` chains whatever the search sums: chain 0 searches
+/// alone and hears the frame, chain 2 hears the same twice as loud.
+#[test]
+fn the_choice_does_not_depend_on_the_chains_searched() {
+    let cfg = RxConfig::new(FS);
+    for seed in 0..8u64 {
+        let mut adc = scene(3, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa800 + seed);
+        adc[2] = adc[0].clone();
+        adc[0] = adc[2].iter().map(|v| (v.0 / 2, v.1 / 2)).collect();
+        adc[1] = vec![(0, 0); adc[0].len()];
+        // The rotated samples' power over the long symbols.
+        let power = |master_chains| -> i64 {
+            let fx = FixedRxConfig {
+                master_chains,
+                ..FixedRxConfig::default()
+            };
+            let mut front = RxFrontFixed::new(cfg.clone(), fx);
+            (0..820)
+                .map(|n| front.push_link_traced(adc[0][n], &[adc[1][n], adc[2][n]]).1)
+                .skip(692)
+                .map(|t| t.z.0 * t.z.0 + t.z.1 * t.z.1)
+                .sum()
+        };
+        let (one, two, three) = (power(1), power(2), power(3));
+        assert_eq!(two, one, "seed {seed}");
+        assert!(
+            three > 3 * one && three < 5 * one,
+            "seed {seed}: {three} {one}"
+        );
+    }
+}

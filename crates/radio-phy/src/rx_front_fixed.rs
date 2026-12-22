@@ -258,7 +258,9 @@ pub struct FixedRxConfig {
     pub search_chains: usize,
     /// The chains the front chooses its master from at an event, 1 to 8, chain 0 first: the
     /// one with the most power over the rise's recent window (`rx_front::RISE_SHORT` samples)
-    /// gives the samples of everything after the event. 1: chain 0 always (Q12, the RTL). A
+    /// gives the samples of everything after the event. The master can change with every event
+    /// until the LTF search has a candidate; the rotated history is not rebuilt then, so the
+    /// correlator's windows across such an event mix two chains. 1: chain 0 always (Q12, the RTL). A
     /// model for a measurement (`rxlink event`), not a decision.
     pub master_chains: usize,
     /// CORDIC micro-rotations N.
@@ -1456,8 +1458,8 @@ impl RxFrontFixed {
 
     /// [`RxFrontFixed::push`] over a link: `rest` holds the other chains' samples, chain 1
     /// first. The first `search_chains` − 1 of them ([`FixedRxConfig::search_chains`]) add
-    /// their detector sums to chain 0's; the rest are not read. With fewer than that nothing is
-    /// done, as for an invalid configuration: θ of several chains on one is far over the
+    /// their detector sums to chain 0's, and the master is chosen from the first `master_chains`;
+    /// the rest are not read. With fewer than either needs nothing is done, as for an invalid configuration: θ of several chains on one is far over the
     /// false-alarm budget.
     pub fn push_link(&mut self, x: (i16, i16), rest: &[(i16, i16)]) -> Option<FixedAcquisition> {
         self.trace = SampleTrace::default();
@@ -1467,8 +1469,8 @@ impl RxFrontFixed {
         self.step_sample(x, rest)
     }
 
-    /// [`RxFrontFixed::push_link`] with the sample's intermediate values, chain 0's but for
-    /// `event`, the summed search's.
+    /// [`RxFrontFixed::push_link`] with the sample's intermediate values: `y` is chain 0's,
+    /// `event` the summed search's, everything after the event the master's.
     pub fn push_link_traced(
         &mut self,
         x: (i16, i16),
@@ -1860,8 +1862,8 @@ pub struct HandoffStep {
 /// One beat of [`RxHandoffFixed::push_link`]: a [`HandoffBeat`] with a sample per chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffLinkBeat {
-    /// Chain c's sample in `z[c]`, each [`handoff_fixed`] of its own ADC's stream from chain
-    /// 0's T1 window with chain 0's CFO word; `first` as [`HandoffBeat::Sample`]'s.
+    /// Chain c's sample in `z[c]`, each [`handoff_fixed`] of its own ADC's stream from the
+    /// master's T1 window with the master's CFO word (chain 0's at `master_chains` = 1); `first` as [`HandoffBeat::Sample`]'s.
     Sample {
         /// The samples, chain 0 first.
         z: Vec<IQ>,
@@ -1973,8 +1975,8 @@ impl RxHandoffFixed {
         }
     }
 
-    /// A receiver over `chains` chains (at least 1) in the idle state: chain 0's front places
-    /// every chain's window and turns out its CFO; each chain keeps its own history and its
+    /// A receiver over `chains` chains (at least 1) in the idle state: the front's master (chain 0,
+    /// or see [`FixedRxConfig::master_chains`]) places every chain's window and turns out its CFO; each chain keeps its own history and its
     /// own packet's offset (the G0 of 2026-12-18, `docs/gates/rx_front.md`).
     pub fn new_link(cfg: RxConfig, fx: FixedRxConfig, pace: HandoffConfig, chains: usize) -> Self {
         let n = chains.max(1) - 1;
@@ -1988,7 +1990,7 @@ impl RxHandoffFixed {
     /// Processes the next ADC sample of every chain, chain 0 first (as many as
     /// [`RxHandoffFixed::new_link`] was given; otherwise nothing is done). The control —
     /// acquisitions, the hold, the rail check, the marks and the pace — is chain 0's, but for the
-    /// search's sums over the first `search_chains`.
+    /// search's sums over the first `search_chains` and the acquisition's master.
     pub fn push_link(&mut self, x: &[(i16, i16)], room: usize) -> HandoffLinkStep {
         let Some((&x0, rest)) = x.split_first() else {
             return HandoffLinkStep::default();

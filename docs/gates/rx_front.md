@@ -7832,6 +7832,8 @@ The founder's condition on the summed search (Q26, 2026-12-21): no RTL before tw
 the lowered rise through the AGC's gain steps and the closed loop over a link. Both are done,
 and the second changes the recommendation. ADR 0013's amendment (PR #235) is not merged.
 
+Commits: `riseagcn` f55c5f6, `search` 5e3ab29, `ceiling` e36e5c6, `masters` aabb93c.
+
 **The model.** `FixedRxConfig::search_chains` (1 to 4, default 1: the RTL's) adds detector A's
 C, P₁, P₂ and the rise's two sums over the first chains before the one comparison
 (`RxFrontFixed::push_link`; both hand-offs pass the samples). Detector B stays chain 0's. Fewer
@@ -7876,14 +7878,16 @@ decoded, 6 Mb/s, 60 octets, detector B on:
   detector A alone missed (A alone: 0.326 at −2 dB).
 - **In TGn D the gain is about 1 dB at 10 % of frames lost** (2.7 dB to 1.7 dB, interpolated),
   and two chains give what four do.
-- **24 Mb/s, 1000 octets, TGn D:** @@R24@@
+- **At 24 Mb/s, 1000 octets, TGn D the search is not the limit:** 0.434, 0.942 and 1.000 of the
+  frames at 6, 9 and 12 dB with every search, one to five frames of 4000 apart. The gain is at
+  the lowest rate, near its sensitivity. 6 Mb/s with 1000 octets in AWGN: no difference (0.782 at 0 dB).
 - **Why it is not Q17's 3.4 dB:** Q17 counted A alone, and only events within 80 samples of the
   STF's start. What follows the event is chain 0's alone: at −2 dB in TGn D four chains see an
   event in 0.979 of the frames and chain 0 confirms 0.676.
 
 **What a perfect front would give** (`rxlink ceiling 1000`, `reports/rx_link_ceiling.txt`: the same
-frames with the window and the carrier offset known). AWGN 0.517, 0.885, 0.986 at −2, −1, 0 dB:
-the shipped front is there. TGn D 0.362, 0.586, 0.827, 0.972 at −2, −1, 0, 2 dB: the summed
+frames with the window and the carrier offset known). AWGN 0.090, 0.517, 0.885, 0.986 at −3 to 0 dB,
+against the shipped front's 0.063, 0.485, 0.870, 0.983: at most 0.03 to gain. TGn D 0.362, 0.586, 0.827, 0.972 at −2, −1, 0, 2 dB: the summed
 search closes about half of the gap.
 
 **The other half is Q12's fixed master.** `rxlink masters 4000` (`reports/rx_link_masters.txt`)
@@ -7896,12 +7900,13 @@ puts the chain with the most power over the frame's first 64 samples in chain 0'
 | 0 dB | 0.635 | 0.724 | 0.796 | 0.802 |
 | 2 dB | 0.869 | 0.928 | 0.972 | 0.972 |
 
-- **The strongest chain as the master reaches the ceiling with the one-chain search,** 1.5 dB at
-  10 % of frames lost.
+- **The strongest chain as the master comes close to the ceiling with the one-chain search:**
+  0.796 of 0.827 at 0 dB, equal within the spread at the other SNRs; 1.5 dB at 10 % of frames lost.
 - **In AWGN it costs a little** (0.485 to 0.452 at −2 dB, 0.983 to 0.981 at 0 dB): there chain 0
   is the strongest by construction, and noise sometimes picks another.
-- **It is an upper bound.** The choice is made with the frame's place known and before the
-  search, so both detectors look at the strongest chain. A front has to choose for itself.
+- **It is a reference, not something a front can do:** the choice is made with the frame's place
+  known and before the search, so both detectors look at the strongest chain. Nor is it a strict
+  bound: one look at 64 samples picks wrongly at times.
 
 **Not measured.** The false-alarm rate of the integer thresholds over several chains (θ from
 the float run; the rows with detector B have about 1.5 times the rate of those without, entry
@@ -7909,18 +7914,21 @@ of 2026-12-21). A DC offset at the ADC in the closed loop. Chains whose powers d
 than the fading makes them.
 
 **Recommendation for Q26 / PR #235** (the founder decides): do not build the sum over four
-chains. Measure first a front that chooses its master at the event; if it holds most of the
-bound, amend ADR 0013 with that in place of the sum.
+chains. Measure first a front that chooses its master at the event; if it holds most of that
+gain, amend ADR 0013 with it in place of the sum. (Done: the next entry.)
 
-## 2026-12-22 · R0-17 · A front that takes its packet from the strongest chain, chosen at its event: with two chains it is most of the way to a perfect front
+## 2026-12-22 · R0-17 · A front that takes its packet from the stronger of two chains, chosen at its event: 1.4 dB in fading with four chains combined, 0.2 dB with two
 
-**What.** The entry above found the bound of a better master with the frame's place known. Here
+**What.** The entry above measured a better master with the frame's place known. Here
 the front chooses for itself, in the integer model (`FixedRxConfig::master_chains`, default 1:
-chain 0, Q12 and the RTL). A model for a measurement, not a decision.
+chain 0, Q12 and the RTL). A model for a measurement, not a decision. Commits: `event` 8a61e09,
+`noise` ae8f750; the gate and `pair` in this entry's own commit.
 - At an event the master becomes the chain with the most power over the rise's recent window
-  (64 samples, a sum each searching chain already has). The latch, the rotator, the LTF search
-  and the decision then read that chain's samples.
-- It stays while the search has a candidate or a decision is under way.
+  (64 samples). The latch, the rotator, the LTF search and the decision then read that chain's
+  samples.
+- It stays while the search has a candidate or a decision is under way. Before the first
+  candidate every event may change it. The rotated history is not rebuilt then, so correlator
+  windows across such an event mix two chains; the STF's last events come before T1's window.
 - Detector B stays on chain 0. The hold and the rail check stay chain 0's (Q16). The hand-off
   is unchanged: every chain keeps its own DC offset at the shared window.
 
@@ -7929,8 +7937,13 @@ chain 0, Q12 and the RTL). A model for a measurement, not a decision.
   with that chain in chain 0's place, for each of the four;
 - copies of one chain give that chain's own run, trace for trace;
 - a louder burst on the other chain under a candidate does not take the packet over.
-- 7 of 8 mutants fail (weakest or neighbour chosen, never switched, the latch, the rotator or
-  the confirmation left on chain 0, a switch under a candidate). The eighth breaks ties the
+- behind a chosen master `RxHandoffFixed` hands on, sample for sample, what the link with that
+  chain in chain 0's place does, and the cycle model acquires as it does;
+- a chain beyond `master_chains` is not chosen, and the choice does not depend on
+  `search_chains`.
+- 10 of 11 mutants fail (weakest or neighbour chosen, never switched, the latch, the rotator or
+  the confirmation left on chain 0, a switch under a candidate, the choice bounded by the
+  chains searched, a chain too many, the other chains' phase). The eleventh breaks ties the
   other way, which only equal powers can show, and copies give the same samples.
 
 **Closed loop** (`rxlink event 4000`, `reports/rx_link_event.txt`; the frames of `rxlink search`,
@@ -7951,6 +7964,22 @@ detector B on). Frames decoded in TGn D, 6 Mb/s, 60 octets:
 - **AWGN is unchanged within the noise at two chains** (0.487 at −2 dB against 0.485, 0.868 at
   −1 dB against 0.870). At four it loses up to 0.007 there.
 
+**A receiver with two chains only gains little** (`rxlink pair 4000`, `reports/rx_link_pair.txt`:
+the same frames, chains 0 and 1 alone, one a transceiver, detector B on). TGn D, 6 Mb/s, 60 octets:
+
+| SNR | shipped | sum over 2 | sum and choice of 2 | perfect front |
+|---|---|---|---|---|
+| −1 dB | 0.174 | 0.190 | 0.205 | 0.206 |
+| 0 dB | 0.334 | 0.352 | 0.365 | 0.368 |
+| 2 dB | 0.654 | 0.678 | 0.691 | 0.693 |
+| 4 dB | 0.894 | 0.906 | 0.917 | 0.916 |
+
+- The sum and the choice reach the perfect front there, but it is only about 0.2 dB away (1.04
+  to 0.83 dB at half of the frames): with two chains combined, a frame whose chain 0 has faded
+  mostly does not decode either. In AWGN nothing changes.
+- **So the gain above belongs to receivers with four chains combined.** Their data path works
+  at SNRs where one chain's search fails.
+
 **False alarms of the integer search** (`rxlink noise 800`, `reports/rx_link_noise.txt`: 8·10⁸
 samples of ±8.3 MHz noise at −30 dBFS; the master chosen from the chains summed). Detector A's
 budget, 2.5·10⁻⁸ a sample, allows 20 events:
@@ -7963,16 +7992,22 @@ budget, 2.5·10⁻⁸ a sample, allows 20 events:
 
 No acquisition from noise in any. The summed θ and ρ, set on the float model, hold in integers.
 
-**Cost, estimated:** detector A's products, sums and history for one more chain, about 0.45 mm²
-placed (entry of 2026-12-20), a compare of two power sums, and a second blocker-output history
-of the decision's depth with the switches in front of its readers. The last two are not
-synthesised.
+**Cost, estimated** (nothing here is synthesised but `det_a` itself):
+- detector A's products, sums and history for one more chain, about 0.45 mm² placed (entry of
+  2026-12-20);
+- **not in that figure:** a DC blocker for the second chain (0.022 mm² for one, `dc_block`'s
+  probe); a 64-sample power sum for each of the two chains, because the rise's memory holds
+  the summed power only; their compare; a second blocker-output history of the decision's
+  depth, and the switches in front of its readers.
 
 **Not measured.**
 - Behind the AGC the chains' gains differ once a gain has moved, and the powers then compare
   wrongly. At such levels any chain serves, but no run shows it.
 - Chains with unequal noise. A chain that is louder without being better would be chosen.
-- Longer frames and other rates; Doppler.
+- The choice on longer frames and other rates; Doppler.
+- No acquisition in 8·10⁸ samples (40 s of air) only bounds their rate at about one in 13 s.
 
-**For the founder (Q26, PR #235):** amend ADR 0013 with "the search summed over two chains, the
-master the stronger of them at the event", in place of the sum over four. It changes Q12.
+**For the founder (Q26, PR #235):** amend ADR 0013 with "a receiver of four or more
+chains searches over two of them and takes the stronger as the master at the event", in place of
+the sum over four; one and two chains keep Q12. Eight chains were not run. What carries it: static TGn D, 6 Mb/s, 60 octets, equal noise on the chains. The crossings at 10 %
+are straight lines between points 2 dB apart, good to about 0.2 dB.

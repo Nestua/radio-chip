@@ -504,10 +504,12 @@ pub fn run_handoff(
 /// also carries every other chain's sample of the same word, its history read at chain 0's
 /// addresses, less its own offset (from its own sums at chain 0's window), turned by chain
 /// 0's phase — [`RxHandoffFixed::push_link`]'s samples — to [`HandoffReader::link_beat`].
+/// With [`FixedRxConfig::master_chains`] above 1 the window, the CFO and the phase are the chosen
+/// master's; the hold and the rail check stay chain 0's.
 ///
 /// # Errors
 /// As [`run_handoff`]; [`ScheduleError::Late`] also for a chain shorter than `x`
-/// and for fewer chains than the search sums.
+/// and for fewer chains than the search sums or the master is chosen from.
 ///
 /// [`RxHandoffFixed::push_link`]: crate::rx_front_fixed::RxHandoffFixed::push_link
 #[allow(clippy::too_many_arguments)]
