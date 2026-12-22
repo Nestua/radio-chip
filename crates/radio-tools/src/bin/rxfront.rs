@@ -3463,7 +3463,8 @@ fn riseagc(frames: usize) {
 /// delay and CFO are shared, the SNR is chain 0's. Pd within 80 samples of the STF's start;
 /// then 3000 samples of noise after the frame, events counted from 80 past it. The last
 /// section is the control of the count itself: the gains held 1000 samples past the packet,
-/// which the entry of 2026-12-14 saw fire.
+/// which the entry of 2026-12-14 saw fire. The TGn D section, whose channel costs far more
+/// than the rest, takes a tenth of the frames.
 fn riseagcn(frames: usize) {
     const L: usize = 48;
     const RUN: usize = 8;
@@ -3532,7 +3533,12 @@ fn riseagcn(frames: usize) {
             dc_shift,
             ..RxConfig::new(FS)
         };
-        println!("\n## {name}");
+        let fpt = match ch {
+            Channel::Awgn => fpt,
+            Channel::Tgn(_) => fpt.div_ceil(10),
+        };
+        let n = (fpt * threads()) as f64;
+        println!("\n## {name}; {n} frames per point");
         println!("#  SNR  changed    Pd: N 1     N 2     N 4 | tail frames/events: N 1          N 2          N 4");
         for (si, snr) in SNRS.into_iter().enumerate() {
             let noise_amp = 10f64.powf((idle_dbfs - agc.max_gain_db) / 20.0);
