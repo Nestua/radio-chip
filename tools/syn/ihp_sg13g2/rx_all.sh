@@ -90,7 +90,11 @@ MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
 # asic-<tag>_<module>/views (its LEF, Liberty and GDS), is a blackbox in synthesis, gets a
 # grid over it (hard/top_pdn.tcl) and is placed by hard/place.tcl after MACROS_TCL's macros.
 # HARD_PLACE: row (default, across the middle) or column (on the right edge).
+# CTS_ARGS (HARD only): the clock tree's options. The default is that of mk4 on; mh7 and mk1 had it without
+# -sink_clustering_levels 1, mh5 also without -clustering_exponent 2; mh1 to mh4 had the flow's
+# own: CTS_ARGS="".
 HARD=${HARD:-}
+CTS_ARGS=${CTS_ARGS--sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2 -sink_clustering_levels 1}
 case ${HARD_PLACE:-row} in row|column) ;; *) echo "rx_all: HARD_PLACE is row or column" >&2; exit 1 ;; esac
 if [ "$MACROS_TCL" = rx_all_macros.tcl ]; then
     DECIDE_CHANNEL=${DECIDE_CHANNEL-240}
@@ -201,7 +205,7 @@ EOP
       # The macros' clock: by default up to four share a buffer over 3.8 mm and a block's pin
       # gets the clock half a nanosecond late; the exponent keeps the grouping from hanging
       # (silicon_probe.md, 2026-12-22).
-      echo "export CTS_ARGS = -sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2 -sink_clustering_levels 1"
+      [ -z "$CTS_ARGS" ] || echo "export CTS_ARGS = $CTS_ARGS"
     } >> "$t/rx_all/config.mk"
 fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"

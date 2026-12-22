@@ -21,8 +21,7 @@
 # the clock with a 0.41 ns slew and then crossed 4 ns of the whole's logic.
 # OUT_TIGHT ("<port pattern>:<share> ...", none unless given): a larger share than IO_OUT for some
 # outputs. cr_* of the tracker and of the symbol block cross a multiplexer and the CORDIC's
-# input stage (4 ns) in the whole; with 0.5 the tracker gave them 1.97 ns after its clock pin and
-# mh1, mh2 and mh7 failed there.
+# input stage (4 ns) in the whole; mh7, whose tracker had 0.5, failed there.
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; D=$(cd "$(dirname "$0")" && pwd)
 die() { echo "block: $*" >&2; exit 1; }
@@ -53,6 +52,7 @@ case ${1:-} in
 start)
     [ $# -eq 4 ] || die "start <tag> <src> <module>"
     tag=$2; src=$(realpath "$3"); m=$4; name=${tag}_$m
+    srcs=$(files "$m")   # here, not in the heredoc, where a failure would not stop the script
     tp=$R/asic-tpl_$name; rm -rf "$tp"; mkdir -p "$tp/$m"
     cp "$D/block_pdn.tcl" "$tp/$m/pdn.tcl"
     cat > "$tp/$m/config.mk" <<EOT
@@ -60,7 +60,7 @@ export DESIGN_NAME = $m
 export DESIGN_NICKNAME = $m
 export PLATFORM = ihp-sg13g2
 export SYNTH_HDL_FRONTEND = slang
-export VERILOG_FILES = $(files "$m")
+export VERILOG_FILES = $srcs
 export SDC_FILE = /work/$m/constraint.sdc
 export CORE_UTILIZATION = 40
 export PLACE_DENSITY ?= 0.60

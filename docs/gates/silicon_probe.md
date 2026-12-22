@@ -4053,15 +4053,17 @@ the flow's default activity):
 | `tq2_rx_all` | 16.8 % | **3.1 %** (37 mV) |
 
 **Not shown:** the current of `mh2`'s two hardened blocks, whose views have no internal power
-(next entry: about 0.44 W more), so its row does not compare with the others; VSS, the other
+(next entry: about 0.44 W more at the flow's default activity), so its row does not compare with the others; VSS, the other
 corners, real activity, and dynamic drop. Timing here is at the full
 1.20 V, so a cell in the worst rows is slower than its report says. The project has no budget for
 the drop yet; one is needed before a tape-out of the whole.
 
 ## 2026-12-22 · R0-08d · Q30: the tracker and the Viterbi decoder as macros, and the clock tree
 
-*In progress: `mk7` is in the flow.* The two blocks are hardened alone
-(`hard/block.sh`) and placed in the whole as macros (`HARD` in `rx_all.sh`). Setup in ns at the
+**Result:** the whole receiver with detector B and three hardened blocks, `mk7_rx_all`, meets setup at
+160 MHz at the typical corner by **0.04 ns** (one run, one seed), hold +0.19 ns, no routing violation. It
+is not clean: 8, 40 and 60 pins over the slew, load and fanout limits, one antenna violation, and the
+slow corner fails (the end of this entry). Each block is hardened alone (`hard/block.sh`) and placed in the whole as macros (`HARD` in `rx_all.sh`). Setup in ns at the
 typical corner, 160 MHz:
 
 | Run | Clock tree options | Placement | Clock tree | Global route | Final, setup | Hold |
@@ -4081,6 +4083,9 @@ macro's output into `u_cordic`'s input registers: the path #240 shortens (these 
 | `mh1` | 12.39 mm² | 3 / 75 / 194 |
 | `mh2` | 12.23 mm² | 1 / 47 / 203 |
 | `mh7` | 12.21 mm² | 3 / 44 / 198 |
+
+`mh1` and `mh2` have the first tries of the two blocks (`mt1`, `mv1`: 0.2 of the period left outside on
+inputs and outputs), `mh3` to `mh7` the second (`mt2`, `mv2`, below).
 
 `mh7`'s IR drop is 4.6 % (`ir_drop.sh`, without the hardened blocks' current, see below).
 
@@ -4125,9 +4130,12 @@ So the exponent alone did not help on `mh3`'s placement; `mh7` has another place
 
 | Block | Setup | Hold | Routing violations | Size | `cr_re` after the clock pin |
 |---|---|---|---|---|---|
-| `mt2_rx_track_n` (`mh1` to `mh7`) | +0.58 | +0.29 | 0 | 0.864 mm square | 2.05 ns |
+| `mt2_rx_track_n` (`mh3` to `mh7`) | +0.58 | +0.29 | 0 | 0.864 mm square | 2.05 ns |
 | `mt3_rx_track_n`, `cr_*` at 0.7 | +0.27 | +0.29 | 0 | 0.864 mm square | 1.77 ns |
 | `ms3_rx_symbol_n`, `cr_*` at 0.7 | +0.36 | +0.27 | 0 | 1.452 mm square | 1.53 ns |
+
+`mv2_viterbi` (`mh3` on, inputs 0.3, outputs 0.5): setup +0.39, hold +0.29, 0 routing violations,
+1.908 mm square, no pin over a limit.
 
 The last column is the median of the Liberty arc's table, for comparing the blocks. `ms3` has 2 pins
 over the slew limit, 6 over the load limit and 1 over the fanout limit; the trackers have none.
@@ -4151,7 +4159,8 @@ rest of the logic one region.
 
 **The clock tree's size.** `-clustering_exponent 2` alone gives the register tree one H-tree level
 more in some placements. One more level of register clustering (`-sink_clustering_levels 1`) takes
-most of it back. Clock tree synthesis alone, repeated on two kept placements (estimated wires, before
+a third of the clock buffers off (31 and 36 %) and about 0.1 W; setup moves by +0.10 and −0.03 ns.
+Clock tree synthesis alone, repeated on two kept placements (estimated wires, before
 any timing repair, power by OpenROAD's default activity):
 
 | Placement | Option | Clock buffers | Setup | Clock power | Total power |
@@ -4181,6 +4190,7 @@ corner unless named:
 
 - **What fails in `mk5`:** 29 endpoints on the symbol block's request into the CORDIC (−0.32), and 102
   in groups whose worst path starts at the pin `rst_n` (−0.19 at worst), which the wrapper's new flip-flop removes in `mk7`.
+- The IR drop leaves out the current of the three hardened blocks (0.50 W at the default activity, below).
 - The slow corner fails as in every run so far: `mk4` −3.45 and `mk5` −3.36 ns.
 - **The column is not better than `mh7` at the end** (−0.32, two macros, no symbol block): it removed
   the row's −2.38, and the third macro has not gained anything in setup yet.
@@ -4194,11 +4204,11 @@ trees arrive much earlier once routed (setup's launch / capture in `report_clock
 
 | Run | After the clock tree | After global route | Final |
 |---|---|---|---|
-| `mk5` | 5.18 / 3.91 | 2.75 / 2.15 | |
-| `mk6` | 5.18 / 3.91 | 2.75 / 2.15 | |
+| `mk5` | 5.18 / 3.91 | 2.75 / 2.15 | 2.78 / 1.97 |
+| `mk6` | 5.18 / 3.91 | 2.75 / 2.15 | stopped |
 | `mh7` | 4.80 / 3.51 | 3.06 / 2.16 | 3.25 / 2.24 |
 
-`mk6` ended global route at −0.88 ns with 773 failing endpoints (TNS −135; `mk5` 10, −0.48), and was
+`mk6` ended global route at −0.88 ns with 773 failing endpoints and TNS −135 (`mk5`: −0.09 ns, 10 endpoints, TNS −0.48), and was
 stopped. Its worst path starts at the pin `rst_n` at 4.40 ns and ends at a register whose clock comes
 at 2.49: about 1.9 ns of it is the assumption. The 2.0 ns stays; the `rx_age` figure after the clock
 tree is false, and goes away after global route.
@@ -4207,11 +4217,31 @@ tree is false, and goes away after global route.
 synthesis folds the synchronous reset into the logic, so the pin's path runs through about twenty
 gates of the blocks. `mk7_rx_all` has it with everything else: main a1f90d2 (detector B, #242's age
 register), the macros in the column, the smaller clock tree, 2.0 ns for the pins and, before the
-tree, for the registers' clock (`CORE_CLOCK_LATENCY`), seed 1. *Running.*
+tree, for the registers' clock (`CORE_CLOCK_LATENCY`), seed 1.
+
+**`mk7`, final.** Setup in ns, typical corner unless named:
+
+| Placement | Clock tree | Global route | Final | Hold | Fast corner, setup / hold | Slow corner, setup |
+|---|---|---|---|---|---|---|
+| −0.41 | −0.34 | −0.10 | **+0.04** | +0.19 | +1.54 / +0.12 | −3.48 |
+
+- 0 routing violations, 1 antenna violation left; 13.86 mm² of placed cells and macros, 7 409 clock buffers, 0.869 W (default activity, without the hardened blocks),
+  IR drop 2.17 % of VDD, without the hardened blocks' current.
+- Not clean: 8 pins over the slew limit, 40 over the load limit, 60 over the fanout limit.
+- +0.04 ns is no margin: a second seed has not been run, and `mk4` and `mk5` differ from each other by 0.05.
+  `mk7` differs from them by detector B, `rx_age`'s register, the reset's flip-flop and the clock
+  latency assumed in placement together, so what each gave is not separated.
+- **The corners do not cover the hardened blocks' pins,** in `mk4` and `mk5` above as well: the blocks have a
+  typical Liberty view only, and `corner.sh` reads the cells' and the SRAMs'. Paths into and out of them
+  are timed at the typical corner alone.
+- Command, on the build server, with a1f90d2 as the source tree and this branch's scripts: `HARD="rx_track_n:mt3
+  viterbi:mv2 rx_symbol_n:ms3" HARD_PLACE=column CORE_CLOCK_LATENCY=2.0 rx_all.sh mk7 <source> 1`.
 
 **Power and IR drop leave the hardened blocks out.** Their Liberty views, as OpenROAD writes them,
 have no internal power, so the whole's report counts next to nothing for them (0.013 W for all
-macros). Alone the Viterbi decoder is 0.394 W, the tracker 0.050 and the symbol block 0.053. So
+macros). Alone the Viterbi decoder is 0.394 W, the tracker 0.050 and the symbol block 0.053, all at the flow's
+default activity, which is too high for the decoder: 0.22 W from its own switching (`viterbi.md`,
+2026-12-22). For comparing totals at the default activity only,
 `mh1`, `mh2` and `mh7` are about 1.55, 1.44 and 1.44 W, not 1.11, 1.00 and 1.00, and their IR drop is
 too low by those blocks' current: neither compares with `tq1` and `tq2`.
 
