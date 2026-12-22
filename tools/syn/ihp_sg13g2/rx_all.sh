@@ -42,6 +42,12 @@
 # With 2.0 the input paths read have none to two, 0.8 ns (k1 to m2; 2026-12-04). Before the
 # clock tree is built the inputs are that much harder than they will be.
 #
+# CORE_CLOCK_LATENCY=<ns> (empty unless given): the arrival assumed for the registers' own
+# clock until the clock tree is built (the flow's set_propagated_clock then drops it: checked
+# on mk5's database). With it equal to the two above, inputs and outputs are as hard in
+# placement as after the tree. The trees of mk4, mk5 and mh7 arrive after 3.5 to 4.8 ns, not
+# 2.0 to 2.5 (silicon_probe.md, 2026-12-22).
+#
 # DECIDE_CHANNEL=<um> (with MACROS_TCL=rx_all_macros.tcl only; 240 unless given; empty for
 # back to back): rx_decide's two history
 # macros with their pins facing each other across a channel that wide (the lower MX, the
@@ -212,5 +218,6 @@ set_clock_latency $IN_CLOCK_LATENCY [get_clocks clk_in]
 set_input_delay [expr \$clk_period * 0.2] -clock clk_in \$non_clock_inputs
 EOT
 fi
+[ -z "${CORE_CLOCK_LATENCY:-}" ] || echo "set_clock_latency $CORE_CLOCK_LATENCY [get_clocks clk]" >> "$t/rx_all/constraint.sdc"
 PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "${TAG}_rx_all" "T${TAG}_rx_all" "$SRC"
 date +%H:%M
