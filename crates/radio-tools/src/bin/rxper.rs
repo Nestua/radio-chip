@@ -2,6 +2,9 @@
 //! `fixed`, `fixedw`: the integer front, hand-off and decoder) through the channel simulator. Measurements for `docs/gates/rx_ofdm.md`; multi-threaded.
 //!
 //! Usage: `cargo run -q --release -p radio-tools --bin rxper -- <command> [frames per point]`
+//! - `pll`: PER in AWGN with PLL-shaped phase noise at both ends (R0-07f, Q31): the AD9361's
+//!   2.4 and 5.5 GHz integrated figures and a 2° stress figure over loop bandwidths of 50 kHz
+//!   to 1 MHz, against none.
 //! - `awgn`: PER against SNR for the eight rates, 1000-octet PSDUs (the frame of the standard's
 //!   sensitivity requirement, IEEE 802.11-2020 §17.3.10.2), with the decoder's 4-bit soft values
 //!   and with fine ones.
@@ -29,8 +32,8 @@ use std::f64::consts::PI;
 use std::process::ExitCode;
 
 use radio_phy::channel::{
-    awgn, fractional_delay, frequency_offset, mean_power, resample, tgn_taps, Doppler, Multipath,
-    Rng, TgnModel,
+    awgn, fractional_delay, frequency_offset, mean_power, pll_phase_noise, resample, tgn_taps,
+    Doppler, Multipath, PllPhaseNoise, Rng, TgnModel, AD9361_LO_RMS_DEG,
 };
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
@@ -126,6 +129,8 @@ struct Scene {
     snr_db: f64,
     ch: Channel,
     ppm: Option<f64>,
+    /// Each end's synthesizer phase noise (R0-07f), independent paths: none unless given.
+    pn: Option<PllPhaseNoise>,
 }
 
 /// SplitMix64's output function: the frame's seed from the point's seed and the frame's
@@ -179,6 +184,7 @@ fn received(scene: Scene, seed: u64, number: u64) -> (Vec<C>, Vec<u8>, usize) {
         snr_db,
         ch,
         ppm,
+        pn,
     } = scene;
     let mut rng = Rng::new(mix(seed, number));
     let psdu: Vec<u8> = (0..octets).map(|_| (rng.next_u64() & 0xff) as u8).collect();
@@ -197,6 +203,17 @@ fn received(scene: Scene, seed: u64, number: u64) -> (Vec<C>, Vec<u8>, usize) {
     let p = ppm.unwrap_or_else(|| (rng.uniform() * 2.0 - 1.0) * 40.0);
     let x = resample(&x, p);
     let x = frequency_offset(&x, p * 1e-6 * CARRIER_HZ, FS, 2.0 * PI * rng.uniform());
+    // The transmitter's synthesizer and ours, each with its own path, from a stream of their
+    // own: the frame, its channel and its noise are the same with and without them, so a
+    // point differs from the one without phase noise by the phase noise alone.
+    let x = match pn {
+        Some(pn) => {
+            let mut prng = Rng::new(mix(seed ^ 0x07f0_07f0, number));
+            let x = pll_phase_noise(&x, &pn, FS, &mut prng);
+            pll_phase_noise(&x, &pn, FS, &mut prng)
+        }
+        None => x,
+    };
     let x = awgn(&x, snr_db, mean_power(&f), &mut rng);
     (x, psdu, f.len())
 }
@@ -339,6 +356,21 @@ fn sweep(
     points: usize,
     frames: usize,
 ) {
+    sweep_pn(name, ch, receivers, start_db, step, points, frames, None);
+}
+
+/// [`sweep`] with each end's synthesizer phase noise `pn` (R0-07f).
+#[allow(clippy::too_many_arguments)]
+fn sweep_pn(
+    name: &str,
+    ch: Channel,
+    receivers: &[Receiver],
+    start_db: [f64; 8],
+    step: f64,
+    points: usize,
+    frames: usize,
+    pn: Option<PllPhaseNoise>,
+) {
     let names: Vec<&str> = receivers.iter().map(|r| r.name).collect();
     println!(
         "\n## {name}: PER of 1000-octet frames, {frames} frames per point, clock offset uniform in ±40 ppm\n# receivers: {}{}",
@@ -362,6 +394,7 @@ fn sweep(
                     snr_db: snr,
                     ch,
                     ppm: None,
+                    pn,
                 },
                 receivers,
                 frames,
@@ -775,6 +808,7 @@ fn widths(frames: usize) {
                 snr_db: snr,
                 ch,
                 ppm: None,
+                pn: None,
             },
             &rx,
             frames,
@@ -935,6 +969,7 @@ fn streams(frames: usize) {
             snr_db: snr,
             ch,
             ppm: None,
+            pn: None,
         };
         let seed = 9000 + rate.mbps() as u64 + snr as u64;
         let n = threads();
@@ -1031,6 +1066,7 @@ fn timing(frames: usize) {
             snr_db: snr,
             ch,
             ppm,
+            pn: None,
         };
         let (l, total) = lost(scene(None), &rx, frames, seed);
         let (y, _) = lost(scene(Some(0.0)), &rx, frames, seed);
@@ -1067,6 +1103,7 @@ fn sfo(frames: usize) {
                         snr_db: snr,
                         ch: Channel::Awgn,
                         ppm: Some(ppm),
+                        pn: None,
                     },
                     &rx,
                     frames,
@@ -1075,6 +1112,50 @@ fn sfo(frames: usize) {
                 line += &format!(" {:>3}/{:>2}/{:<3}", l[0], l[1], l[2]);
             }
             println!("{line}");
+        }
+    }
+}
+
+/// R0-07f (Q31): PER in AWGN with both ends' synthesizers at the AD9361's integrated phase
+/// noise (2.4 and 5.5 GHz figures, 100 Hz–100 MHz) over loop bandwidths of 50 kHz to 1 MHz,
+/// against none. The 4-bit receiver; the same frames at every point.
+fn pll(frames: usize) {
+    const START: [f64; 8] = [1.0, 4.0, 4.0, 7.0, 10.0, 13.5, 18.0, 19.5];
+    let rx = vec![receiver("4-bit", true, base())];
+    println!("# R0-07f: each end's synthesizer a first-order PLL (channel::PllPhaseNoise), independent paths");
+    sweep_pn(
+        "AWGN, no phase noise",
+        Channel::Awgn,
+        &rx,
+        START,
+        1.0,
+        7,
+        frames,
+        None,
+    );
+    // The AD9361's 2.4 and 5.5 GHz figures, then 2° rms: a synthesizer well below it, to show
+    // where the loop bandwidth starts to matter.
+    let figures = [
+        (AD9361_LO_RMS_DEG[1].1, "2.4 GHz AD9361 figure"),
+        (AD9361_LO_RMS_DEG[2].1, "5.5 GHz AD9361 figure"),
+        (2.0, "stress, not a datasheet figure"),
+    ];
+    for (deg, what) in figures {
+        for fc in [50e3, 100e3, 200e3, 500e3, 1e6] {
+            let pn = PllPhaseNoise::from_integrated(fc, deg, 100.0, 100e6);
+            sweep_pn(
+                &format!(
+                    "AWGN, {deg}° rms per end ({what}), loop bandwidth {:.0} kHz",
+                    fc / 1e3
+                ),
+                Channel::Awgn,
+                &rx,
+                START,
+                1.0,
+                7,
+                frames,
+                Some(pn),
+            );
         }
     }
 }
@@ -1089,6 +1170,7 @@ fn main() -> ExitCode {
         println!("# rxper {cmd}: float front (acquire, correct) + rx_ofdm::decode_ppdu_from, carrier 5.8 GHz");
     }
     match cmd.as_str() {
+        "pll" => pll(n.unwrap_or(200)),
         "awgn" => sweep(
             "AWGN, random fractional delay",
             Channel::Awgn,

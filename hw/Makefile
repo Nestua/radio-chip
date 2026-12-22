@@ -41,7 +41,7 @@ TOP_ring_meter := ring_meter
 TOP_ring_osc  := ring_osc
 TOP_det_ge    := det_a
 TOP_det_y     := det_a
-TOP_det_b     := det_b
+TOP_det_b     := det_b_chain
 TOP_narrow    := narrow_bank
 TOP_scrambler := scrambler
 TOP_conv_encoder := conv_encoder
@@ -86,7 +86,7 @@ SRC_ring_osc  := asic/tt/sim/sg13g2_cells_lint.sv asic/tt/ring_osc.sv
 LINT_ONLY := ring_osc
 SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv
 SRC_det_y     := $(SRC_det_ge)
-SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/det_b.sv
+SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv rtl/det_b.sv tb/det_b_chain.sv
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
@@ -124,11 +124,11 @@ SRC_det       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/li
 SRC_latch     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
                  rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv tb/latch_chain.sv
 SRC_search    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
+                 rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
                  tb/search_chain.sv
 SRC_search_alone := $(GEN_RTL) $(ALONE) rtl/lib/ram_1w1r.sv rtl/rx_search.sv
 SRC_decide   := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
+                 rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
                  rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
 SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
 SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic_iter.sv rtl/cordic_arb.sv \
@@ -406,7 +406,7 @@ det_y: vectors/det_y.txt
 
 det_b: vectors/det_b.txt
 	rm -rf obj_dir/det_b && mkdir -p obj_dir/det_b
-	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det_b --top-module det_b \
+	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det_b --top-module det_b_chain \
 		$(SRC_det_b) tb/tb_det_b.cpp -o sim_det_b
 	./obj_dir/det_b/sim_det_b vectors/det_b.txt
 

@@ -147,10 +147,13 @@ int main(int argc, char** argv) {
         dut.rst_n = 0;
         dut.in_valid = 0;
         dut.ratio = r.ratio;
-        // Detector A's register and search enable (Q18) at their reset value and on: the
-        // closed-loop model runs with them so; the front's gate exercises them.
+        // The detectors' registers and search enables (A's, Q18; B's, Q25) at their reset
+        // values and on: the closed-loop model runs with them so; the front's gate exercises
+        // them.
         dut.theta = 185;
         dut.search_en = 1;
+        dut.theta_b = 410;
+        dut.search_b_en = 1;
 #if NCH > 1
         for (int k = 0; k < NCH; ++k) put_chain(dut.xcvr, k, 3, static_cast<uint64_t>(r.map[k]));
 #endif

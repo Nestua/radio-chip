@@ -188,3 +188,26 @@ This is a question to the founder (Q28). The model takes any of them as paramete
   - the COT declared at 90 %, and the APEP length taken as the video bytes: both passed the
     first version of the tests; the by-hand checks above were added for them, and both now
     fail.
+
+## 2026-12-21 · decision and G1 · no signal extension in the TDMA profile (Q28)
+
+**The founder, 2026-12-21 (Q28), as recommended:** the TDMA profile sends its own HE PPDUs
+without the signal extension (TXVECTOR NO_SIG_EXTN) in both bands; Wi-Fi mode keeps it as
+802.11ax-2021 Table 27-54 says (6 µs at 2.4 GHz, none at 5 GHz). The extension is decoding time
+for 802.11g/n receivers, and only our own receiver decodes the TDMA profile's PPDUs.
+
+**The model.** `radio_mac::sched::signal_extension_ns(Profile, Band)` gives the value a
+profile sends, for `HeSuParams::signal_extension_ns`.
+
+**G1** (`cargo test -p radio-mac --test g1_sched`, 1 test added, 13 in all, on main e2c8790 + this
+change):
+- Wi-Fi gives Table 27-54's values: 6 µs at 2.4 GHz, 0 at 5 GHz. TDMA gives 0 in both.
+- A TDMA video burst at SIFS fits a 2.4 GHz COT: MCS 4, 1 500 octets, the PPDU 315.2 µs on
+  the air, the gap 16 µs, 14 PPDUs a 5 ms period (by hand above). 2 000 periods at 30 % busy
+  pass the checker with no violation.
+- The same burst with Wi-Fi's extension is refused (`SchedError::Gap`, 22 µs).
+
+**Mutants**, each fails the new test:
+- the extension in both profiles at 2.4 GHz;
+- no extension for Wi-Fi either;
+- Wi-Fi's 6 µs in both bands.

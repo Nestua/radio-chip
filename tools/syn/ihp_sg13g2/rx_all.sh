@@ -111,7 +111,7 @@ if [ -n "$DECIDE_CHANNEL" ]; then
     grep -c "ym [-+] $hc" "$t/rx_all/macros.tcl" | grep -qx 2 || { echo "rx_all: DECIDE_CHANNEL not applied" >&2; exit 1; }
 fi
 front=""
-for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv cordic_iter.sv \
+for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
          narrow_rd.sv rx_decide.sv rx_front.sv \
          rx_chan_slice.sv rx_channel_n.sv rx_sym_slice.sv rx_symbol_n.sv rx_track_n.sv rx_data_n.sv \

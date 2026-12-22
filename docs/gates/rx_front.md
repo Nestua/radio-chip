@@ -7373,3 +7373,249 @@ for the founder, with the area (Q26 in the founder's questions).
   AGC; that run comes before any RTL.
 - Only detection is measured, not the acquisition after it. Chain 0 still places the window
   (Q12); the closed loop over a link with a summed search was not run.
+
+## 2026-12-21 · R0-08c · Q25 step 1: detector B inside the front's model
+
+**Decision** (the founder, 2026-12-21, Q25, as recommended): one detector B in `rx_front`,
+beside A, in both profiles. The front's event is A's or B's, whichever comes first. B has its
+own θ_B register and search enable, so the MAC can turn it off per profile.
+
+**The model.** `RxFrontFixed` now carries B one sample at a time (`DetBFixed`: the same
+rule and arithmetic as `detector_b_trace_fixed`, on the samples narrowed to D bits, as A
+takes them).
+- The front's event is A's event (its threshold, run and rise, as before) or B's
+  (`theta_b_num`, run 1).
+- **Neither resets the other.** A's run, rise and waiver are A's own: B's event opens the LTF
+  search and the provisional latch, but not A's rise waiver, which in the RTL is inside
+  `det_a` and set by its own events. An acquisition clears A as before; B has nothing to
+  clear (`det_b.sv` has no `clear`).
+- **The enables.** `set_search` (A's, Q18) and the new `set_search_b` (B's, the RTL's
+  `search_b_en` to come).
+- **B is off from `new` for now.** Until `rx_front.sv` has B, the vectors and every gate
+  after the front stay as they were. Step 2 puts B into the RTL and turns it on, with the
+  vectors regenerated.
+
+**G1** (`cargo test -p radio-phy --release --test g1_rx_front_b`, 4 tests, on main e4010ad plus
+this change). The reference is each detector alone, as its own gates hold it: A by
+`detector_a_trace_search` (`g1_rx_rise`), B by `detector_b_trace_fixed`
+(`g1_rx_detector_b`). Both run on the DC-blocked samples the front took, in
+`g1_rx_detector_b`'s scenes at −4 to 2 dB.
+- **A off:** the front's events are B's, over whole scenes of 8 packets, at θ_B 333 and 410.
+- **B off:** the front's events are A's, up to the first acquisition. An acquisition clears
+  A's run and waiver inside the front, which A alone does not model.
+- **Both on:** the events are the union, up to the first acquisition. 305 events: 80 of them
+  A's alone and 225 B's alone.
+- **Default:** with the enables as `new` sets them, the events are A's alone, and differ
+  from the union's.
+
+**Mutants**, each fails:
+- B's event left out of the front's event;
+- B's event opening A's waiver as well;
+- B's enable ignored;
+- B on from `new`.
+
+**Next (step 2).**
+- `det_b` inside `rx_front.sv`. Its event comes 4 edges after the sample against A's 5,
+  so it is delayed by one. `theta_b` and `search_b_en` go to the pins of `rx_front`,
+  `rx_top` and `rx_top_n`.
+- B on from `new` in the model, the vectors regenerated, G3.
+- The sharing of A's history and energy sum is an area step after that, with the same
+  outputs.
+- **At the reset values the union's false-alarm rate is about 1.5 a second:** A at 0.425 is
+  the whole 1 FA/s budget and B at 410 about half of it. The pair measured at one budget is A
+  0.435 with B 0.410 (`rxfront slotb`). Both are registers the MAC writes; the calibration
+  table (Q23) sets them.
+
+## 2026-12-21 · R0-08c · Q25 step 2: detector B in `rx_front.sv` (G1, G3)
+
+**Change.** `det_b` sits in `rx_front.sv` beside `det_a`, on the same DC-blocked samples.
+`theta_b` and `search_b_en` are pins of `rx_front`, `rx_top`, `rx_top_n` and the probe's
+`rx_all.sv`. In the model, B is on from `new`. rvec keeps the A-only scenes A-only
+(`set_search_b(false)`: latch, search) and gives the front's gate its own B segments.
+
+**Found on the way: the front's events need a gap.** The plan in step 1 was to delay B's event
+by one edge. That was wrong: `det_a` and `det_b` both register `out_valid` from their own
+stage 4, so B's event already lands on A's `d_valid`. Without the delay, the front's G3 met
+`cordic_iter: an input while busy`. A's event a few samples after B's started the latch's
+CORDIC again before it had finished. A alone never does this, since its run is 8. So the
+front takes no event sooner than `EVENT_GAP` = 8 samples after its last one:
+- **model:** `rx_front_fixed::EVENT_GAP`, a saturating counter in `step_sample`;
+- **RTL:** `since` in `rx_front.sv`; the constant comes from `rx_front_rom_pkg` (rvec);
+- the first event of a frame is never dropped.
+
+**G1** (`cargo test -p radio-phy --release --test g1_rx_front_b`, 4 tests). The references
+are the same as step 1, each detector alone, now with the gap applied to the list:
+- **B alone:** its events are already 16 apart; its four-period sum peaks once a period.
+  The gap drops none, and the test asserts that.
+- **A alone:** the gap drops none of its events (asserted).
+- **Both on:** the union minus the events within the gap. 262 events before the first
+  acquisitions: 80 A's alone, 225 B's alone, and 43 of the union inside the gap (asserted > 5).
+- **Default:** both on from `new`.
+
+**G3** (`make -C hw vectors`, then the gates, on b962fa3 plus this change):
+
+| Gate | Mismatches | Coverage |
+|---|---|---|
+| `front` | 0 | every (D, W, R) build; 9 segments, 248 010 samples, 164 acquisitions, 36 resets in flight. New segments: B alone (`b_windows`, `b_slot_theta`) and B's threshold above A's (`theta_b_high`). |
+| `decide` | 0 | 19 segments, 20 acquisitions. Its bench probes the front's event (`f_event`), no longer A's alone. |
+| `rx_top` | 0 | 21 runs, 2 498 events |
+| `rx_top_n` | 0 | 4 and 8 chains |
+| `handoff`, `handoff_n`, `latch`, `search`, `ltf_corr`, `nco`, `det_b`, `decide_t1` | 0 | |
+
+`make -C hw lint` is clean.
+
+**Mutants** of `rx_front.sv`, each fails the front's G3:
+
+| Mutant | Result |
+|---|---|
+| B's event left out | 5 mismatches |
+| `search_b_en` or'ed with `search_en` | 17 mismatches |
+| `theta_b` halved | 37 mismatches |
+| the gap set to 1 | `cordic_iter` assertion |
+
+**G2.** `g2_rx_front::fixed_detector_follows_the_float_one_at_onsets_and_high_snr` compares
+A's fixed point with its float model. With B on, it fell to the same detection in 0 of 200
+frames at 40 dB: B detects first in clean frames, and that is the front's choice, not A's
+precision. The test now builds its front with B off and passes as before (23 tests).
+`acquire_fixed` and the report tools (`rxfront`, `rxper`, `rxagc`) keep both detectors, as
+Q25 has it; their earlier reports were A's alone.
+
+Two first tries tied a pin to a constant. Lint caught those as unused pins, so I replaced
+them with the two mutants above that keep the pins in use.
+
+**Next.** Share A's history and energy sum with B (area, same outputs), then measure the
+front's area with B in the probe. The thresholds' calibration stays with Q23.
+
+## 2026-12-22 · R0-08c · Q25 step 3: detector B on A's history and energy sum (G3)
+
+**Change.** `det_b` no longer has a history of samples or an energy sum of its own. `det_a`
+gives it both:
+- **Samples:** `w_re`/`w_im[k]` = x(n−k) for k < 16, combinational with the sample at the input.
+  The matched filter needs no more than these.
+- **Energy:** `s_sum` = S(n), the rise's power of the last 64 samples. It is the same number as
+  B's E(n), with the same zero start, registered at the same edge as B's own was. No latency
+  changes.
+
+Removed from `det_b`: 1 664 flip-flops of history, the energy's four 13 × 13 products and its
+sums. The model is unchanged.
+
+**One contract is narrower.** S(n) has 2D + 5 = 31 bits. It would wrap only on 64 samples of
+−4096 in both components (2^31), which `dc_block` never gives (`det_a.sv`'s header). `det_b`'s
+own E had 32 bits and its vectors went there. The generator now clips at ±4095, so `full_scale`
+reaches the largest value the front can give, 64·2·4095², on 37 samples.
+
+**G3** (this branch on 415948b; `make -C hw <gate>`):
+
+| Gate | Mismatches | Coverage |
+|---|---|---|
+| `det_b` | 0 | now `tb/det_b_chain.sv`, B on `det_a`'s outputs as `rx_front` wires them: 9 segments, 45 000 samples, 4 487 fire, 4 426 events |
+| `front` | 0 | 9 segments, 248 010 samples, 164 acquisitions |
+| `det`, `det_y`, `det_ge`, `latch`, `search`, `decide`, `decide_t1`, `handoff`, `handoff_n`, `rx_top`, `rx_top_n` | 0 | |
+
+`make -C hw lint` is clean. The front's vectors did not change; only `det_b.txt` did.
+
+**Mutants**, each failing `det_b`:
+
+| Mutant | Mismatches |
+|---|---|
+| `det_a`'s window one sample older, real part, k ≥ 1 | 91 799 |
+| the taps on the window in reverse, real part | 92 394 |
+| the counter stops one short of a full window | 48 746 |
+| a full window one sample early | 8 |
+| S's top bit dropped in 100·E | 176 |
+| the E > 0 condition dropped | 137 |
+
+A seventh, E > 0 taken from S's bits 9 and up, passed: no full window in the vectors has
+0 < E < 512, so the gate does not tell it from the original.
+
+**Scripts.** `det_b.sv` was missing from the source lists of `rx_all.sh` and of
+`front_mem_blocks.sh`'s `rx_front` since step 2; both have it now. No whole run on step 2's
+RTL had been started.
+
+**Area** (`ONLY=det_b tools/syn/ihp_sg13g2/front_mem_blocks.sh db2 <src>`, the recipe of `db1`;
+synthesis):
+
+| `det_b` alone | Area | Flip-flops |
+|---|---|---|
+| `db1`, own history and energy | 0.540 mm² | 3 859 |
+| `db2`, on `det_a`'s | 0.337 mm² (−38 %) | 2 107 |
+
+That is 0.203 mm² less; the estimate in the `db1` entry was about 0.16. What is left is mostly
+the |m|² history (1 728 flip-flops), the two squares of m and the compare. `db2` was routing
+when this was written; its setup slack was +0.43 ns after global routing. The front as a whole
+with B is not measured yet: `det_a`'s window now drives B's taps as well, so its timing is a
+question for that run.
+
+**Next.** `rx_front` whole with B, area and timing. The thresholds' calibration stays with Q23.
+
+## 2026-12-22 · R0-08c · Q23: the threshold registers per analog-filter setting, and Q25's final area for `det_b`
+
+**Question.** The founder decided on 2026-12-20 (Q23) that the thresholds come from a table, one
+entry per analog-filter setting, written at calibration. The entry of 2026-12-19 has the numbers
+for detector A alone. Since Q25 the front's event is A ∨ B, and B had none.
+
+**Method** (`rxfront calib 2000`, 2 000 M noise samples per filter, 4 000 frames a point, the
+same frames and noise for every filter in the Pd part; seeds per block, so the result does not depend on the
+thread count).
+- **Filters:** the tool's 65-tap low-pass at ±8.3, 7.5, 6.5 and 5 MHz, as before.
+- **Budget:** 1 FA/s with a margin of 2, spent on one sample in D. Each detector gets half, since
+  the union's rate is at most the sum.
+- **Values:** in the registers' own units, θ² = `theta`/2^10 (searched in steps of 5) and
+  θ_B = `theta_b`/2^10. B has its 3-bit taps. Both metrics are the float ones.
+
+**The table.** D 1 is a search that is always on, D 250 a slot's 20 µs in 5 ms. "At reset" is the
+rate of the reset values 185 and 410, always on, both detectors summed, against 1 FA/s.
+
+| Filter | `theta`, D 1 | `theta_b`, D 1 | `theta`, D 250 | `theta_b`, D 250 | At reset |
+|---|---|---|---|---|---|
+| ±8.3 MHz | 205 | 407 | 90 | 331 | ×0.7 |
+| ±7.5 MHz | 230 | 410 | 110 | 330 | ×2.1 |
+| ±6.5 MHz | 270 | 390 | 140 | 316 | ×9.2 |
+| ±5 MHz | 370 | 386 | 210 | 318 | ×122 |
+
+The D 1 values rest on 18 to 24 events each, so on a rate known to
+no better than about ±22 % (B counts every sample over its threshold, and neighbouring samples
+are not independent). The D 250 ones rest on about 5 000.
+
+**Pd of A ∨ B** (first event within 80 samples of the STF's start):
+
+| Filter | SNR | At reset | Table, D 1 | Table, D 250 |
+|---|---|---|---|---|
+| ±8.3 MHz | −2 dB | 0.669 | 0.638 | 0.929 |
+| ±8.3 MHz | 0 dB | 0.979 | 0.971 | 0.998 |
+| ±7.5 MHz | −2 dB | 0.601 | 0.521 | 0.898 |
+| ±7.5 MHz | 0 dB | 0.967 | 0.932 | 0.998 |
+| ±6.5 MHz | −2 dB | 0.552 | 0.402 | 0.848 |
+| ±6.5 MHz | 0 dB | 0.956 | 0.873 | 0.994 |
+| ±6.5 MHz | 2 dB | 1.000 | 0.996 | 0.999 |
+| ±5 MHz | −2 dB | 0.371 | 0.048 | 0.426 |
+| ±5 MHz | 0 dB | 0.837 | 0.335 | 0.882 |
+| ±5 MHz | 2 dB | 0.992 | 0.822 | 0.994 |
+
+At 4 dB every entry finds at least 0.993.
+
+**Reading.**
+- **Only A needs the table.** B's threshold hardly moves with the filter, and never upward by more
+  than 3 codes: its reset value 410 and the slot's 333 hold the budget behind all four filters.
+  A's grows from 205 to 370.
+- **The design's own filter needs nothing.** At ±8.3 MHz the reset pair gives 0.7 FA/s: inside
+  1 FA/s, but not inside the margin of 2. The entry that keeps the margin costs 0.03 of Pd at
+  −2 dB and 0.008 at 0 dB.
+- **In a slot the narrow filters cost little at 0 dB, not below.** Down to ±6.5 MHz the D 250
+  entries find at least 0.99 at 0 dB. At −2 dB Pd falls from 0.93 to 0.90 (±7.5 MHz), 0.85
+  (±6.5) and 0.43 (±5).
+- **Always on behind ±5 MHz, holding the budget is expensive:** Pd at 0 dB falls from 0.84 to
+  0.33. The entry of 2026-12-19 found the same for A alone with the whole budget (0.31), so the
+  filter and the budget cost it, not the union. Another split of the budget was not measured.
+
+**Nothing in the RTL or the model changes.** The reset values stay. The table is for whoever
+writes the registers (the MAC's driver, R3), and it assumes white noise ahead of the filter: a real
+RFIC's filter is not this 65-tap one, so its entries come from this method on its own response.
+
+**Q25, `db2_det_b` final** (`ONLY=det_b front_mem_blocks.sh db2` on #237's RTL, build server,
+`6_report.json` of `asic-db2_det_b`; typical corner; the entry above had synthesis only):
+
+| `det_b` alone | Placed area | Setup | Hold | DRC |
+|---|---|---|---|---|
+| `db1`, own history and energy | 0.588 mm² | +0.86 ns | +0.23 ns | |
+| `db2`, on `det_a`'s | 0.366 mm² (−38 %) | +0.86 ns | +0.29 ns | 0 |

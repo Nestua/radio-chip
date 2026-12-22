@@ -822,3 +822,96 @@ hand in its comments:
 | window one long | unlock at 188, as worked; fails it and `the_locked_power_waits_for_a_whole_window` |
 
 `cargo test -p radio-phy --test g1_agc`: 21 pass.
+
+## 2026-12-21 · model and G1 · R0-07f: PLL-shaped phase noise (Q31)
+
+**Decision (Q31, the founder, 2026-12-21).** The AD9361 datasheet gives the RF synthesizers'
+integrated phase noise but not their loop bandwidth, and UG-570 does not give it either. So
+the bandwidth is a parameter. G1 is the datasheet's integrated figures. The receiver's PER is
+swept over 50 kHz–1 MHz, with no claim that this is the AD9361; the R3 hardware measures it.
+
+**Model** (`channel::PllPhaseNoise`, `channel::pll_phase_noise`).
+- A first-order loop: the phase is an Ornstein–Uhlenbeck process with two-sided spectrum
+  S(f) = σ²·f_c/(π(f_c² + f²)). It is flat to f_c and falls 20 dB a decade above.
+- `from_integrated(f_c, deg, f1, f2)` sets σ² so that 2∫S over [f1, f2] is `deg` rms. The
+  closed form is (2σ²/π)(atan(f2/f_c) − atan(f1/f_c)).
+- Paths use the exact AR(1) discretisation, a = e^(−2πf_c/fs), started from the stationary law.
+- `AD9361_LO_RMS_DEG` holds the datasheet figures (Rev. G, LO synthesizer: 0.13°, 0.37°, 0.59°
+  rms at 0.8, 2.4, 5.5 GHz, 100 Hz–100 MHz).
+- This models the shape only. A real synthesizer adds a reference and divider floor inside the
+  loop and a VCO floor far out; for an OFDM receiver those mostly change the share of the
+  variance that the common-phase tracking removes, and the sweep over f_c covers that.
+
+**G1** (`cargo test -p radio-phy --release --test g1_pll_phase`, 5 tests):
+
+| Check | Reference | Result |
+|---|---|---|
+| Each datasheet figure at f_c = 50 k, 100 k, 200 k, 500 k, 1 MHz | Simpson quadrature of S(f) on a log grid, 100 Hz–100 MHz | Within 1e-6 relative. The closed form is exact; the whole line holds less than 1 % more than the band. |
+| Shape | — | Flat below f_c, −3.01 dB at f_c, −20 dB from 2 to 20 MHz |
+| Welch spectrum of generated paths (fs 20 MHz, f_c 200 kHz, 0.59°; 400 × 4096 samples) | S(f) at 49, 98, 195, 391, 781 kHz | measured/model 0.975, 1.066, 1.013, 1.012, 0.977 (bound ±10 %); sample variance σ² within 5 % |
+| Stationarity | first and tenth samples of 20 000 paths | variance σ² within 5 % |
+| Error of the rotated signal | E\|e^{jφ} − 1\|² = 2(1 − e^{−σ²/2}), the Gaussian characteristic function | within 5 % at all three figures |
+
+**Mutants**, each fails:
+- the band variance's factor 2 dropped;
+- f² doubled in S(f);
+- a = e^(−πf_c/fs);
+- the datasheet's 0.59 changed to 0.6.
+
+A fifth mutant, paths started at 0 instead of the stationary law, passed the first four tests:
+the time constant is 16 samples at 200 kHz and 4096-sample paths hide the ramp. The
+stationarity test was added for it, and it now fails.
+
+**Next.** The PER sweep in `rxper`: f_c over 50 kHz–1 MHz at the 2.4 and 5.5 GHz figures,
+in AWGN near 10 % PER, against no phase noise.
+
+## 2026-12-21 · measurement · R0-07f: PER over the loop bandwidth (Q31)
+
+**Run.** `cargo run -q --release -p radio-tools --bin rxper -- pll 500` (this branch, on main
+51ba782).
+- AWGN, 1000-octet frames, 500 frames a point, the 4-bit receiver.
+- Clock offset uniform in ±40 ppm, as every `rxper` report.
+- Each end (transmitter and receiver) has its own `PllPhaseNoise` path. The paths come from a
+  random stream of their own, so the frames, delays and noise are the same at every point,
+  and a point differs from "none" by the phase noise alone.
+- 0.37° and 0.59° are the AD9361's 2.4 and 5.5 GHz figures over 100 Hz–100 MHz, per end. 2° is
+  a stress figure, not a datasheet value.
+- No claim is made that this is the AD9361 (Q31): its loop bandwidth is measured on R3
+  hardware.
+
+**SNR at 10 % PER** (dB): "none" in absolute terms, the other rows as the difference to it.
+
+| Phase noise per end | 6 | 9 | 12 | 18 | 24 | 36 | 48 | 54 Mb/s |
+|---|---|---|---|---|---|---|---|---|
+| none | 3.5 | 4.4 | 6.6 | 8.6 | 11.2 | 14.6 | 18.4 | 19.9 |
+| 0.37° (2.4 GHz), f_c 50 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 100 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 200 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | -0.1 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 500 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | -0.1 | +0.0 | +0.0 |
+| 0.37° (2.4 GHz), f_c 1000 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | -0.1 | +0.1 | +0.0 |
+| 0.59° (5.5 GHz), f_c 50 kHz | -0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 | +0.1 | +0.0 |
+| 0.59° (5.5 GHz), f_c 100 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 |
+| 0.59° (5.5 GHz), f_c 200 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.0 | +0.0 |
+| 0.59° (5.5 GHz), f_c 500 kHz | +0.0 | +0.0 | +0.1 | -0.1 | +0.1 | +0.0 | +0.1 | +0.1 |
+| 0.59° (5.5 GHz), f_c 1000 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.1 | +0.1 |
+| 2° (stress), f_c 50 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.1 | +0.0 | +0.3 | +0.4 |
+| 2° (stress), f_c 100 kHz | +0.0 | +0.0 | +0.1 | +0.0 | +0.2 | +0.1 | +0.6 | +0.8 |
+| 2° (stress), f_c 200 kHz | +0.0 | +0.0 | +0.2 | +0.0 | +0.2 | +0.1 | +0.8 | +1.1 |
+| 2° (stress), f_c 500 kHz | +0.0 | +0.0 | +0.2 | +0.1 | +0.2 | +0.2 | +1.1 | +1.4 |
+| 2° (stress), f_c 1000 kHz | +0.0 | +0.0 | +0.2 | +0.0 | +0.2 | +0.2 | +1.0 | +1.3 |
+
+**Reading.**
+- **At the AD9361 figures the receiver loses nothing measurable** at any rate or loop
+  bandwidth. The differences of ±0.1 dB are the interpolation's noise at 500 frames;
+  12 Mb/s sits at +0.1 in every row, including the stress rows at the narrow loops.
+- **At 2° per end the loop bandwidth matters at the 64-QAM rates.** 54 Mb/s loses 0.4 dB at
+  50 kHz and 1.3–1.4 dB from 500 kHz on; 48 Mb/s loses 0.3 to 1.1 dB. The pilots' common-phase
+  tracking removes a slow wander but not changes within a symbol (4 µs, 250 kHz); a wider
+  loop moves more of the same variance into that range.
+- **The lower rates do not move** (≤ 0.2 dB).
+- **For R3:** at the datasheet figures the loop bandwidth needs no constraint. A synthesizer
+  several times worse would want a narrow loop (≤ 100 kHz) for 64-QAM.
+
+**Bit-identical elsewhere.** Without phase noise `received` draws nothing new, so every other
+`rxper` report is unchanged. The "none" row equals the 4-bit column of `rxper awgn` at the
+same frames per point.

@@ -203,6 +203,88 @@ pub fn phase_noise(
     x.iter().zip(&phi).map(|(s, p)| rotate(*s, *p)).collect()
 }
 
+/// Integrated LO phase noise of the AD9361's RF synthesizers, (carrier Hz, degrees rms) over
+/// 100 Hz to 100 MHz: AD9361 datasheet Rev. G, LO synthesizer specifications. The loop
+/// bandwidth is not given there or in UG-570 (Q31), so [`PllPhaseNoise`] takes it as a parameter.
+pub const AD9361_LO_RMS_DEG: [(f64, f64); 3] = [(800e6, 0.13), (2.4e9, 0.37), (5.5e9, 0.59)];
+
+/// Phase noise of an oscillator inside a first-order phase-locked loop (R0-07f, Q31): the loop
+/// holds the phase within its bandwidth f_c and lets the VCO's random walk through above it.
+/// The phase is an Ornstein–Uhlenbeck process: two-sided spectrum
+/// S(f) = σ²·f_c / (π·(f_c² + f²)) rad²/Hz, flat to f_c, −20 dB a decade above, of total
+/// variance σ². A model of the shape only: real synthesizers add a reference and divider
+/// floor inside the loop and a VCO floor far out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PllPhaseNoise {
+    /// Loop bandwidth f_c in Hz: the −3 dB corner of the phase spectrum.
+    pub loop_bw_hz: f64,
+    /// Stationary variance σ² of the phase, rad².
+    pub var: f64,
+}
+
+impl PllPhaseNoise {
+    /// The PLL of bandwidth `loop_bw_hz` whose phase, integrated over [`f_lo`, `f_hi`] Hz on both
+    /// sides of the carrier (2∫L(f)df, as a datasheet's "integrated phase noise"), is
+    /// `rms_deg` degrees rms.
+    pub fn from_integrated(loop_bw_hz: f64, rms_deg: f64, f_lo: f64, f_hi: f64) -> Self {
+        let unit = Self {
+            loop_bw_hz,
+            var: 1.0,
+        };
+        Self {
+            loop_bw_hz,
+            var: rms_deg.to_radians().powi(2) / unit.band_variance(f_lo, f_hi),
+        }
+    }
+
+    /// Two-sided phase spectrum S(f) at `f` Hz, rad²/Hz (equal to L(f) for small phases).
+    pub fn psd(&self, f: f64) -> f64 {
+        let fc = self.loop_bw_hz;
+        self.var * fc / (PI * (fc * fc + f * f))
+    }
+
+    /// Phase variance in rad² between `f1` and `f2` Hz on both sides of the carrier:
+    /// 2∫S(f)df = (2σ²/π)·(atan(f2/f_c) − atan(f1/f_c)).
+    pub fn band_variance(&self, f1: f64, f2: f64) -> f64 {
+        let fc = self.loop_bw_hz;
+        2.0 * self.var / PI * ((f2 / fc).atan() - (f1 / fc).atan())
+    }
+
+    /// The phase's total variance σ², rad².
+    pub fn variance(&self) -> f64 {
+        self.var
+    }
+
+    /// A phase path of `len` samples at `sample_rate_hz`: the exact discretisation
+    /// φ[n] = a·φ[n−1] + √(σ²(1−a²))·w[n], a = e^(−2π·f_c/fs), started from the stationary
+    /// distribution (φ[0] ~ N(0, σ²)), so every sample has variance σ².
+    pub fn path(&self, len: usize, sample_rate_hz: f64, rng: &mut Rng) -> Vec<f64> {
+        let a = (-2.0 * PI * self.loop_bw_hz / sample_rate_hz).exp();
+        let sd = self.var.sqrt();
+        let step = (self.var * (1.0 - a * a)).sqrt();
+        let mut phi = sd * rng.gaussian();
+        (0..len)
+            .map(|n| {
+                if n > 0 {
+                    phi = a * phi + step * rng.gaussian();
+                }
+                phi
+            })
+            .collect()
+    }
+}
+
+/// Multiplies the signal by e^(jφ[n]) with φ a fresh path of the PLL phase noise `pn`.
+pub fn pll_phase_noise(
+    x: &[Sample],
+    pn: &PllPhaseNoise,
+    sample_rate_hz: f64,
+    rng: &mut Rng,
+) -> Vec<Sample> {
+    let phi = pn.path(x.len(), sample_rate_hz, rng);
+    x.iter().zip(&phi).map(|(s, p)| rotate(*s, *p)).collect()
+}
+
 // ---------------------------------------------------------------------------------------------
 // Front-end impairments (R0-07c): what a zero-IF receiver adds before the digital front end.
 // ---------------------------------------------------------------------------------------------

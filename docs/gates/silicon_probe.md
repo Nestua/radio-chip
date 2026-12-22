@@ -4023,6 +4023,7 @@ repair's choices of one run, not a structure.
 - Placement regions are not an option in this flow: a test fence (an OpenDB region around the
   tracker alone, `global_placement`) was ignored, and 7212 of 12 347 fenced cells landed outside.
 
+<<<<<<< HEAD
 ## 2026-12-22 · R0-08d · The whole's power grid: the flow's IR-drop figure is wrong, and what the LEF gives
 
 ORFS's `6_report.log` has a static IR-drop report that this journal had not read. It gives a worst
@@ -4106,3 +4107,64 @@ So the exponent is not what makes `mh7` better: its placement is.
 
 **`mh1`'s hold violation** is one pair of FFT registers with no logic between them
 (`g_stage[4].q[32]` → `g_stage[5].pprev`), on different branches of the clock tree.
+=======
+
+**A third block, and the tracker's outputs earlier.** `hard/block.sh` can now harden
+`rx_symbol_n`, with its two SRAMs inside, and give chosen outputs a tighter budget
+(`OUT_TIGHT="cr_*:0.7"`: the requests into the CORDIC). Alone, 160 MHz, typical corner, inputs at
+0.3 and outputs at 0.5 of the period, 0.05 pF a pin:
+
+| Block | Setup | Hold | Routing violations | Size | `cr_re` after the clock pin |
+|---|---|---|---|---|---|
+| `mt2_rx_track_n` (`mh1` to `mh7`) | +0.58 | | | 0.864 mm square | 2.05 ns |
+| `mt3_rx_track_n`, `cr_*` at 0.7 | +0.27 | +0.29 | not read | 0.864 mm square | 1.77 ns |
+| `ms3_rx_symbol_n`, `cr_*` at 0.7 | +0.36 | +0.27 | 0 | 1.452 mm square | 1.53 ns |
+
+The last column is the median of the Liberty arc's table, for comparing the blocks.
+
+**A supply that did not reach the SRAMs.** The first try of the symbol block (`ms1`) looked fine in
+timing, but at least 24 of the SRAMs' Metal4 supply pieces touched no stripe: they are 21 µm long
+and the Metal5 stripes of a net were 40 µm apart. A block with SRAMs now has them 20 µm apart,
+and `block.sh abstract` gives no views unless OpenROAD's grid check finds every shape connected.
+
+**The whole with three macros**, `mk1_rx_all`: `mt3`, `mv2`, `ms3`, the shorter CORDIC input
+(#240), the clock tree options above, seed 2. Its floorplan has 15 macros, none closer than 20 µm to
+another, and both supplies whole. *Running.*
+
+## 2026-12-22 · R0-08d · The CORDIC's input stage without its two negations (0.71 ns)
+
+**Why.** With the tracker and the Viterbi decoder as macros (Q30), the whole receiver failed in
+`mh1_rx_all` (−0.22 ns) and `mh2_rx_all` (−0.54 ns) on the tracker's request into `u_cordic`'s
+`x` and `y`, 30 endpoints in both (`6_finish.rpt` of the kept runs `asic-mh1_rx_all-keep` and
+`asic-mh2_rx_all-keep` on the build server; seeds, set-up and the other figures come with the
+macros' own entry, branch `r0-08d-hard`). After the tracker's output that edge holds `cordic_share`'s
+multiplexer and `cordic_iter`'s block normalisation: |re| and |im| (two 35-bit negations), the
+leading one of their OR, and the shift.
+
+**What changed.** No bit and no cycle:
+- `cordic_iter` takes the length from the ones' complement. For a negative v, ~v = |v| − 1 has
+  |v|'s length unless |v| = 2^k; then ~v is k ones, and the operands move one more place right.
+- `cordic_share` chooses the operands by `a_valid`, not `a_take`, so the CORDIC's `busy` is not on
+  their path. They differ only without `c_valid`, when the CORDIC does not read them.
+
+**Evidence**
+
+| Check | Result |
+|---|---|
+| SAT proof over every input, old against new (`tools/syn/ihp_sg13g2/cordic_norm_eq.sh`) | proved; a variant without the short case is refused |
+| `make -C hw cordic_iter`, `cordic_arb` | 6 196 cases, 2 951 + 3 038 angles, 0 mismatches |
+| The normalisation alone, Yosys and ABC, typical corner, no wires | 3.35 → **2.64 ns**, 11 647 → 12 265 µm² |
+
+| Mutant | Mismatches |
+|---|---|
+| the short case dropped for re | 61 |
+| im's ones not tested | 732 |
+| −1 not short | 5 |
+| re's sign not tested | 2 |
+| zero taken from the ones' complement | 16 |
+| `cordic_share` with im's operands exchanged (`make -C hw rx_track`) | 83 109 |
+
+**Not shown yet:** the gain in the placed whole. The other users of `cordic_iter`, the front's
+two and the silicon probe's harness, get the same change; results of placed runs above are with
+the old one.
+>>>>>>> origin/main

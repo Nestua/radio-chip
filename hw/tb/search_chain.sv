@@ -63,13 +63,14 @@ module search_chain
         .out_valid(y_valid), .out_re(y_re), .out_im(y_im),
         .out_h_re(), .out_h_im()                // the decision's copy (gates: front, rx_top)
     );
-    /* verilator lint_on PINCONNECTEMPTY */
     det_a u_det (
         .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(clr[3]),
         .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
-        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .out_valid(d_valid), .fire, .rise,
-        .event_o(event_d)
+        .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im),
+        .w_re(), .w_im(), .s_sum(),             // det_b's (gate: make -C hw det_b)
+        .out_valid(d_valid), .fire, .rise, .event_o(event_d)
     );
+    /* verilator lint_on PINCONNECTEMPTY */
     rx_latch #(.D_SAMPLES(D_SAMPLES)) u_latch (
         .clk, .rst_n, .y_valid, .y_re, .y_im, .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im),
         .d_valid, .event_i(event_d),

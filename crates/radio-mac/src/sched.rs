@@ -25,6 +25,28 @@ pub enum Band {
     Ghz24,
 }
 
+/// Which of the chip's profiles sends the PPDU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    /// The long-range TDMA profile: its PPDUs are decoded by our own receiver only.
+    Tdma,
+    /// Wi-Fi: PPDUs other stations decode, so the standard's rules as written.
+    Wifi,
+}
+
+/// aSignalExtension a profile sends with its own HE PPDUs, in ns.
+///
+/// Wi-Fi follows 802.11ax-2021 Table 27-54: 6 µs in the 2.4 GHz band, none at 5 GHz. The TDMA
+/// profile sends none in either band (TXVECTOR NO_SIG_EXTN; the founder, 2026-12-21, Q28): the
+/// extension is decoding time for 802.11g/n receivers, which never decode these PPDUs, and with
+/// it a SIFS burst leaves 22 µs of silence, over the 18 µs a COT allows without a new CCA.
+pub fn signal_extension_ns(profile: Profile, band: Band) -> u64 {
+    match (profile, band) {
+        (Profile::Wifi, Band::Ghz24) => 6 * US,
+        _ => 0,
+    }
+}
+
 /// One video channel's parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Video {

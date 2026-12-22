@@ -35,6 +35,8 @@
 //!   change (nothing, hold, rescale, restart) and for which samples the decoder is handed.
 //! - `level <frames per point>`: float and fixed receiver on the same ADC samples against the
 //!   packet's level in the ADC, at three SNRs.
+//! - `calib <million>`: the threshold registers per analog-filter setting (Q23): `theta` and
+//!   `theta_b` for the front's A ∨ B behind four channel filters, always on and slot-gated.
 //!
 //! The output goes into the gate journal / `docs/gates/reports/`; it is not a generated file.
 
@@ -3440,6 +3442,158 @@ fn riseagc(frames: usize) {
     }
 }
 
+/// R0-08c, Q23: the calibration table of the two threshold registers. The front's event is
+/// A ∨ B (Q25), and both metrics' idle tails grow behind a filter narrower than the ±8.3 MHz
+/// they were set on (`adapt`, for A alone). Per filter and duty D (1 FA/s with a margin of 2,
+/// spent on one sample in D: 1 always searching, 250 a slot's 20 µs in 5 ms) each detector
+/// gets half the budget, since the union's rate is at most the sum. Phase 1, on `million` M
+/// samples of filtered noise: the lowest register value within it, `theta` (θ² = theta/2^10,
+/// the shipped L 48, run 8, 2 dB rise) and `theta_b` (θ_B = theta_b/2^10, 3-bit taps, run 1),
+/// and the rate the reset values give. Phase 2, 4000 frames a point through the same filter:
+/// Pd of the union (first event within 80 samples of the STF's start) at the reset values and
+/// at the table's. Every block of noise and every frame has its own seed, so the result does
+/// not depend on the number of threads.
+fn calib(million: usize) {
+    const BW: [f64; 4] = [8.3, 7.5, 6.5, 5.0];
+    const HALF: f64 = 5e-8 / 2.0 / 2.0;
+    const DUTIES: [f64; 2] = [1.0, 250.0];
+    const RESET: (i64, i64) = (185, 410);
+    const L: usize = 48;
+    const RUN: usize = 8;
+    const RHO: f64 = 2.0;
+    const TAPS: usize = 65;
+    const SNRS: [f64; 4] = [-2.0, 0.0, 2.0, 4.0];
+    const FRAMES: usize = 4000;
+    let root = |code: i64| (code as f64 / 1024.0).sqrt();
+    let codes: Vec<i64> = (60..=560).step_by(5).collect();
+    let q: [C; 16] = detector_b_taps().map(|t| (t.0 as f64, t.1 as f64));
+    let cfg = RxConfig::new(FS);
+    let filters: Vec<Vec<f64>> = BW.iter().map(|b| lowpass(b * 1e6 / FS, TAPS)).collect();
+    let nt = threads();
+    println!("# rxfront calib: theta (A, θ² = theta/2^10) and theta_b (B, θ_B = theta_b/2^10) per channel filter");
+    println!("# phase 1: {million} M samples per filter; each detector within {HALF:.2e}·D events/sample");
+    // Per filter: A's events per code, B's samples per 1/1024 of its metric, samples.
+    let res = par(|t| {
+        let mut out = vec![(vec![0u64; codes.len()], vec![0u64; 1025], 0u64); BW.len()];
+        for (fi, h) in filters.iter().enumerate() {
+            for b in (t..million).step_by(nt) {
+                let mut rng = Rng::new(0x1000_0000 + (fi * 0x0100_0000 + b) as u64);
+                let y = front(&fir(&noise(1_000_000, &mut rng), h), &cfg);
+                let e = energy_rise_db(&y, 64, 16, 128);
+                let a = autocorrelation_metric(&y, L);
+                let o = &mut out[fi];
+                o.2 += (y.len() - 400) as u64;
+                for (gi, &code) in codes.iter().enumerate() {
+                    let k = joint_events(&a[400..], &e[400..], root(code), RHO, RUN);
+                    o.0[gi] += k;
+                    if k == 0 {
+                        break;
+                    }
+                }
+                for v in &matched_filter_metric(&y, &q)[400..] {
+                    o.1[((v * 1024.0) as usize).min(1024)] += 1;
+                }
+            }
+        }
+        out
+    });
+    // [filter][duty] = (theta, theta_b)
+    let mut table = Vec::new();
+    println!("# filter     D     theta (θ, events)      theta_b (θ_B, events)   rate at the reset values: A, B (their sum over 1 FA/s)");
+    for (fi, bw) in BW.iter().enumerate() {
+        let n: u64 = res.iter().map(|r| r[fi].2).sum();
+        let ca: Vec<u64> = (0..codes.len())
+            .map(|g| res.iter().map(|r| r[fi].0[g]).sum())
+            .collect();
+        // Samples at or above each code of theta_b.
+        let mut cb = vec![0u64; 1026];
+        for k in (0..=1024).rev() {
+            cb[k] = cb[k + 1] + res.iter().map(|r| r[fi].1[k]).sum::<u64>();
+        }
+        let ra = ca[codes.iter().position(|&c| c == RESET.0).unwrap_or(0)] as f64 / n as f64;
+        let rb = cb[RESET.1 as usize] as f64 / n as f64;
+        let mut row = Vec::new();
+        for d in DUTIES {
+            let most = (HALF * d * n as f64) as u64;
+            let ga = ca
+                .iter()
+                .position(|&c| c <= most)
+                .unwrap_or(codes.len() - 1);
+            let gb = cb.iter().position(|&c| c <= most).unwrap_or(1023).min(1023);
+            row.push((codes[ga], gb as i64));
+            println!(
+                "  ±{bw:<4} MHz {d:>4}  {:>4} ({:.3}, {:>5})      {gb:>4} ({:.3}, {:>5})      {ra:.1e} {rb:.1e} (x{:.1})",
+                codes[ga],
+                root(codes[ga]),
+                ca[ga],
+                gb as f64 / 1024.0,
+                cb[gb],
+                (ra + rb) / (4.0 * HALF)
+            );
+        }
+        table.push(row);
+    }
+
+    let f = preamble();
+    // [filter][snr][rule: reset, table at D 1, table at D 250] = detections of A ∨ B
+    let stats = par(|t| {
+        let mut out = vec![vec![[0usize; 3]; SNRS.len()]; BW.len()];
+        for (si, &snr) in SNRS.iter().enumerate() {
+            for k in (t..FRAMES).step_by(nt) {
+                let mut rng = Rng::new(0x2000_0000 + (si * 0x0010_0000 + k) as u64);
+                let lead = 300 + (rng.uniform() * 200.0) as usize;
+                let delay = rng.uniform();
+                let cfo = (rng.uniform() * 2.0 - 1.0) * 235e3;
+                let mut x = vec![(0.0, 0.0); lead];
+                x.extend_from_slice(&f);
+                x.extend(vec![(0.0, 0.0); 64]);
+                let x = fractional_delay(&x, delay);
+                let x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                // The same frame and noise for every filter.
+                let x = awgn(&x, snr, mean_power(&f), &mut rng);
+                for (fi, h) in filters.iter().enumerate() {
+                    let rules = [RESET, table[fi][0], table[fi][1]];
+                    let y = front(&fir(&x, h), &cfg);
+                    // fir drops its first TAPS samples and delays by (TAPS − 1)/2.
+                    let start = lead + (TAPS - 1) / 2 - TAPS;
+                    let e = energy_rise_db(&y, 64, 16, 128);
+                    let a: Vec<f64> = autocorrelation_metric(&y, L)
+                        .iter()
+                        .zip(&e)
+                        .map(|(v, r)| if *r >= RHO { *v } else { 0.0 })
+                        .collect();
+                    let b = matched_filter_metric(&y, &q);
+                    for (ri, r) in rules.iter().enumerate() {
+                        let first = [
+                            first_run(&a, 64, root(r.0), RUN),
+                            first_run(&b, 64, r.1 as f64 / 1024.0, 1),
+                        ];
+                        let first = first.into_iter().flatten().min();
+                        out[fi][si][ri] +=
+                            usize::from(first.is_some_and(|d| d >= start && d < start + 80));
+                    }
+                }
+            }
+        }
+        out
+    });
+    println!("\n# phase 2: {FRAMES} frames a point (AWGN, CFO ±235 kHz, fractional delay), frame and noise through the filter; Pd of A ∨ B");
+    println!("# filter      SNR     reset      table D 1   table D 250");
+    for (fi, bw) in BW.iter().enumerate() {
+        for (si, snr) in SNRS.iter().enumerate() {
+            let p = |ri: usize| {
+                stats.iter().map(|s| s[fi][si][ri]).sum::<usize>() as f64 / FRAMES as f64
+            };
+            println!(
+                "  ±{bw:<4} MHz {snr:>4} dB   {:.4}     {:.4}      {:.4}",
+                p(0),
+                p(1),
+                p(2)
+            );
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
@@ -3472,12 +3626,14 @@ fn main() -> ExitCode {
         "slotbq" => slotbq(n.unwrap_or(400)),
         // n: M noise samples per filter; phase 2 is 4000 frames per point.
         "adapt" => adapt(n.unwrap_or(400)),
+        // n: M noise samples per filter; phase 2 is 4000 frames per point.
+        "calib" => calib(n.unwrap_or(2000)),
         // n: M noise samples (each on 8 chains); phase 2 is 4000 frames per point.
         "chains" => chains(n.unwrap_or(400)),
         // n: M noise samples; phase 2 is 4000 frames per point.
         "slotbfix" => slotbfix(n.unwrap_or(400)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt|slotbfix|chains [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt|calib|slotbfix|chains [n]");
             return ExitCode::from(2);
         }
     }

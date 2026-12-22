@@ -44,7 +44,7 @@ use radio_phy::rx_front_fixed::{
     RxFrontFixed, RxHandoffFixed, SearchAloneFixed, SignalVerdict, ADC_FULL_SCALE, IQ, THETA_BITS,
     Y_BITS,
 };
-use radio_phy::rx_front_fixed::{detector_b_trace_fixed, DETECTOR_B_TAPS, THETA_B_BITS};
+use radio_phy::rx_front_fixed::{detector_b_trace_fixed, DETECTOR_B_TAPS, EVENT_GAP, THETA_B_BITS};
 use radio_phy::rx_handoff::{dc_offset_of_sums, run_handoff, HandoffReader, HandoffTiming};
 use radio_phy::rx_ofdm_fixed::{fft64_twiddles, fft64_window_fixed, FixedOfdmConfig};
 use radio_phy::scrambler::Scrambler;
@@ -417,6 +417,8 @@ fn rx_front_rom(out: &mut impl Write) -> io::Result<()> {
          \x20   localparam int RISE_GAP       = {RISE_GAP};\n\
          \x20   localparam int RISE_LONG      = {RISE_LONG};\n\
          \x20   localparam int RISE_WAIVER    = {RISE_WAIVER};\n\
+         \x20   // The fewest samples between two of the front's events, A's or B's (Q25).\n\
+         \x20   localparam int EVENT_GAP      = {EVENT_GAP};\n\
          \x20   // Provisional latch: COARSE_LEN lag-16 products ending LATCH_LAG samples back.\n\
          \x20   localparam int LATCH_LAG      = {LATCH_LAG};\n\
          \x20   localparam int COARSE_LEN     = {COARSE_LEN};\n\
@@ -977,7 +979,8 @@ fn det_b_stream(
         let w = (0..24).fold(0u32, |acc, _| (acc << 1) | u32::from(bits.next_bit()));
         f64::from(w) / f64::from(1u32 << 23) - 1.0
     };
-    let clip = |v: f64| (v.round() as i64).clamp(-4096, 4095);
+    // ±4095, as dc_block gives: detector A's S (B's E) holds 2D + 5 bits (det_a.sv).
+    let clip = |v: f64| (v.round() as i64).clamp(-4095, 4095);
     (0..n)
         .map(|k| {
             if k < zeros {
@@ -1005,7 +1008,7 @@ fn det_b_stream(
 /// <theta_b>`, then per sample `<y re> <y im> <search> <m re> <m im> <num> <E> <fire>
 /// <event>` (`detector_b_trace_fixed`). Refuses a segment with fewer than `need` firing
 /// samples or fewer than 100 on a full window that do not fire. Returns [fire, quiet,
-/// events, E = 0 on a full window, E = 2^31, |m| ≥ 2^17].
+/// events, E = 0 on a full window, E at its largest (64 samples of ±4095), |m| ≥ 2^17].
 fn det_b_segment(
     out: &mut impl Write,
     label: &str,
@@ -1042,7 +1045,7 @@ fn det_b_segment(
         c[1] += usize::from(!t.fire && n >= 63);
         c[2] += usize::from(t.event);
         c[3] += usize::from(t.e == 0 && n >= 63);
-        c[4] += usize::from(t.e == 1 << 31);
+        c[4] += usize::from(t.e == 64 * 2 * 4095 * 4095);
         c[5] += usize::from(t.m.0.abs() >= 1 << 17 || t.m.1.abs() >= 1 << 17);
     }
     if c[0] < need || c[1] < 100 {
@@ -1056,7 +1059,7 @@ fn det_b_segment(
 /// Vectors for `hw/rtl/det_b.sv` (gate G3: `make -C hw det_b`): detector B
 /// (`detector_b_trace_fixed`, Q22) on 13-bit samples given directly. STF bursts over noise at
 /// −6 to 10 dB and a frequency offset, at θ_B of the slot (333), the default (410), the
-/// register's ends and alternating bits; a stream at full scale (E reaches 2^31, |m| 2^17);
+/// register's ends and alternating bits; a stream at full scale (E reaches its largest, 64·2·4095², |m| 2^17);
 /// one that opens with zeros (E = 0 on a full window, at θ_B 0 where everything else fires);
 /// the search enable in windows.
 fn det_b_vectors(out: &mut impl Write) -> io::Result<()> {
@@ -1097,7 +1100,7 @@ fn det_b_vectors(out: &mut impl Write) -> io::Result<()> {
     let y = det_b_stream(3000, 300, &[9000.0, 6000.0], 300.0, 0.003, 0, 0xDE7B_0010);
     let mut y = y;
     for v in y.iter_mut().skip(2000).take(100) {
-        *v = (-4096, -4096);
+        *v = (-4095, -4095);
     }
     let c = det_b_segment(out, "full_scale", 410, &y, &all(&y), 100)?;
     if c[4] == 0 || c[5] < 50 {
@@ -1123,7 +1126,7 @@ fn det_b_vectors(out: &mut impl Write) -> io::Result<()> {
     add(c);
     writeln!(
         out,
-        "# totals: {} fire, {} quiet, {} events, {} with E = 0, {} with E = 2^31, {} with |m| ≥ 2^17",
+        "# totals: {} fire, {} quiet, {} events, {} with E = 0, {} with E = 64·2·4095², {} with |m| ≥ 2^17",
         total[0], total[1], total[2], total[3], total[4], total[5]
     )?;
     Ok(())
@@ -1354,6 +1357,7 @@ fn latch_segment(
     x: &[(i16, i16)],
 ) -> io::Result<(usize, usize, usize)> {
     let mut rx = RxFrontFixed::new(RxConfig::new(20e6), FixedRxConfig::default());
+    rx.set_search_b(false); // latch_chain is built around det_a alone
     let gate = LATCH_LAG + STF_PERIOD + COARSE_LEN;
     let (mut events, mut latched, mut acqs) = (0, 0, 0);
     writeln!(out, "reset {label}")?;
@@ -1427,6 +1431,7 @@ fn latch_scenes(fx: &FixedRxConfig) -> io::Result<Vec<Scene>> {
                 *v = burst[(k / 2) % 4];
             }
             let mut rx = RxFrontFixed::new(RxConfig::new(fs), fx);
+            rx.set_search_b(false); // detector A's own behaviour
             let mut hit = false;
             for (n, s) in x.iter().enumerate() {
                 hit |= rx.push_traced(*s).1.event && n == at;
@@ -1470,6 +1475,7 @@ fn latch_scenes(fx: &FixedRxConfig) -> io::Result<Vec<Scene>> {
         let x = awgn(&add_tone(&x, 2.0 * p, 5.1e6, fs, 0.7), 25.0, p, &mut rng);
         let x = to_adc(&x, 0.1 * full / (3.0 * p).sqrt());
         let mut rx = RxFrontFixed::new(RxConfig::new(fs), fx);
+        rx.set_search_b(false); // detector A's own behaviour
         let with_clear: Vec<bool> = x.iter().map(|s| rx.push_traced(*s).1.event).collect();
         let without = detector_trace_fixed(&x, &RxConfig::new(fs), &fx);
         if with_clear.iter().zip(&without).all(|(a, b)| *a == b.event) {
@@ -1675,6 +1681,7 @@ pub(crate) fn search_config(w: usize) -> RxConfig {
 fn search_trace(x: &[(i16, i16)], w: usize) -> (Vec<String>, SearchCover) {
     let cfg = search_config(w);
     let mut rx = RxFrontFixed::new(cfg, FixedRxConfig::default());
+    rx.set_search_b(false); // search_chain is built around det_a alone
     let mut c = SearchCover {
         samples: x.len(),
         ..SearchCover::default()
@@ -2973,33 +2980,75 @@ fn front_segment(
     w: usize,
     c: &mut FrontCover,
 ) -> io::Result<()> {
-    let theta = FixedRxConfig::default().theta_num;
-    front_segment_at(out, label, x, w, theta, &vec![true; x.len()], c)
+    let fx = FixedRxConfig::default();
+    let on = vec![true; x.len()];
+    let d = Dets {
+        theta: fx.theta_num,
+        search: &on,
+        theta_b: fx.theta_b_num,
+        search_b: &on,
+    };
+    front_segment_at(out, label, x, w, &d, c)
 }
 
-/// [`front_segment`] at detector A's threshold register `theta` (θ² = theta/2^10) with its
-/// search enable `search` a sample at a time (Q18): `reset <label> <w> <theta>`, then
-/// `<x re> <x im> <search>` per sample.
+/// The detectors' registers and enables for a segment of the front's gate.
+struct Dets<'a> {
+    /// Detector A's θ² register (θ² = theta/2^10).
+    theta: i64,
+    /// Detector A's search enable, a sample at a time (Q18).
+    search: &'a [bool],
+    /// Detector B's θ_B register (θ_B = theta_b/2^10, Q25).
+    theta_b: i64,
+    /// Detector B's search enable, a sample at a time (Q25).
+    search_b: &'a [bool],
+}
+
+impl<'a> Dets<'a> {
+    /// Detector A alone at θ² `theta` with its enable `search`; B off, at `theta_b`.
+    fn a_only(theta: i64, search: &'a [bool], theta_b: i64, off: &'a [bool]) -> Self {
+        Self {
+            theta,
+            search,
+            theta_b,
+            search_b: off,
+        }
+    }
+
+    /// Detector B alone at θ_B `theta_b` with its enable `search_b`; A off, at its reset θ².
+    fn b_only(theta_b: i64, search_b: &'a [bool], off: &'a [bool]) -> Self {
+        let theta = FixedRxConfig::default().theta_num;
+        Self {
+            theta,
+            search: off,
+            theta_b,
+            search_b,
+        }
+    }
+}
+
+/// [`front_segment`] at the detectors' registers and enables `d` (Q18, Q25):
+/// `reset <label> <w> <theta> <theta_b>`, then `<x re> <x im> <search> <search_b>` per sample.
 fn front_segment_at(
     out: &mut dyn Write,
     label: &str,
     x: &[(i16, i16)],
     w: usize,
-    theta: i64,
-    search: &[bool],
+    d: &Dets,
     c: &mut FrontCover,
 ) -> io::Result<()> {
     let fx = FixedRxConfig {
-        theta_num: theta,
+        theta_num: d.theta,
+        theta_b_num: d.theta_b,
         ..FixedRxConfig::default()
     };
     let mut rx = RxFrontFixed::new(search_config(w), fx);
-    writeln!(out, "reset {label} {w} {theta}")?;
+    writeln!(out, "reset {label} {w} {} {}", d.theta, d.theta_b)?;
     let mut last: Option<usize> = None;
     let mut at_last = false;
-    for (n, (s, &on)) in x.iter().zip(search).enumerate() {
-        writeln!(out, "{} {} {}", s.0, s.1, u8::from(on))?;
+    for (n, ((s, &on), &on_b)) in x.iter().zip(d.search).zip(d.search_b).enumerate() {
+        writeln!(out, "{} {} {} {}", s.0, s.1, u8::from(on), u8::from(on_b))?;
         rx.set_search(on);
+        rx.set_search_b(on_b);
         let (acq, t) = rx.push_traced(*s);
         if let Some(a) = t.accepted {
             at_last = t.t1 == Some(a.imax + w);
@@ -3123,7 +3172,7 @@ fn front_vectors(out: &mut impl Write) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "# reset <label> <w> <theta>; <x re> <x im> <search> per sample; after an acquisition's sample:"
+        "# reset <label> <w> <theta> <theta_b>; <x re> <x im> <search> <search_b> per sample; after an acquisition's sample:"
     )?;
     writeln!(out, "# Q <fft start> <T1> <cfo> <coarse> <fine>")?;
     let frame = short_frame()?;
@@ -3137,22 +3186,18 @@ fn front_vectors(out: &mut impl Write) -> io::Result<()> {
         let mut c = long;
         if w == 12 {
             // Q18: detector A searching windows of about 1286 samples with gaps as long, at
-            // the shipped θ and at the slot's 0.265 (72/2^10); some frames fall outside.
+            // the shipped θ and at the slot's 0.265 (72/2^10); some frames fall outside. B is
+            // off in these, so that they are A's (Q25's segments follow).
             let x = front_stream(30, 0xF207_0018)?;
             let search: Vec<bool> = (0..x.len()).map(|n| (n * 7 / 9000) % 2 == 0).collect();
-            for (label, theta) in [("search_windows", 185), ("search_slot_theta", 72)] {
+            let all_on = vec![true; x.len()];
+            let off = vec![false; x.len()];
+            let tb = FixedRxConfig::default().theta_b_num;
+            let windows = |label: &str, d_all: &Dets, d_kept: &Dets, out: &mut dyn Write| {
                 let mut every = FrontCover::default();
-                front_segment_at(
-                    &mut io::sink(),
-                    label,
-                    &x,
-                    w,
-                    theta,
-                    &vec![true; x.len()],
-                    &mut every,
-                )?;
+                front_segment_at(&mut io::sink(), label, &x, w, d_all, &mut every)?;
                 let mut kept = FrontCover::default();
-                front_segment_at(out, label, &x, w, theta, &search, &mut kept)?;
+                front_segment_at(out, label, &x, w, d_kept, &mut kept)?;
                 if kept.acquisitions < 3 || every.acquisitions < kept.acquisitions + 3 {
                     return Err(io::Error::other(format!(
                         "front {label}: the windows keep {} of {} acquisitions",
@@ -3163,28 +3208,80 @@ fn front_vectors(out: &mut impl Write) -> io::Result<()> {
                     out,
                     "# {label}: {} of {} acquisitions inside the windows",
                     kept.acquisitions, every.acquisitions
+                )
+            };
+            for (label, theta) in [("search_windows", 185), ("search_slot_theta", 72)] {
+                windows(
+                    label,
+                    &Dets::a_only(theta, &all_on, tb, &off),
+                    &Dets::a_only(theta, &search, tb, &off),
+                    out,
                 )?;
             }
-            // The threshold at the pins: a θ high enough that some of the stream's frames are
-            // no longer acquired (the shipped θ acquires every one it did above).
-            let all_on = vec![true; x.len()];
-            let mut shipped = FrontCover::default();
-            front_segment_at(&mut io::sink(), "p", &x, w, 185, &all_on, &mut shipped)?;
-            let high = [900i64, 800, 700, 600]
-                .into_iter()
-                .find_map(|th| {
-                    let mut c = FrontCover::default();
-                    front_segment_at(&mut io::sink(), "p", &x, w, th, &all_on, &mut c).ok()?;
-                    (c.acquisitions >= 3 && c.acquisitions + 3 <= shipped.acquisitions)
-                        .then_some((th, c.acquisitions))
-                })
-                .ok_or_else(|| io::Error::other("front: no θ that loses some frames"))?;
+            // Q25: detector B alone (A off) in the same windows, at its reset θ_B and the
+            // slot's 333.
+            for (label, theta_b) in [("b_windows", tb), ("b_slot_theta", 333)] {
+                windows(
+                    label,
+                    &Dets::b_only(theta_b, &all_on, &off),
+                    &Dets::b_only(theta_b, &search, &off),
+                    out,
+                )?;
+            }
+            // A threshold at the pins high enough that some of the stream's frames are no
+            // longer acquired (the reset value acquires every one it did above): A's θ with B
+            // off, then B's θ_B with A off.
+            let high_of = |name: &str, b: bool, reset: i64| -> io::Result<(i64, usize, usize)> {
+                let mk = |th: i64| {
+                    if b {
+                        Dets::b_only(th, &all_on, &off)
+                    } else {
+                        Dets::a_only(th, &all_on, tb, &off)
+                    }
+                };
+                let mut shipped = FrontCover::default();
+                front_segment_at(&mut io::sink(), "p", &x, w, &mk(reset), &mut shipped)?;
+                [900i64, 800, 700, 600]
+                    .into_iter()
+                    .find_map(|th| {
+                        let mut c = FrontCover::default();
+                        front_segment_at(&mut io::sink(), "p", &x, w, &mk(th), &mut c).ok()?;
+                        (c.acquisitions >= 3 && c.acquisitions + 3 <= shipped.acquisitions)
+                            .then_some((th, c.acquisitions, shipped.acquisitions))
+                    })
+                    .ok_or_else(|| {
+                        io::Error::other(format!("front: no {name} that loses some frames"))
+                    })
+            };
+            let high = high_of("θ", false, 185)?;
             let mut c_high = FrontCover::default();
-            front_segment_at(out, "theta_high", &x, w, high.0, &all_on, &mut c_high)?;
+            front_segment_at(
+                out,
+                "theta_high",
+                &x,
+                w,
+                &Dets::a_only(high.0, &all_on, tb, &off),
+                &mut c_high,
+            )?;
             writeln!(
                 out,
-                "# theta_high: θ² {}/2^10 acquires {} of the {} at the shipped θ",
-                high.0, high.1, shipped.acquisitions
+                "# theta_high: θ² {}/2^10 acquires {} of the {} at the reset θ",
+                high.0, high.1, high.2
+            )?;
+            let high_b = high_of("θ_B", true, tb)?;
+            let mut c_high_b = FrontCover::default();
+            front_segment_at(
+                out,
+                "theta_b_high",
+                &x,
+                w,
+                &Dets::b_only(high_b.0, &all_on, &off),
+                &mut c_high_b,
+            )?;
+            writeln!(
+                out,
+                "# theta_b_high: θ_B {}/2^10 acquires {} of the {} at the reset θ_B",
+                high_b.0, high_b.1, high_b.2
             )?;
         }
         if w < GI_LEN {
