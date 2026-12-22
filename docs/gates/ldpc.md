@@ -424,6 +424,53 @@ figures ("0.08 dB more at 15 iterations" is 0.06 on (648, 1/2)).
    measured again, when the HT or TDMA mapping exists.
 2. The tail of narrow messages suggests looking lower: an error-floor run (10⁵ blocks and
    more on (1944, 1/2) and a rate-5/6 code) on the build server, before RTL.
+   *Answered 2026-12-22 (last entry).*
 3. The repetition accumulator (decoder open question 6) is still defined as the exact sum.
 4. Early termination by the full parity check costs a pass of logic per iteration; cheaper
    stop rules are an RTL question with their own loss to measure here.
+
+## 2026-12-22 · G2 below 1 %: the chosen widths cost nothing on four codes, a little on (1944, 1/2) below 10⁻⁴
+
+G2 open question 2. `g2 ldpc-tail 2000000 100 7` (commit 100645f; `reports/g2_ldpc_tail.txt`): BPSK in
+AWGN with exact scaling, the same noise for every decoder, 20 iterations. A point runs until the
+choice has lost 100 blocks, or for 2 million blocks (none lost: below 1.5·10⁻⁶ at 95 %).
+
+| Code | Eb/N0 | Choice (messages 7, totals 9) | 6 and 8 | Wide (10 and 12) | Float ×13/16 |
+|---|---|---|---|---|---|
+| (648, 1/2) | 2.75 dB | 89 | 404 | 88 | 147 |
+| | 3.00 | 34 | 142 | 32 | 43 |
+| | 3.25 | 8 | 55 | 7 | 10 |
+| (1944, 1/2) | 2.00 | 87 | 4 533 | 76 | 242 |
+| | 2.25 | 14 | 2 125 | 8 | 44 |
+| | 2.50 | 3 | 1 002 | 1 | 23 |
+| | 2.75 | 0 | 433 | 0 | 2 |
+| (1944, 3/4) | 3.25 | 38 | 47 | 38 | 32 |
+| | 3.50 | 3 | 9 | 3 | 4 |
+| (648, 5/6) | 4.75 | 43 | 48 | 43 | 36 |
+| | 5.00 | 10 | 10 | 10 | 8 |
+| (1944, 5/6) | 4.00 | 82 | 82 | 82 | 72 |
+| | 4.25 | 5 | 7 | 5 | 4 |
+| | 4.50 | 4 | 5 | 4 | 3 |
+
+Blocks lost of 2 million. (Points that stop at 100 losses, none of them in the table, read about
+1 % high for the choice.)
+
+- **No penalty of the chosen widths on four codes:** they lose as many blocks as the wide integer
+  decoder, within two at any point.
+- **A small one on (1944, 1/2), from about 4·10⁻⁵ down:** 87 blocks against 76, 14 against 8, 3
+  against 1. The noise is the same, and 17 of the 19 more have 20 wrong bits or fewer, the mark of a
+  floor, far below that of 6 and 8 bits. How many blocks only one of the two loses was not recorded.
+- **6 and 8 bits do have a floor at rate 1/2:** on (1944, 1/2) the loss halves per quarter dB from
+  2·10⁻³ on, where the choice falls by five to six, and nearly every lost block has 20 wrong bits or
+  fewer (1 000 of 1 002 at 2.5 dB). So the 1 % column that moved the founder's choice to 7 and 9 had
+  shown the start of a floor. At rates 3/4 and 5/6 the two widths are much closer.
+- **All the decoders flatten.** On (648, 1/2) the choice loses 89, 34 and 8 blocks over half a dB; on
+  (1944, 5/6) it has 5 and then 4, too few to say more. The wide and the float decoder do the same, so
+  the widths are not the only cause; sum-product and other iteration limits were not run here.
+- **Wrong codewords:** 14 of the choice's lost blocks in the whole run pass every parity check, all
+  but two on (648, 1/2). The checks alone do not vouch for a block; the frame's FCS does.
+- **The tool:** the 6 and 8 row is its control, known from the sweep to have a tail. The older
+  `g2 ldpc 3000` gives the committed report again, line for line, after the change.
+
+Not shown: fading, the demapper's weights and higher-order mappings (open question 1); below 10⁻⁶;
+other iteration limits.

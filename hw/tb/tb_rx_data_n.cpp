@@ -6,8 +6,8 @@
 // pins a cycle at a time. Each run: reset, then beat i offered from max(its avail, the cycle
 // after beat i − 1 was taken) until taken; it must be taken in the vectors' cycle. Every
 // verdict strobe, rx_start, octet and rx_end must be out in its cycle with its fields, and no
-// other cycle may show one. The age's inputs as the vectors give them (adc_count = count0 +
-// cycle / 8 mod 2^16; end_stamp from each P line's cycle on): rx_age_valid exactly with the
+// other cycle may show one. The age's input as the vectors give it (count0 + cycle / 8 less
+// the stamp, from each P line's cycle on, mod 2^16): rx_age_valid exactly with the
 // ends that carry an age, rx_age with its value. Exit code 0 = gate passed.
 
 #include <cstdint>
@@ -194,8 +194,7 @@ int main(int argc, char** argv) {
         for (long c = 0; c <= r.last; ++c) {
             const auto p = r.stamps.find(c);
             if (p != r.stamps.end()) stamp = p->second;
-            dut.adc_count = (r.count0 + static_cast<unsigned>(c / 8)) & 0xffff;
-            dut.end_stamp = stamp;
+            dut.age = (r.count0 + static_cast<unsigned>(c / 8) - stamp) & 0xffff;
             // The beat offered in this cycle.
             bool offer = false;
             if (bi < r.beats.size()) {

@@ -41,27 +41,45 @@ module cordic_iter
     localparam int IW = $clog2(N + 1);
 
     // ---- block normalisation (combinational, into the taking edge)
-    logic [IN-1:0]  mag_re, mag_im, mag;
-    logic [LW-1:0]  len;
-    logic signed [IN-1:0] sh_re, sh_im;
-    assign mag_re = in_re[IN-1] ? IN'(-in_re) : IN'(in_re);
-    assign mag_im = in_im[IN-1] ? IN'(-in_im) : IN'(in_im);
-    assign mag    = mag_re | mag_im;
+    // len is the bit length of the larger magnitude. The negations |re|, |im| would put a carry
+    // chain before the leading-one search, on the path that limits the whole receiver
+    // (silicon_probe.md, 2026-12-22), so it is taken from the ones' complement: for a negative
+    // v, ~v = |v| − 1 has the length of |v| unless |v| = 2^k, where it is one bit short. There
+    // ~v is k ones, `is_short` says so, and the operands move one place further right.
+    logic [IN-1:0]  oc_re, oc_im, oc;
+    logic [LW-1:0]  len;                     // of the ones' complements
+    logic           is_short;
+    logic signed [IN-1:0] s1_re, s1_im, sh_re, sh_im;
+    assign oc_re = in_re ^ {IN{in_re[IN-1]}};
+    assign oc_im = in_im ^ {IN{in_im[IN-1]}};
+    assign oc    = oc_re | oc_im;
 
     always_comb begin
-        len = '0;
-        for (int b = 0; b < IN; b++)
-            if (mag[b]) len = LW'(b + 1);
+        logic ones_re, ones_im;              // a negative operand's bits below b are all ones
+        len      = '0;
+        ones_re  = in_re[IN-1];
+        ones_im  = in_im[IN-1];
+        is_short = ones_re || ones_im;       // len 0: −1
+        for (int b = 0; b < IN; b++) begin
+            ones_re = ones_re && oc_re[b];
+            ones_im = ones_im && oc_im[b];
+            if (oc[b]) begin
+                len      = LW'(b + 1);
+                is_short = ones_re || ones_im;
+            end
+        end
     end
 
     always_comb begin
         if (int'(len) > T) begin
-            sh_re = in_re >>> (int'(len) - T);
-            sh_im = in_im >>> (int'(len) - T);
+            s1_re = in_re >>> (int'(len) - T);
+            s1_im = in_im >>> (int'(len) - T);
         end else begin
-            sh_re = in_re <<< (T - int'(len));
-            sh_im = in_im <<< (T - int'(len));
+            s1_re = in_re <<< (T - int'(len));
+            s1_im = in_im <<< (T - int'(len));
         end
+        sh_re = is_short ? s1_re >>> 1 : s1_re;
+        sh_im = is_short ? s1_im >>> 1 : s1_im;
     end
 
     // ---- the registers
@@ -96,7 +114,7 @@ module cordic_iter
                     x     <= CW'(sh_re);       // |sh| ≤ 2^T: the low CW bits are the value
                     y     <= CW'(sh_im);
                     z     <= '0;
-                    zero  <= (mag == '0);
+                    zero  <= (in_re == '0) && (in_im == '0);
                     state <= HALF;
                 end
                 HALF: begin

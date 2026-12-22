@@ -1,13 +1,13 @@
 #!/bin/bash
-# corner.sh <run> <typ|slow|fast>   on the build server: re-time the kept final database of
-# a run of rx_all (asic-<run>_rx_all-keep) with one corner's Liberty, the standard cells' and
+# corner.sh <run> <typ|slow|fast> [top]   on the build server: re-time the kept final database of
+# a run (asic-<run>_<top>-keep, top rx_all unless given) with one corner's Liberty, the standard cells' and
 # the macros' (taken from asic-HL1, as rx_all.sh does), and the run's own SPEF, which the
 # flow extracted with its single RC set: only the cells change corner, not the wires. Prints
 # the worst paths between flip-flops (twelve), from an input, to an output, the worst hold
 # path, then "@@ tns .. wns .. hold_wns ..". Minutes, two cores. As run for
 # docs/gates/silicon_probe.md, 2026-12-14. typ reproduces the flow's final report (ec1).
-[ $# -eq 2 ] || { echo "usage: corner.sh <run> <typ|slow|fast>" >&2; exit 1; }
-r=$1; c=$2; k=/data/radio-chip/asic-${r}_rx_all-keep; m=/data/radio-chip/asic-HL1/macros
+[ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: corner.sh <run> <typ|slow|fast> [top]" >&2; exit 1; }
+r=$1; c=$2; k=/data/radio-chip/asic-${r}_${3:-rx_all}-keep; m=/data/radio-chip/asic-HL1/macros
 [ -f "$k/results/6_final.odb" ] || { echo "no keep copy with a final database: $k" >&2; exit 1; }
 # The macros have no -40 C Liberty for the fast corner; -55 C is the nearest they ship.
 case $c in typ) s=typ_1p20V_25C;; slow) s=slow_1p08V_125C;; fast) s=fast_1p32V_m40C; ms=fast_1p32V_m55C;;
