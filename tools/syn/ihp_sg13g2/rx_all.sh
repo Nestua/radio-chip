@@ -194,7 +194,7 @@ EOP
       # The macros' clock: by default up to four share a buffer over 3.8 mm and a block's pin
       # gets the clock half a nanosecond late; the exponent keeps the grouping from hanging
       # (silicon_probe.md, 2026-12-22).
-      echo "export CTS_ARGS = -sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2"
+      echo "export CTS_ARGS = -sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2 -sink_clustering_levels 1"
     } >> "$t/rx_all/config.mk"
 fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"

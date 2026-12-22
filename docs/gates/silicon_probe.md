@@ -4134,8 +4134,22 @@ another, and both supplies whole. It was stopped after the clock tree at **−2.
   middle 80 % of `u_decide`'s registers spread over 2.50 mm in y, against 1.20 mm in `mh7`.
 
 So the blocks can also stand in a column on the right edge (`HARD_PLACE=column`), which leaves the
-rest of the logic one region. `mk2_rx_all` (seed 2) and `mk3_rx_all` (seed 1) are `mk1` with it.
-*Running.*
+rest of the logic one region.
+
+**The clock tree's size.** `-clustering_exponent 2` alone gives the register tree one H-tree level
+more in some placements. One more level of register clustering (`-sink_clustering_levels 1`) takes
+most of it back. Clock tree synthesis alone, repeated on two kept placements (estimated wires, before
+any timing repair, power by OpenROAD's default activity):
+
+| Placement | Option | Clock buffers | Setup | Clock power | Total power |
+|---|---|---|---|---|---|
+| `fb1_rx_front` | without | 8 593 | −0.56 ns | 0.301 W | 0.833 W |
+| | levels 1 | 5 459 | −0.46 ns | 0.196 W | 0.728 W |
+| `mh3_rx_all` | without | 10 229 | −1.75 ns | 0.343 W | 1.11 W |
+| | levels 1 | 7 036 | −1.78 ns | 0.252 W | 1.02 W |
+
+It is now in `rx_all.sh`'s default with hardened blocks. `mk4_rx_all` (seed 2) and `mk5_rx_all`
+(seed 1) are `mk1` with it and the column. *Running.*
 
 ## 2026-12-22 · R0-08d · The CORDIC's input stage without its two negations (0.71 ns)
 
