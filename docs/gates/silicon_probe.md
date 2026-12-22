@@ -4023,7 +4023,6 @@ repair's choices of one run, not a structure.
 - Placement regions are not an option in this flow: a test fence (an OpenDB region around the
   tracker alone, `global_placement`) was ignored, and 7212 of 12 347 fenced cells landed outside.
 
-<<<<<<< HEAD
 ## 2026-12-22 · R0-08d · The whole's power grid: the flow's IR-drop figure is wrong, and what the LEF gives
 
 ORFS's `6_report.log` has a static IR-drop report that this journal had not read. It gives a worst
@@ -4107,7 +4106,6 @@ So the exponent is not what makes `mh7` better: its placement is.
 
 **`mh1`'s hold violation** is one pair of FFT registers with no logic between them
 (`g_stage[4].q[32]` → `g_stage[5].pprev`), on different branches of the clock tree.
-=======
 
 **A third block, and the tracker's outputs earlier.** `hard/block.sh` can now harden
 `rx_symbol_n`, with its two SRAMs inside, and give chosen outputs a tighter budget
@@ -4167,4 +4165,3 @@ leading one of their OR, and the shift.
 **Not shown yet:** the gain in the placed whole. The other users of `cordic_iter`, the front's
 two and the silicon probe's harness, get the same change; results of placed runs above are with
 the old one.
->>>>>>> origin/main
