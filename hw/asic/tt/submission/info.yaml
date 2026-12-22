@@ -1,0 +1,53 @@
+# Tiny Tapeout project information (R0-14 (b)). tools/tt_submission.sh checks it and puts it in
+# the submission tree. Format: the shuttle's, yaml_version 6.
+project:
+  title:        "Open 802.11 radio blocks and ring oscillators"
+  author:       "Nestua"
+  discord:      ""
+  description:  "Scrambler, convolutional encoder, CORDIC, rounding and two ring oscillators of an open radio chip, tested through the pins"
+  language:     "SystemVerilog"
+  clock_hz:     10000000
+  tiles:        "2x2"
+  top_module:   "tt_um_nestua_radio_probe"
+  # The top first: the shuttle's port check reads the first file alone, with plain Yosys, which
+  # does not parse the package imports of the others.
+  source_files:
+    - "tt_um_nestua_radio_probe.sv"
+    - "rx_front_rom_pkg.sv"
+    - "round_sat.sv"
+    - "scrambler.sv"
+    - "conv_encoder.sv"
+    - "cordic_iter.sv"
+    - "ring_osc.sv"
+    - "ring_meter.sv"
+    - "tt_probe.sv"
+
+pinout:
+  ui[0]: "SEL0"
+  ui[1]: "SEL1"
+  ui[2]: "VALID_START"
+  ui[3]: "BIT_IN"
+  ui[4]: "LOAD_SHIFT"
+  ui[5]: "VIEW0"
+  ui[6]: "VIEW1"
+  ui[7]: "SEL2"
+
+  uo[0]: "OUT0"
+  uo[1]: "OUT1"
+  uo[2]: "OUT2"
+  uo[3]: "OUT3"
+  uo[4]: "OUT4"
+  uo[5]: "OUT5"
+  uo[6]: "OUT6"
+  uo[7]: "OUT7"
+
+  uio[0]: "DATA_IN0"
+  uio[1]: "DATA_IN1"
+  uio[2]: "DATA_IN2"
+  uio[3]: "DATA_IN3"
+  uio[4]: "DATA_IN4"
+  uio[5]: "DATA_IN5"
+  uio[6]: "DATA_IN6"
+  uio[7]: "DATA_IN7"
+
+yaml_version: 6

@@ -8,8 +8,18 @@
 // frequency at three corners and the count on silicon (docs/gates/silicon_probe.md). Lint uses
 // behavioural stand-ins of the two cells (sim/sg13g2_cells_lint.sv); the waivers for the loop
 // are limited to this file (lint.vlt).
+// The cells are IHP SG13G2's; with TT_SG13CMOS5L defined, SG13CMOS5L's, the same two cells under
+// that PDK's names (identical liberty tables at three corners, silicon_probe.md 2026-12-22).
 
 `default_nettype none
+
+`ifdef TT_SG13CMOS5L
+`define TT_NAND2 sg13cmos5l_nand2_1
+`define TT_INV sg13cmos5l_inv_1
+`else
+`define TT_NAND2 sg13g2_nand2_1
+`define TT_INV sg13g2_inv_1
+`endif
 
 module ring_osc #(
     parameter int N = 51,  // stages in the loop, odd
@@ -24,9 +34,9 @@ module ring_osc #(
 
     (* keep *) wire [N-1:0] n;
 
-    (* keep *) sg13g2_nand2_1 u_en (.A(en), .B(n[N-1]), .Y(n[0]));
+    (* keep *) `TT_NAND2 u_en (.A(en), .B(n[N-1]), .Y(n[0]));
     for (genvar i = 1; i < N; i++) begin : g_inv
-        (* keep *) sg13g2_inv_1 u_inv (.A(n[i-1]), .Y(n[i]));
+        (* keep *) `TT_INV u_inv (.A(n[i-1]), .Y(n[i]));
     end
 
     // Ripple divider: stage 0 toggles on the tap's rising edge, each next stage on the previous
@@ -39,4 +49,6 @@ module ring_osc #(
     assign tick = q[D-1];
 endmodule
 
+`undef TT_NAND2
+`undef TT_INV
 `default_nettype wire
