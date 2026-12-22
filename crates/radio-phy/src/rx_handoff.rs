@@ -752,7 +752,12 @@ pub fn run_handoff_link(
                 }
             }
             m.kept = false;
-            let acquired = front.push(sample);
+            let rest: Vec<(i16, i16)> = others
+                .iter()
+                .take(fx.search_chains - 1)
+                .map(|o| o[n])
+                .collect();
+            let acquired = front.push_link(sample, &rest);
             if m.open.is_some_and(|o| n >= o.hold_end) {
                 m.hold = false;
             }

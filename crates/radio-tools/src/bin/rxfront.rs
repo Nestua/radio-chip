@@ -3282,6 +3282,35 @@ fn adapt(million: usize) {
     }
 }
 
+/// `x` through the gain control and a converter clipping at ±1, with the gain held from the
+/// control's first lock inside `packet` to sample `release` (`rxagc`'s `FromLock`).
+fn behind_agc(
+    agc: &FastAttackAgc,
+    x: &[C],
+    packet: std::ops::Range<usize>,
+    release: usize,
+) -> (Vec<C>, AgcTrace) {
+    let free = agc.run_held(x, None, &[]);
+    let holds: Vec<(usize, usize)> = free
+        .locks
+        .iter()
+        .find(|l| packet.contains(l))
+        .map(|l| (*l, release))
+        .into_iter()
+        .collect();
+    let tr = agc.run_held(x, None, &holds);
+    let clip = |v: f64| v.clamp(-1.0, 1.0);
+    let y = x
+        .iter()
+        .zip(&tr.gain_db)
+        .map(|(s, g)| {
+            let a = 10f64.powf(g / 20.0);
+            (clip(s.0 * a), clip(s.1 * a))
+        })
+        .collect();
+    (y, tr)
+}
+
 /// R0-08c: the energy-rise check behind the gain control. Packets (the short preamble frame,
 /// 560 samples) at SNRs from 2 to 50 dB over idle noise at the largest gain go through
 /// `FastAttackAgc` without a timer (`lock_hold` 0; ADR 0008, decision 2 as amended: the
@@ -3364,24 +3393,7 @@ fn riseagc(frames: usize) {
                         .zip(&w[64..])
                         .map(|(s, v)| (s.0 + v.0 * wa, s.1 + v.1 * wa))
                         .collect();
-                    let free = agc.run_held(&x, None, &[]);
-                    let holds: Vec<(usize, usize)> = free
-                        .locks
-                        .iter()
-                        .find(|l| **l >= lead && **l < end)
-                        .map(|l| (*l, end))
-                        .into_iter()
-                        .collect();
-                    let tr = agc.run_held(&x, None, &holds);
-                    let clip = |v: f64| v.clamp(-1.0, 1.0);
-                    let y: Vec<C> = x
-                        .iter()
-                        .zip(&tr.gain_db)
-                        .map(|(s, g)| {
-                            let a = 10f64.powf(g / 20.0);
-                            (clip(s.0 * a), clip(s.1 * a))
-                        })
-                        .collect();
+                    let (y, tr) = behind_agc(&agc, &x, lead..end, end);
                     let z = front(&y, &cfg);
                     let m = autocorrelation_metric(&z, L);
                     let post = energy_rise_db(&z, 64, 16, 128);
@@ -3437,6 +3449,164 @@ fn riseagc(frames: usize) {
                 format!("{}/{}", sum(5), sum(6)),
                 format!("{}/{}", sum(7), sum(8)),
                 format!("{}/{}", sum(9), sum(10)),
+            );
+        }
+    }
+}
+
+/// R0-17, Q26 (the founder, 2026-12-21: before any RTL of the summed search): `riseagc` over
+/// N chains. Detector A's sums and the energy rise over the chains (`summed_metric`), each
+/// chain behind its own `FastAttackAgc`, held from that control's first lock inside the packet
+/// to the packet's end; the rise is of the power after the gains, as shipped. (N, ρ, θ) from
+/// `chains`' phase 1: (1, 2 dB, 0.425) shipped, (2, 1 dB, 0.350), (4, 1 dB, 0.220). The chains
+/// have `chains`' gains, angles, noises and, in the TGn D section, channels of their own; the
+/// delay and CFO are shared, the SNR is chain 0's. Pd within 80 samples of the STF's start;
+/// then 3000 samples of noise after the frame, events counted from 80 past it. The last
+/// section is the control of the count itself: the gains held 1000 samples past the packet,
+/// which the entry of 2026-12-14 saw fire.
+fn riseagcn(frames: usize) {
+    const L: usize = 48;
+    const RUN: usize = 8;
+    const TAIL: usize = 3000;
+    const CASES: [(usize, f64, f64); 3] = [(1, 2.0, 0.425), (2, 1.0, 0.350), (4, 1.0, 0.220)];
+    const SNRS: [f64; 10] = [-4.0, -2.0, 0.0, 2.0, 6.0, 10.0, 20.0, 30.0, 40.0, 50.0];
+    let agc = FastAttackAgc {
+        power_samples: 16,
+        unlock_on_overload: true,
+        ..FastAttackAgc::ad9361_reset(2)
+    };
+    let h = lowpass(0.415, 65);
+    let f = preamble();
+    let p = mean_power(&f);
+    let fpt = frames.div_ceil(threads());
+    let n = (fpt * threads()) as f64;
+    println!(
+        "# rxfront riseagcn: detector A and the rise summed over N chains, each behind its own FastAttackAgc held\n\
+         # from its first lock in the packet to the packet's end; ±8.3 MHz noise; {n} frames per point.\n\
+         # (N, rise, θ): {CASES:?}. Pd within 80 samples of the STF start; tail: frames with >= 1 event / events\n\
+         # in 3000 samples after the frame. The budget (2.5e-8 a sample) allows about {:.1} events a point.",
+        2.5e-8 * (TAIL - 80) as f64 * n
+    );
+    let dc = RxConfig::new(FS).dc_shift;
+    let d = Channel::Tgn(TgnModel::D);
+    let sections: [(&str, f64, Option<u32>, Channel, usize); 5] = [
+        (
+            "idle noise −30 dBFS, DC blocker on (2^-7)",
+            -30.0,
+            dc,
+            Channel::Awgn,
+            0,
+        ),
+        (
+            "idle noise −30 dBFS, DC blocker off",
+            -30.0,
+            None,
+            Channel::Awgn,
+            0,
+        ),
+        (
+            "idle noise −12 dBFS, DC blocker on",
+            -12.0,
+            dc,
+            Channel::Awgn,
+            0,
+        ),
+        (
+            "idle noise −30 dBFS, DC blocker on, TGn D a chain",
+            -30.0,
+            dc,
+            d,
+            0,
+        ),
+        (
+            "control: gains held 1000 samples past the packet, −30 dBFS, DC blocker on",
+            -30.0,
+            dc,
+            Channel::Awgn,
+            1000,
+        ),
+    ];
+    for (bi, (name, idle_dbfs, dc_shift, ch, late)) in sections.into_iter().enumerate() {
+        let cfg = RxConfig {
+            dc_shift,
+            ..RxConfig::new(FS)
+        };
+        println!("\n## {name}");
+        println!("#  SNR  changed    Pd: N 1     N 2     N 4 | tail frames/events: N 1          N 2          N 4");
+        for (si, snr) in SNRS.into_iter().enumerate() {
+            let noise_amp = 10f64.powf((idle_dbfs - agc.max_gain_db) / 20.0);
+            let sig_amp = noise_amp * (10f64.powf(snr / 10.0) / p).sqrt();
+            let r = par(|t| {
+                let mut rng = Rng::new(0x0172_0000 + ((bi * 100 + si) * 1000 + t) as u64);
+                // changed, then per case: hits, tail frames, tail events
+                let mut c = [0usize; 10];
+                for _ in 0..fpt {
+                    let lead = 600 + (rng.uniform() * 50.0) as usize;
+                    let end = lead + f.len();
+                    let mut x = vec![(0.0, 0.0); lead];
+                    x.extend(f.iter().map(|s| (s.0 * sig_amp, s.1 * sig_amp)));
+                    x.extend(vec![(0.0, 0.0); TAIL]);
+                    let cfo = (2.0 * rng.uniform() - 1.0) * 235e3;
+                    let ph0 = 2.0 * PI * rng.uniform();
+                    let mut changed = false;
+                    let zs: Vec<Vec<C>> = (0..4)
+                        .map(|k| {
+                            let g = 1.0 - 0.35 * k as f64 / 7.0;
+                            let ang = 2.0 * PI * rng.uniform();
+                            let xc = match ch {
+                                Channel::Awgn => x.clone(),
+                                Channel::Tgn(m) => Multipath::new(
+                                    tgn_taps(m, false),
+                                    Doppler::Static,
+                                    1,
+                                    FS,
+                                    &mut rng,
+                                )
+                                .apply(&x),
+                            };
+                            let xc = frequency_offset(&xc, cfo, FS, ph0 + ang);
+                            let w = fir(&noise(x.len() + 64, &mut rng), &h);
+                            let wa = noise_amp / mean_power(&w).sqrt();
+                            let xc: Vec<C> = xc
+                                .iter()
+                                .zip(&w[64..])
+                                .map(|(s, v)| (s.0 * g + v.0 * wa, s.1 * g + v.1 * wa))
+                                .collect();
+                            let (y, tr) = behind_agc(&agc, &xc, lead..end, end + late);
+                            changed |= tr.changes.iter().any(|v| v.0 > 0 && v.0 < lead + 80);
+                            front(&y, &cfg)
+                        })
+                        .collect();
+                    c[0] += usize::from(changed);
+                    for (i, &(nc, rho, th)) in CASES.iter().enumerate() {
+                        let (m, e) = summed_metric(&zs, nc, L);
+                        let q: Vec<f64> = m
+                            .iter()
+                            .zip(&e)
+                            .map(|(v, ev)| if *ev >= rho { *v } else { 0.0 })
+                            .collect();
+                        let hit =
+                            first_run(&q, 0, th, RUN).is_some_and(|d| d >= lead && d < lead + 80);
+                        c[1 + 3 * i] += usize::from(hit);
+                        let k = joint_events(&m[end + 80..], &e[end + 80..], th, rho, RUN) as usize;
+                        c[2 + 3 * i] += usize::from(k > 0);
+                        c[3 + 3 * i] += k;
+                    }
+                }
+                c
+            });
+            let sum = |i: usize| r.iter().map(|c| c[i]).sum::<usize>();
+            let pd = |i: usize| sum(1 + 3 * i) as f64 / n;
+            let tail = |i: usize| format!("{}/{}", sum(2 + 3 * i), sum(3 + 3 * i));
+            println!(
+                "  {snr:>4} {:>8.4} {:>10.4} {:>7.4} {:>7.4} | {:>23} {:>12} {:>12}",
+                sum(0) as f64 / n,
+                pd(0),
+                pd(1),
+                pd(2),
+                tail(0),
+                tail(1),
+                tail(2),
             );
         }
     }
@@ -3618,6 +3788,7 @@ fn main() -> ExitCode {
         "rise" => rise(n.unwrap_or(2000)),
         // n: frames per point.
         "riseagc" => riseagc(n.unwrap_or(2000)),
+        "riseagcn" => riseagcn(n.unwrap_or(2000)),
         // n: M noise samples; phase 2 is 4000 frames per point.
         "slot" => slot(n.unwrap_or(400)),
         // n: M noise samples; phase 2 is 4000 frames per point.
@@ -3633,7 +3804,7 @@ fn main() -> ExitCode {
         // n: M noise samples; phase 2 is 4000 frames per point.
         "slotbfix" => slotbfix(n.unwrap_or(400)),
         _ => {
-            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|slot|slotb|slotbq|adapt|calib|slotbfix|chains [n]");
+            eprintln!("usage: rxfront tail|pd|robust|frames|g2|g2joint|tailfx|latency|agc|agcmodel|agcdc|tailbw|level|tune|rise|riseagc|riseagcn|slot|slotb|slotbq|adapt|calib|slotbfix|chains [n]");
             return ExitCode::from(2);
         }
     }

@@ -242,6 +242,10 @@ pub struct FixedRxConfig {
     pub rho_num: i64,
     /// See [`FixedRxConfig::rho_num`].
     pub rho_shift: u32,
+    /// The chains whose detector A sums (C, P₁, P₂ and the rise's two) are added before the
+    /// one comparison, 1 to 4, chain 0 first (Q26, the founder 2026-12-21; the RTL has 1).
+    /// θ and ρ are this number's own (`rxfront chains`); detector B stays chain 0's.
+    pub search_chains: usize,
     /// CORDIC micro-rotations N.
     pub cordic_iters: u32,
     /// Width W_c the CORDIC input is block-normalised to.
@@ -279,6 +283,7 @@ impl Default for FixedRxConfig {
             theta_b_num: 410,
             rho_num: 1624,
             rho_shift: 10,
+            search_chains: 1,
             cordic_iters: 16,
             cordic_bits: 18,
             angle_bits: 16,
@@ -318,6 +323,7 @@ impl FixedRxConfig {
             && (0..1 << THETA_B_BITS).contains(&self.theta_b_num)
             && (0..1 << 16).contains(&self.rho_num)
             && self.rho_shift <= 16
+            && (1..=4).contains(&self.search_chains)
     }
 }
 
@@ -728,8 +734,52 @@ struct DetFixed {
     pow: Ring<i64>,
     short: i64,
     long: i64,
-    /// Whether the last input met the energy rise.
-    rise: bool,
+}
+
+/// What detector A compares after a sample: its sums, which add over chains (Q26).
+#[derive(Debug, Clone, Copy, Default)]
+struct DetSums {
+    c: IQ,
+    p1: i64,
+    p2: i64,
+    short: i64,
+    long: i64,
+    /// Whether the window of lag products is full.
+    full: bool,
+}
+
+impl DetSums {
+    /// Another chain's sums of the same sample added (one clock: the windows fill together).
+    fn add(&mut self, o: &Self) {
+        self.c = iadd(self.c, o.c);
+        self.p1 += o.p1;
+        self.p2 += o.p2;
+        self.short += o.short;
+        self.long += o.long;
+    }
+
+    /// The energy rise: short·LONG·2^s ≥ num·long·SHORT, i.e. the recent mean power at least
+    /// num/2^s times the reference's; true on a silent reference.
+    fn rise(&self, fx: &FixedRxConfig) -> bool {
+        fx.rho_num == 0
+            || self.long == 0
+            || (i128::from(self.short) * RISE_LONG as i128) << fx.rho_shift
+                >= i128::from(fx.rho_num) * i128::from(self.long) * RISE_SHORT as i128
+    }
+
+    /// Whether the metric is at or above the threshold.
+    fn fire(&self, fx: &FixedRxConfig) -> bool {
+        // Exact: a chain's |C|, P₁, P₂ < 48·2·4096² < 2^32, four chains' < 2^34, so
+        // 2^16·|C|² < 2^85 and θ_num·P₁·P₂ < 2^84 fit i128.
+        // (A common normalising shift sized on max(P₁, P₂) zeroed the smaller sum at a power
+        // onset and fired on it — pre-PR review; an RTL may normalise each term separately only
+        // if the model changes with it.)
+        self.full
+            && self.p1 > 0
+            && self.p2 > 0
+            && (iabs2(self.c) << fx.theta_shift)
+                >= i128::from(fx.theta_num) * i128::from(self.p1) * i128::from(self.p2)
+    }
 }
 
 /// Samples the energy rise spans: its recent window, the gap, its reference window.
@@ -746,15 +796,13 @@ impl DetFixed {
             pow: Ring::new(RISE_SPAN + 1, 0),
             short: 0,
             long: 0,
-            rise: false,
         }
     }
 
-    /// The energy rise at sample n (exact sums; with components in ±4095, as the DC blocker
-    /// gives, |x|² < 2^25, the recent sum < 2^31 — the RTL's width — the reference < 2^32): short·LONG·2^s ≥ num·long·SHORT, i.e. the recent mean
-    /// power at least num/2^s times the reference's, the inputs before the first taken as 0;
-    /// true on a silent reference.
-    fn rise_step(&mut self, n: usize, s: IQ, fx: &FixedRxConfig) {
+    /// The energy rise's two sums at sample n (exact; with components in ±4095, as the DC
+    /// blocker gives, |x|² < 2^25, the recent sum < 2^31 — the RTL's width — the reference
+    /// < 2^32), the inputs before the first taken as 0.
+    fn rise_step(&mut self, n: usize, s: IQ) {
         let e = s.0 * s.0 + s.1 * s.1;
         self.pow.put(n, e);
         self.short += e;
@@ -767,45 +815,37 @@ impl DetFixed {
         if n >= RISE_SPAN {
             self.long -= self.pow.get(n - RISE_SPAN);
         }
-        self.rise = fx.rho_num == 0
-            || self.long == 0
-            || (i128::from(self.short) * RISE_LONG as i128) << fx.rho_shift
-                >= i128::from(fx.rho_num) * i128::from(self.long) * RISE_SHORT as i128;
     }
 
-    /// Whether the metric is at or above the threshold at this sample; [`DetFixed::rise`]
-    /// says whether the energy rise is met.
-    fn push(&mut self, s: IQ, fx: &FixedRxConfig) -> bool {
+    /// The sums after this sample.
+    fn push(&mut self, s: IQ) -> DetSums {
         let (d, len, n) = (STF_PERIOD, AUTOCORR_LEN, self.n);
         self.hist.put(n, s);
-        self.rise_step(n, s, fx);
+        self.rise_step(n, s);
         self.n += 1;
-        if n < d {
-            return false;
+        if n >= d {
+            let x = |j: usize| self.hist.get(j);
+            let k = n - d;
+            let e2 = |v: IQ| v.0 * v.0 + v.1 * v.1;
+            self.c = iadd(self.c, imul(x(k), iconj(x(n))));
+            self.p1 += e2(x(k));
+            self.p2 += e2(x(n));
+            if k >= len {
+                let old = k - len;
+                let p = imul(x(old), iconj(x(old + d)));
+                self.c = (self.c.0 - p.0, self.c.1 - p.1);
+                self.p1 -= e2(x(old));
+                self.p2 -= e2(x(old + d));
+            }
         }
-        let x = |j: usize| self.hist.get(j);
-        let k = n - d;
-        let e2 = |v: IQ| v.0 * v.0 + v.1 * v.1;
-        self.c = iadd(self.c, imul(x(k), iconj(x(n))));
-        self.p1 += e2(x(k));
-        self.p2 += e2(x(n));
-        if k >= len {
-            let old = k - len;
-            let p = imul(x(old), iconj(x(old + d)));
-            self.c = (self.c.0 - p.0, self.c.1 - p.1);
-            self.p1 -= e2(x(old));
-            self.p2 -= e2(x(old + d));
+        DetSums {
+            c: self.c,
+            p1: self.p1,
+            p2: self.p2,
+            short: self.short,
+            long: self.long,
+            full: n + 1 >= d + len,
         }
-        if k + 1 < len || self.p1 <= 0 || self.p2 <= 0 {
-            return false;
-        }
-        // Exact: |C|, P₁, P₂ < 48·2·4096² < 2^32, so 2^16·|C|² < 2^81 and θ_num·P₁·P₂ < 2^80
-        // fit i128.
-        // (A common normalising shift sized on max(P₁, P₂) zeroed the smaller sum at a power
-        // onset and fired on it — pre-PR review; an RTL may normalise each term separately only
-        // if the model changes with it.)
-        (iabs2(self.c) << fx.theta_shift)
-            >= i128::from(fx.theta_num) * i128::from(self.p1) * i128::from(self.p2)
     }
 }
 
@@ -907,9 +947,10 @@ pub fn detector_a_trace_search(
     y.iter()
         .enumerate()
         .map(|(n, &s)| {
-            let fire = det.push(narrow_iq(s, Y_BITS, fx.det_bits), fx);
+            let sums = det.push(narrow_iq(s, Y_BITS, fx.det_bits));
+            let (fire, rise) = (sums.fire(fx), sums.rise(fx));
             let mut event = false;
-            if search[n] && fire && (det.rise || n < waive_until) {
+            if search[n] && fire && (rise || n < waive_until) {
                 count += 1;
                 if count >= run {
                     event = true;
@@ -920,10 +961,10 @@ pub fn detector_a_trace_search(
                 count = 0;
             }
             DetectorATrace {
-                c: det.c,
-                p: (det.p1, det.p2),
+                c: sums.c,
+                p: (sums.p1, sums.p2),
                 fire,
-                rise: det.rise,
+                rise,
                 event,
             }
         })
@@ -1191,6 +1232,8 @@ pub struct RxFrontFixed {
     n: usize,
     dc: Option<DcFixed>,
     det: DetFixed,
+    /// The other searching chains' blockers and detector sums (Q26).
+    others: Vec<(Option<DcFixed>, DetFixed)>,
     det_b: DetBFixed,
     count: usize,
     /// Detector A's search enable for the next samples (Q18; `rx_front.sv`'s `search_en`).
@@ -1302,6 +1345,7 @@ impl RxFrontFixed {
         Self {
             dc: dc_fixed(&cfg, &fx),
             det: DetFixed::new(),
+            others: vec![(dc_fixed(&cfg, &fx), DetFixed::new()); fx.search_chains.clamp(1, 4) - 1],
             det_b: DetBFixed::new(),
             cfg,
             fx,
@@ -1362,8 +1406,25 @@ impl RxFrontFixed {
 
     /// Processes the next ADC sample; returns the acquisition decided at it, if any.
     pub fn push(&mut self, x: (i16, i16)) -> Option<FixedAcquisition> {
+        self.push_link(x, &[])
+    }
+
+    /// [`RxFrontFixed::push`] over a link: `rest` holds the other chains' samples, chain 1
+    /// first. The first `search_chains` − 1 of them ([`FixedRxConfig::search_chains`]) add
+    /// their detector sums to chain 0's, a missing one as zeros; the rest are not read.
+    pub fn push_link(&mut self, x: (i16, i16), rest: &[(i16, i16)]) -> Option<FixedAcquisition> {
         self.trace = SampleTrace::default();
-        self.step_sample(x)
+        self.step_sample(x, rest)
+    }
+
+    /// [`RxFrontFixed::push_link`] with the sample's intermediate values, chain 0's.
+    pub fn push_link_traced(
+        &mut self,
+        x: (i16, i16),
+        rest: &[(i16, i16)],
+    ) -> (Option<FixedAcquisition>, SampleTrace) {
+        let acq = self.push_link(x, rest);
+        (acq, self.trace)
     }
 
     /// [`RxFrontFixed::push`], also returning the intermediate values of this sample (the
@@ -1373,7 +1434,7 @@ impl RxFrontFixed {
         (acq, self.trace)
     }
 
-    fn step_sample(&mut self, x: (i16, i16)) -> Option<FixedAcquisition> {
+    fn step_sample(&mut self, x: (i16, i16), rest: &[(i16, i16)]) -> Option<FixedAcquisition> {
         let fx = self.fx;
         if !fx.is_valid() {
             return None;
@@ -1389,9 +1450,14 @@ impl RxFrontFixed {
         // (`rx_front::RISE_WAIVER`, `rx_front::RxFront::push`).
         let waived = n < self.waive_until;
         let xd = narrow_iq(yv, Y_BITS, fx.det_bits);
-        let fire = self.det.push(xd, &fx);
+        let mut sums = self.det.push(xd);
+        for (i, (dc, det)) in self.others.iter_mut().enumerate() {
+            let v = rest.get(i).copied().unwrap_or_default();
+            let y = dc_out(dc, (i64::from(v.0), i64::from(v.1)));
+            sums.add(&det.push(narrow_iq(y, Y_BITS, fx.det_bits)));
+        }
         let event_b = self.det_b.push(xd, &fx) && self.det_b_search;
-        if self.det_search && fire && (self.det.rise || waived) {
+        if self.det_search && sums.fire(&fx) && (sums.rise(&fx) || waived) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
                 self.count = 0;
@@ -1946,7 +2012,7 @@ impl RxHandoffFixed {
         for (h, &v) in self.others.iter_mut().zip(rest) {
             h.put(n, v);
         }
-        let acquired = self.front.push(x);
+        let acquired = self.front.push_link(x, rest);
         if self.replay.is_some_and(|r| n >= r.hold_end) {
             self.hold = false;
         }
