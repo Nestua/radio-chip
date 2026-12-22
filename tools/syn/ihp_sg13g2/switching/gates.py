@@ -11,6 +11,7 @@ cell={}
 for n,(ports,body) in mods.items():
     if n==top: continue
     ins=re.findall(r"^  input (\w+);",body,re.M); outs=re.findall(r"^  output (\w+);",body,re.M)
+    if n=="sg13g2_lgcp_1": cell[n]=("C",["CLK","GATE"],["GCLK"],None); continue   # clock gate
     if "always" in body:
         assert n.startswith("sg13g2_dfrbpq"),n; cell[n]=("F",ins,outs,None); continue
     asg=dict(re.findall(r"^  assign (\w+) = (.*?);",body,re.M))
@@ -71,7 +72,7 @@ with open(out,"w") as f:
         o=outs[0]; s+=f" {o} {net(r(con[o])) if con.get(o) else net('nc_'+n)} {tts[0] if tts else 0}"
         for p in ins:
             d=iop.get((n,p,o))
-            if d is None and not(k=='F' and p!='CLK'): miss+=1
+            if d is None and not(k in 'FC' and p!='CLK'): miss+=1
             d=d or (0,0); s+=f" {d[0]} {d[1]}"
         L.append(s)
     ports=[]

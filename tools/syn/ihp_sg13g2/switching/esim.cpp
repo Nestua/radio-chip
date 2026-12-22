@@ -59,6 +59,7 @@ int main(int c, char** v) {
         if ((int)(q.st >> j & 1) == x) return; q.st ^= 1u << j; int o; 
         if (q.k == 'F') { const string& p = q.pn[j]; unsigned d = 0, r = 0; for (size_t k = 0; k < q.pn.size(); ++k) { if (q.pn[k] == "D") d = q.st >> k & 1; if (q.pn[k] == "RESET_B") r = q.st >> k & 1; }
             if (p == "RESET_B" && !x) o = 0; else if (p == "CLK" && x && r) o = d; else return; }
+        else if (q.k == 'C') { if (q.pn[j] != "CLK") return; o = x && (q.st >> 1 & 1); }   // a clock gate: its latch closes at the clock's rise
         else o = q.tt >> q.st & 1;
         int cur = q.pend >= 0 ? q.pend : val[q.out]; if (o == cur) return;
         ++q.serial; if (o == val[q.out]) { q.pend = -1; return; }   // the pulse is shorter than the gate: swallowed
