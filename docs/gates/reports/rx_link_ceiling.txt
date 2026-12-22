@@ -1,0 +1,32 @@
+# rxlink ceiling: rxlink search's frames, 1000 a point, the window and the carrier offset known
+
+## 6 Mb/s, 60 octets, AWGN
+    -6 dec 0.0000
+    -4 dec 0.0000
+    -3 dec 0.0900
+    -2 dec 0.5170
+    -1 dec 0.8850
+     0 dec 0.9860
+     2 dec 0.9990
+     4 dec 1.0000
+
+## 6 Mb/s, 60 octets, TGn D a chain
+    -6 dec 0.0000
+    -4 dec 0.0550
+    -3 dec 0.1690
+    -2 dec 0.3620
+    -1 dec 0.5860
+     0 dec 0.8270
+     2 dec 0.9720
+     4 dec 0.9970
+
+## 6 Mb/s, 1000 octets, AWGN
+    -3 dec 0.0000
+     0 dec 0.7870
+     3 dec 1.0000
+
+## 24 Mb/s, 1000 octets, TGn D a chain
+     3 dec 0.0160
+     6 dec 0.4370
+     9 dec 0.9360
+    12 dec 0.9990
