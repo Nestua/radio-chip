@@ -4058,7 +4058,7 @@ the drop yet; one is needed before a tape-out of the whole.
 
 ## 2026-12-22 · R0-08d · Q30: the tracker and the Viterbi decoder as macros, and the clock tree
 
-*In progress: `mk4` to `mk6` are in the flow.* The two blocks are hardened alone
+*In progress: `mk4`, `mk5` and `mk7` are in the flow.* The two blocks are hardened alone
 (`hard/block.sh`) and placed in the whole as macros (`HARD` in `rx_all.sh`). Setup in ns at the
 typical corner, 160 MHz:
 
@@ -4167,7 +4167,16 @@ output `rx_age`. The pins are constrained against clocks that arrive 2.0 ns afte
 - `rst_n` is at −1.56 ns. About 1.4 ns of its path is four hold cells, put in because an input that
   comes 2.4 ns before the registers' clock looks like a hold problem.
 
-`mk6_rx_all` is `mk5`'s placement continued with `IO_LATENCY=4.4` (`recut.sh`). *Running.*
+`mk6_rx_all`, `mk5`'s placement continued with `IO_LATENCY=4.4` (`recut.sh`): −0.12 ns after the
+clock tree, but −0.88 after global route, and stopped there. The worst path is `rst_n`: from the pin,
+with 1.25 ns of input delay, through about twenty gates into which synthesis folded the synchronous
+reset. The rest was worse than in `mk5` too: −0.46 between registers (`u_ho.u_n.s2` → `p3_re`),
+−0.09 there. So the 2.0 ns had hidden the reset behind 2.4 ns that are not there.
+
+**The reset gets a flip-flop** in the probe's wrapper (`rx_all.sv`), as a chip would give it.
+`mk7_rx_all` has it with everything else: main a1f90d2 (detector B, #242's age register), the
+macros in the column, the smaller clock tree, 4.4 ns for the pins and, before the tree, for the
+registers' clock (`CORE_CLOCK_LATENCY`), seed 1. *Running.*
 
 **Not today's main:** the `mh` and `mk` wholes have the receiver front *without* detector B
 (`rx_front.sv` of ffc4662, `det_a.sv` of b55a347), so that they compare with `tq1`/`tq2`; `mk1` on
