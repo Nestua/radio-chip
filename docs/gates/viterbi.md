@@ -405,3 +405,31 @@ How far to trust it:
 Command, on the build server: `switching/power.sh <mv2's results> viterbi switching/viterbi_stim.py
 steady third idle` (the script's form since the front's entry in `rx_front.md` of this date; it now
 checks each bit in its cycle).
+
+## 2026-12-22 · probe · clock gates in the decoder: 0.075 W at 54 Mb/s for 0.160, 0.006 between packets
+
+The entry above expected a gated clock to save only in the cycles without a step. `clock_gate/synth.sh`
+(in `tools/syn/ihp_sg13g2/`, described in `rx_front.md` of this date) put 6 clock gates over the
+decoder's flip-flops, no RTL change; `mv3` is that netlist hardened as `mv2` was. Typical corner, routed:
+
+| Run | Setup | Hold | Area of cells | Over the slew / load limit |
+|---|---|---|---|---|
+| `mv2` | +0.39 | +0.29 | 0.946 mm² | 0 / 0 |
+| `mv3`, clock gates | +0.13 | +0.22 | 0.836 mm² | 0 / 0 |
+
+Power on recorded activity, method and stimulus of the entry above, 0 wrong outputs in each mode:
+
+| W | `mv2` | `mv3` |
+|---|---|---|
+| A step every cycle | 0.219 | 0.207 |
+| A step every third cycle (54 Mb/s) | 0.160 | **0.075** |
+| No input, clock running | 0.106 | **0.006** |
+
+- **G3 on the synthesised netlist** (`clock_gate/g3.sh viterbi <gated_sim.v>`, no delays): 147 blocks, 44 837 bits, 0
+  mismatches. With the gates held open: 16 384 mismatches, refused.
+- Setup is 0.26 ns worse, one run each: how much of it is the gates and how much is placement is not known.
+- One netlist, one noise level, typical corner. A trial in the probe: how the chip gates its clock is open (Q33,
+  `rx_front.md` of this date).
+- Commands (`viterbi.sv` as on main a1f90d2): `clock_gate/synth.sh mv2_viterbi viterbi 8 <out>`; `probe_run.sh start mv3_viterbi <mv2's set-up with
+  gated.v> <source> SYNTH_NETLIST_FILES=/work/gated.v`; `switching/power.sh <mv3's results> viterbi
+  switching/viterbi_stim.py steady third idle`.

@@ -7745,3 +7745,83 @@ How far to trust it:
 
 Command, on the build server: `MACROS=<the SRAMs' views> switching/power.sh <fb3's results> rx_front
 switching/front_stim.py packets noise off`.
+
+## 2026-12-22 · R0-08d · Clock gates and a smaller clock tree in the front
+
+**Result:** `fg1_rx_front`, the front with clock gates, routed: setup +0.22 ns, hold +0.03, 0 routing
+violations. With packets it takes 0.211 W where `fb3` takes 0.609: about 0.26 W of the difference is the
+clock gates, 0.13 the smaller clock tree. Its hold is short of margin and fails at the slow corner (below).
+
+**A trial in the timing probe, not the chip's way to gate its clock.** ADR 0004 allows clock gating in the
+RTL only through a wrapper in `hw/rtl/lib/`; it does not speak of gates the synthesis inserts. `hw/rtl/` is
+untouched here. Which way the chip takes is the founder's decision (Q33).
+
+**What changed.** Nothing in the RTL. The entry above found four fifths of the flip-flops behind an
+enable built as a multiplexer. Yosys (`clockgate`) now gives every group of at least 8 flip-flops with
+one enable the library's clock gate, `sg13g2_lgcp_1`, before the flip-flops are mapped
+(`clock_gate/synth.sh`): 217 gates, about 17 000 multiplexers fewer, and the synthesised area goes
+from 5.92 to 5.18 mm² (−12.5 %).
+
+**The gated netlist against the golden model** (`clock_gate/g3.sh front`, no delays): the front's own G3 gate.
+
+| Clocks a sample | Samples | Acquisitions | Resets in flight | Mismatches |
+|---|---|---|---|---|
+| 8 | 248 010 | 164 | 36 | 0 |
+| 11 | 248 010 | 164 | 36 | 0 |
+| 16 | 248 010 | 164 | 36 | 0 |
+
+With all the clock gates held open the same test is refused (9 mismatches): it sees some of them, which does not show that
+it sees each of the 217.
+
+**Power** from recorded activity (`switching/power.sh`, typical corner, 160 MHz, 0 wrong outputs):
+
+| W | Clock tree options | Packets | Noise | No samples | Wires |
+|---|---|---|---|---|---|
+| `fb3` | without `-sink_clustering_levels 1` | 0.609 | 0.607 | 0.527 | routed |
+| `fb7` | with it | 0.475 | 0.472 | 0.393 | routed |
+| `fg1`, clock gates | with it | **0.211** | **0.208** | **0.121** | routed |
+| `fg1`, earlier | with it | 0.213 | 0.210 | 0.122 | estimated, after the clock tree |
+
+- With packets the smaller tree accounts for 0.134 W of the saving (tree 0.302 → 0.168 W) and the clock gates
+  for about 0.26: flip-flops 0.242 → 0.078, tree 0.168 → 0.073.
+- `fg1`'s figure on the flow's default activity is 0.548 W, 2.6 times the recorded one.
+- The runs also differ in slew and load margins and in SRAM places, and `fb7` is not a clean run (below), so
+  the split is not exact.
+
+**Two runs that are not usable: `fb6` and `fb7`** (no clock gates, the smaller tree, 20 % slew and load
+margin, seeds 1 and 2). Final, typical corner unless named:
+
+| Run | Setup | Hold | Hold, fast corner | Routing violations | Over the slew / load limit |
+|---|---|---|---|---|---|
+| `fb3` | +0.21 | +0.16 | +0.12 | 0 | 8 / 9 pins |
+| `fb6` | +0.14 | **−0.29** | −0.55 | **12** | 20 / 0 pins |
+| `fb7` | +0.45 | **−0.24** | −0.36 | **10** | 24 / 3 pins |
+
+- `fb6`'s worst hold path ends at an address pin of a detector SRAM: the library asks for 1.27 ns of
+  hold there, and the SRAM's clock came 0.27 ns after the flip-flop's.
+- `fb6`'s routing violations are on Metal4 at the pin edge of `u_decide`'s history SRAM. In both runs
+  the flow's macro placer put that SRAM and a detector SRAM pins to pins, 80 µm apart; in `fb3` and
+  `fg1` it did not. That is the likely cause of the violations, not shown by a run that changes only it.
+- The 20 % margin did not cure the slew violations.
+
+**`fg1`, final** (seed 1, 20 % slew and load margin, SRAMs where the flow's placer put them: a row on the bottom
+edge, pins to the logic):
+
+| | Setup, typical | Hold, typical | Hold, fast | Setup / hold, slow | Routing violations | Slew / load / fanout | Clock buffers | Area |
+|---|---|---|---|---|---|---|---|---|
+| `fb3` | +0.21 | +0.16 | +0.12 | −3.36 / +0.15 | 0 | 8 / 9 / 191 | 9 541 | 5.54 mm² |
+| `fb7` | +0.45 | −0.24 | −0.36 | −2.97 / −0.06 | 10 | 24 / 3 / 51 | 4 717 | 5.31 mm² |
+| **`fg1`** | **+0.22** | **+0.03** | **+0.04** | −3.42 / **−0.06** | 0 | 0 / 2 / 64 | 6 287 | 5.15 mm² |
+
+- IR drop 3.3 % of VDD (`ir_drop.sh`).
+- **Hold is the weak point:** the worst path at all three corners is `u_latch.l_re[27]` → `u_cordic.ar[27]`, a wire between
+  two flip-flops. At the slow corner the second one's clock comes 0.36 ns later (3.36 against 3.00 ns).
+  The flow repairs hold after the clock tree to a margin of 0.3 ns on estimated wires; that was not
+  enough here. A larger margin or a repair on the routed wires is the next thing to try.
+- `fg2`, the same netlist without the 20 % margins and with the SRAMs fixed in those places
+  (`clock_gate/front_macros.tcl`), is still in detailed routing (−0.04 ns after global route, `fg1` −0.32). It
+  changes two things against `fg1`, so it will not show what the places do by themselves.
+- Commands, on the build server, source e44c6e2 (the front's files are those of a1f90d2), this branch's scripts: `clock_gate/synth.sh fb7_rx_front rx_front 8
+  <out>`; `probe_run.sh start fg1_rx_front <fb7's set-up with gated.v> <source> SYNTH_NETLIST_FILES=/work/gated.v`;
+  `MACROS=<the SRAMs' views> switching/power.sh <fg1's results> rx_front switching/front_stim.py packets noise
+  off`; `corner.sh fg1 slow rx_front`.
