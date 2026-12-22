@@ -7675,8 +7675,8 @@ the front has moved 0.5 ns between seeds before); main's `cordic_iter` (#240), n
 
 ## 2026-12-22 · R0-08d · The frame's age as one register of the hand-off: no logic before the output
 
-In the placed wholes `mk4` and `mk5` (`silicon_probe.md`, with that branch) the worst path after the
-clock tree is `u_ho.u_n.end_stamp` → `rx_age`: −2.02 and −1.96 ns, a 16-bit subtraction and the wire
+In two wholes with macros, `mk4` and `mk5` (build server, reports `paths_4_cts.out` of
+`asic-mk4_rx_all` and `asic-mk5_rx_all`, still in the flow), the worst path after the clock tree is `u_ho.u_n.end_stamp` → `rx_age`: −2.02 and −1.96 ns, a 16-bit subtraction and the wire
 to the pins. About 2.4 ns of the shortfall is the probe's own constraint (it assumes a clock arriving
 after 2.0 ns; it arrives after 3.8 to 4.8), but an output bus behind a subtraction is a cost to
 whatever reads it as well.
@@ -7687,15 +7687,19 @@ the hand-off keeps the difference, `age`: a sample adds 1; a verdict loads
 subtraction less, in both the one-chain and the N-chain modules. No model, vector or cycle changes.
 
 **Checks** (working tree on 8040c44):
-- **Equality for any input:** if `age = adc_count − end_stamp` holds in a cycle, it holds in the next,
-  for every value of the inputs and of the two registers (yosys `sat`, one step; it holds at the
-  reset, 0 = 0 − 0). The same proof refuses the load without `in_valid`.
+- **Equality for any input**, `tools/syn/ihp_sg13g2/age_eq.sh <old> <new>` (Yosys SAT, on the build
+  server): the old file's counter and stamp load are put as text into the new module, beside its own
+  signals. From any state where `age = adc_count − end_stamp`, it holds a clock later, for every
+  input. "Proved" for this change; refused for five wrong versions (below: 1, 3, 4, 8, and a load
+  that ignores a declaration in its own cycle).
 - **G3**, vectors unchanged, 0 mismatches each: `handoff` (six runs), `handoff_n` (2, 4, 8 chains),
   `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n`; `handoff_forced`: 0 of 240 cases differ. `tb_handoff`
   now compares `age` in every cycle, before the first stamp too.
-- **Mutants:** seven of eight fail: the load without `in_valid`, without the 1, with the previous
-  verdict's length, on a failed verdict; the count stopped; the count's increment over the load;
-  `rx_age` one more. **One passes every gate:** `wr_off` for `age0`, a verdict in the very cycle of a
-  new declaration. No vector has that cycle (nor had the old code's); only the proof covers it.
+- **Mutants**, in `make handoff` (7 in `make rx_data`): (1) the load without `in_valid`: 117 654
+  mismatches; (2) without the 1: 4 979 017; (3) with the previous verdict's length: 2 061 889;
+  (4) on a failed verdict: 297 078; (5) the count stopped: 8 998 397; (6) the increment over the
+  load: 117 654; (7) `rx_age` one more: 62; (8) `wr_off` for `age0`, a verdict in the very cycle of
+  a new declaration: **0, in `handoff` and `handoff_forced`** (the others were not tried). Those
+  vectors do not have that cycle; the proof refuses it.
 
 Not shown: the timing in a placed whole.

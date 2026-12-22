@@ -45,7 +45,7 @@
 //
 // The age (the founder, 2026-11-25; docs/gates/rx_data.md): rx_age is age, a register
 // of rx_handoff: the samples written before this cycle less the frame's end in that count,
-// taken when the verdict was applied, modulo 2^16, with rx_age_valid on the decoded and
+// taken on the verdict's edge, modulo 2^16, with rx_age_valid on the decoded and
 // the seed-zero ends only (status 0 and 1). rx_age means nothing without rx_age_valid. Golden
 // model: radio_phy::rx_data::rx_end_age.
 
