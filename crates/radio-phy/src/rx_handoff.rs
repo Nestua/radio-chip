@@ -499,13 +499,15 @@ pub fn run_handoff(
 
 /// [`run_handoff`] over a link (R0-17, chain 0 the master: `docs/gates/rx_front.md`,
 /// 2026-12-18): `x` is chain 0's ADC, `others[k]` chain k + 1's, as long. The cycles, the
-/// beats and the run are chain 0's alone, as [`run_handoff`] gives them; each sample beat
+/// beats and the run are chain 0's alone, as [`run_handoff`] gives them (its search adds the
+/// detector sums of the first [`FixedRxConfig::search_chains`]); each sample beat
 /// also carries every other chain's sample of the same word, its history read at chain 0's
 /// addresses, less its own offset (from its own sums at chain 0's window), turned by chain
 /// 0's phase — [`RxHandoffFixed::push_link`]'s samples — to [`HandoffReader::link_beat`].
 ///
 /// # Errors
-/// As [`run_handoff`]; [`ScheduleError::Late`] also for a chain shorter than `x`.
+/// As [`run_handoff`]; [`ScheduleError::Late`] also for a chain shorter than `x`
+/// and for fewer chains than the search sums.
 ///
 /// [`RxHandoffFixed::push_link`]: crate::rx_front_fixed::RxHandoffFixed::push_link
 #[allow(clippy::too_many_arguments)]
@@ -519,7 +521,7 @@ pub fn run_handoff_link(
     idle: &dyn Fn(usize) -> usize,
     reader: &mut dyn HandoffReader,
 ) -> Result<HandoffRun, ScheduleError> {
-    if others.iter().any(|o| o.len() < x.len()) {
+    if others.iter().any(|o| o.len() < x.len()) || others.len() + 1 < fx.search_chains {
         return Err(ScheduleError::Late);
     }
     let other = |k: usize, n: usize| -> IQ {

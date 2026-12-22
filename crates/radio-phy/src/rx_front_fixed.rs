@@ -244,7 +244,8 @@ pub struct FixedRxConfig {
     pub rho_shift: u32,
     /// The chains whose detector A sums (C, P₁, P₂ and the rise's two) are added before the
     /// one comparison, 1 to 4, chain 0 first (Q26, the founder 2026-12-21; the RTL has 1).
-    /// θ and ρ are this number's own (`rxfront chains`); detector B stays chain 0's.
+    /// θ and ρ are this number's own (`rxfront chains`); detector B stays chain 0's. Read by
+    /// [`RxFrontFixed`] and what is built on it; the traces of one chain's detector do not.
     pub search_chains: usize,
     /// CORDIC micro-rotations N.
     pub cordic_iters: u32,
@@ -1411,13 +1412,19 @@ impl RxFrontFixed {
 
     /// [`RxFrontFixed::push`] over a link: `rest` holds the other chains' samples, chain 1
     /// first. The first `search_chains` − 1 of them ([`FixedRxConfig::search_chains`]) add
-    /// their detector sums to chain 0's, a missing one as zeros; the rest are not read.
+    /// their detector sums to chain 0's; the rest are not read. With fewer than that nothing is
+    /// done, as for an invalid configuration: θ of several chains on one is far over the
+    /// false-alarm budget.
     pub fn push_link(&mut self, x: (i16, i16), rest: &[(i16, i16)]) -> Option<FixedAcquisition> {
         self.trace = SampleTrace::default();
+        if rest.len() < self.others.len() {
+            return None;
+        }
         self.step_sample(x, rest)
     }
 
-    /// [`RxFrontFixed::push_link`] with the sample's intermediate values, chain 0's.
+    /// [`RxFrontFixed::push_link`] with the sample's intermediate values, chain 0's but for
+    /// `event`, the summed search's.
     pub fn push_link_traced(
         &mut self,
         x: (i16, i16),
@@ -1451,8 +1458,7 @@ impl RxFrontFixed {
         let waived = n < self.waive_until;
         let xd = narrow_iq(yv, Y_BITS, fx.det_bits);
         let mut sums = self.det.push(xd);
-        for (i, (dc, det)) in self.others.iter_mut().enumerate() {
-            let v = rest.get(i).copied().unwrap_or_default();
+        for ((dc, det), v) in self.others.iter_mut().zip(rest) {
             let y = dc_out(dc, (i64::from(v.0), i64::from(v.1)));
             sums.add(&det.push(narrow_iq(y, Y_BITS, fx.det_bits)));
         }
@@ -1877,7 +1883,7 @@ pub struct RxHandoffFixed {
     front: RxFrontFixed,
     pace: HandoffConfig,
     x: Ring<(i16, i16)>,
-    /// The histories of chains 1 … N − 1 (R0-17: chain 0 the master, its front alone).
+    /// The histories of chains 1 … N − 1 (R0-17: chain 0 the master).
     others: Vec<Ring<(i16, i16)>>,
     /// Their offsets for the open packet, from their own long symbols at chain 0's T1.
     others_dc: Vec<IQ>,
@@ -1924,7 +1930,8 @@ impl RxHandoffFixed {
 
     /// Processes the next ADC sample of every chain, chain 0 first (as many as
     /// [`RxHandoffFixed::new_link`] was given; otherwise nothing is done). The control —
-    /// acquisitions, the hold, the rail check, the marks and the pace — is chain 0's.
+    /// acquisitions, the hold, the rail check, the marks and the pace — is chain 0's, but for the
+    /// search's sums over the first `search_chains`.
     pub fn push_link(&mut self, x: &[(i16, i16)], room: usize) -> HandoffLinkStep {
         let Some((&x0, rest)) = x.split_first() else {
             return HandoffLinkStep::default();
@@ -2004,7 +2011,7 @@ impl RxHandoffFixed {
     /// One sample period: chain 0's sample `x` and the others' `rest` (as many as `others`).
     fn step(&mut self, x: (i16, i16), rest: &[(i16, i16)], room: usize) -> HandoffLinkStep {
         let fx = self.front.fx;
-        if !fx.is_valid() {
+        if !fx.is_valid() || rest.len() < self.front.others.len() {
             return HandoffLinkStep::default();
         }
         let n = self.front.n;

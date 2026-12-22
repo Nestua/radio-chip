@@ -3480,6 +3480,7 @@ fn riseagcn(frames: usize) {
     let p = mean_power(&f);
     let fpt = frames.div_ceil(threads());
     let n = (fpt * threads()) as f64;
+    // `changed`: the gain of any of the four chains moved before the detection window closed.
     println!(
         "# rxfront riseagcn: detector A and the rise summed over N chains, each behind its own FastAttackAgc held\n\
          # from its first lock in the packet to the packet's end; ±8.3 MHz noise; {n} frames per point.\n\

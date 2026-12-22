@@ -14,7 +14,7 @@
 use radio_phy::channel::{awgn, frequency_offset, mean_power, resample, Rng};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
-use radio_phy::rx_front::RxConfig;
+use radio_phy::rx_front::{RxConfig, RISE_WAIVER};
 use radio_phy::rx_front_fixed::{
     dc_block_fixed, handoff_fixed, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat,
     HandoffConfig, HandoffLinkBeat, HandoffStart, RxFrontFixed, RxHandoffFixed, SignalVerdict,
@@ -524,7 +524,7 @@ fn over_a_link_the_closed_loop_decodes_at_least_chain_0s_frames() {
 }
 
 /// The search summed over `chains` chains (Q26, the founder 2026-12-21): θ and ρ of
-/// `rxfront chains`' phase 1 at 2 and 4 chains, θ² to the nearest 2^-10 at or above it and
+/// `rxfront chains`' phase 1 at 2 and 4 chains (2's at 3, for the test only), θ² to the nearest 2^-10 at or above it and
 /// ρ 1 dB as 1289/2^10.
 fn summed(chains: usize) -> FixedRxConfig {
     FixedRxConfig {
@@ -535,18 +535,20 @@ fn summed(chains: usize) -> FixedRxConfig {
     }
 }
 
-/// The first event of detector A summed over the chains, from its definition: every sum taken
-/// anew at every sample over the blocker's outputs, the run counted from them.
-fn first_summed_event(
+/// The events of detector A summed over the chains, from its definition: every sum taken anew
+/// at every sample over the blocker's outputs, the run and the rise's waiver after an event
+/// counted from them and ended by an acquisition (`acquired`, the front's own).
+fn summed_events(
     adc: &[Vec<(i16, i16)>],
     cfg: &RxConfig,
     fx: &FixedRxConfig,
-) -> Option<usize> {
+    acquired: &[bool],
+) -> Vec<usize> {
     let ys: Vec<Vec<IQ>> = adc.iter().map(|x| dc_block_fixed(x, cfg, fx)).collect();
     let ys = &ys[..fx.search_chains];
     let e = |v: IQ| i128::from(v.0 * v.0 + v.1 * v.1);
-    let mut run = 0;
-    for n in 0..ys[0].len() {
+    let (mut run, mut waive_until, mut events) = (0, 0, Vec::new());
+    for (n, &acquired) in acquired.iter().enumerate() {
         let (mut re, mut im, mut p1, mut p2) = (0i128, 0i128, 0i128, 0i128);
         let (mut short, mut long) = (0i128, 0i128);
         for y in ys {
@@ -571,46 +573,105 @@ fn first_summed_event(
         let fire =
             p1 > 0 && p2 > 0 && (re * re + im * im) * 1024 >= i128::from(fx.theta_num) * p1 * p2;
         let rise = short * 128 * 1024 >= i128::from(fx.rho_num) * long * 64;
-        run = if fire && rise { run + 1 } else { 0 };
+        run = if fire && (rise || n < waive_until) {
+            run + 1
+        } else {
+            0
+        };
         if run == cfg.run {
-            return Some(n);
+            events.push(n);
+            run = 0;
+            waive_until = n + RISE_WAIVER;
+        }
+        if acquired {
+            run = 0;
+            waive_until = 0;
         }
     }
-    None
+    events
 }
 
-/// The front's first event with detector B off.
-fn first_front_event(adc: &[Vec<(i16, i16)>], cfg: &RxConfig, fx: &FixedRxConfig) -> Option<usize> {
+/// The front's events with detector B off, and the samples at which it acquired.
+fn front_events(
+    adc: &[Vec<(i16, i16)>],
+    cfg: &RxConfig,
+    fx: &FixedRxConfig,
+) -> (Vec<usize>, Vec<bool>) {
     let mut front = RxFrontFixed::new(cfg.clone(), *fx);
     front.set_search_b(false);
-    (0..adc[0].len()).find(|&n| {
+    let (mut events, mut acquired) = (Vec::new(), Vec::new());
+    for n in 0..adc[0].len() {
         let rest: Vec<(i16, i16)> = adc[1..].iter().map(|c| c[n]).collect();
-        front.push_link_traced(adc[0][n], &rest).1.event
-    })
+        let (a, t) = front.push_link_traced(adc[0][n], &rest);
+        acquired.push(a.is_some());
+        if t.event {
+            events.push(n);
+        }
+    }
+    (events, acquired)
 }
 
 #[test]
-fn the_summed_searchs_first_event_is_its_definitions() {
+fn the_summed_searchs_events_are_its_definitions() {
     let cfg = RxConfig::new(FS);
-    let (mut found, mut moved) = (0, 0);
+    let (mut found, mut moved, mut acquisitions) = (0, 0, 0);
     for seed in 0..24 {
         let snr = [-6.0, -3.0, 0.0, 6.0][seed as usize % 4];
-        let adc = scene(4, snr, &[(Rate::R6, 30)], 500, 100, 8.0, 0xa100 + seed);
-        let of = |fx: &FixedRxConfig| {
-            let want = first_summed_event(&adc, &cfg, fx);
+        let frames = [(Rate::R6, 30), (Rate::R6, 20)];
+        let adc = scene(4, snr, &frames, 500, 300, 8.0, 0xa100 + seed);
+        let mut of = |fx: &FixedRxConfig| {
+            let (events, acquired) = front_events(&adc, &cfg, fx);
             assert_eq!(
-                first_front_event(&adc, &cfg, fx),
-                want,
+                events,
+                summed_events(&adc, &cfg, fx, &acquired),
                 "seed {seed} {fx:?}"
             );
-            want
+            acquisitions += acquired.iter().filter(|a| **a).count();
+            events
         };
         let one = of(&FixedRxConfig::default());
-        let (two, four) = (of(&summed(2)), of(&summed(4)));
-        found += usize::from(four.is_some());
-        moved += usize::from(four != one && four != two);
+        let (two, three, four) = (of(&summed(2)), of(&summed(3)), of(&summed(4)));
+        found += usize::from(!four.is_empty());
+        moved += usize::from(four != one && four != two && three != two);
     }
-    assert!(found >= 18 && moved >= 12, "found {found}, moved {moved}");
+    assert!(
+        found >= 18 && moved >= 12 && acquisitions >= 40,
+        "found {found}, moved {moved}, acquired {acquisitions}"
+    );
+}
+
+/// A search over more chains than are there does nothing: their θ on fewer chains would fire
+/// on noise.
+#[test]
+fn a_search_over_missing_chains_does_not_run() {
+    let cfg = RxConfig::new(FS);
+    let pace = HandoffConfig::default();
+    let adc = scene(4, 20.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa400);
+    let (events, acquired) = front_events(&adc[..3], &cfg, &summed(4));
+    assert!(events.is_empty() && acquired.iter().all(|a| !a));
+    let mut rx = RxHandoffFixed::new_link(cfg.clone(), summed(4), pace, 3);
+    for n in 0..adc[0].len() {
+        let x: Vec<(i16, i16)> = adc[..3].iter().map(|c| c[n]).collect();
+        assert_eq!(rx.push_link(&x, 1).acquired, None);
+    }
+    let others: Vec<&[(i16, i16)]> = adc[1..3].iter().map(Vec::as_slice).collect();
+    let mut none = Replay {
+        ready: Default::default(),
+        strobes: Default::default(),
+    };
+    let t = HandoffTiming::default();
+    assert!(run_handoff_link(
+        &adc[0],
+        &others,
+        &cfg,
+        &summed(4),
+        &pace,
+        &t,
+        &|_| 0,
+        &mut none
+    )
+    .is_err());
+    assert!(!front_events(&adc, &cfg, &summed(4)).0.is_empty());
 }
 
 #[test]
