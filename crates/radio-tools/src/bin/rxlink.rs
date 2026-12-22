@@ -8,7 +8,8 @@
 //!
 //!        `rxlink search [frames per point]`: the closed loop with detector A's search summed
 //! over the chains (Q26), see [`search`]; `rxlink ceiling [frames per point]`: the same frames
-//! behind a perfect front, see [`ceiling`].
+//! behind a perfect front, see [`ceiling`]; `rxlink masters [frames per point]`: with the strongest
+//! chain as the master, see [`masters`].
 //!
 //! `S bits`: the tracker's constants over T > 1 with the pair sums cut to that many bits
 //! (`FixedOfdmConfig::link_s_bits`, R0-17 gate 3b's G2); absent, not cut. `float`: every
@@ -398,67 +399,141 @@ fn ceiling(frames: usize) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// One frame through the closed loop on four chains (two transceivers), per search: whether
-/// chain 0's front placed the window within 16 samples of the frame's own, whether it acquired
-/// anything else, whether the PSDU came out whole, and whether an event came inside the
-/// preamble (the search alone, before chain 0's confirmation).
-fn searched(
-    rate: Rate,
-    octets: usize,
-    tgn: bool,
-    snr: f64,
-    seed: u64,
-) -> Option<[[bool; 4]; SEARCHES.len()]> {
-    let Scene {
-        psdu, adc, start, ..
-    } = scene(rate, octets, tgn, snr, seed);
-    let others: Vec<&[(i16, i16)]> = adc[1..].iter().map(Vec::as_slice).collect();
+/// What the closed loop made of one frame: whether chain 0's front placed the window within
+/// 16 samples of the frame's own, whether it acquired anything else, whether the PSDU came
+/// out whole, and whether an event came inside the preamble (the search alone, before chain
+/// 0's confirmation).
+type Outcome = [bool; 4];
+
+/// The front of one of [`SEARCHES`].
+fn front_of(search: usize) -> FixedRxConfig {
+    let (_, search_chains, theta_num, rho_num, theta_b_num) = SEARCHES[search];
+    FixedRxConfig {
+        search_chains,
+        theta_num,
+        rho_num,
+        theta_b_num,
+        ..FixedRxConfig::default()
+    }
+}
+
+/// The scene through the closed loop on four chains (two transceivers), chain `master` in
+/// chain 0's place and chain 0 in its.
+fn closed_loop(scene: &Scene, fx: &FixedRxConfig, master: usize) -> Option<Outcome> {
+    let mut adc: Vec<&[(i16, i16)]> = scene.adc.iter().map(Vec::as_slice).collect();
+    let mut map = FOUR;
+    adc.swap(0, master);
+    map.swap(0, master);
+    // The master's transceiver is transceiver 0.
+    let map = map.map(|t| usize::from(t != map[0]));
     let (cfg, pace) = (RxConfig::new(FS), HandoffConfig::default());
-    let mut out = [[false; 4]; SEARCHES.len()];
-    for (o, (_, search_chains, theta_num, rho_num, theta_b_num)) in out.iter_mut().zip(SEARCHES) {
-        let fx = FixedRxConfig {
-            search_chains,
-            theta_num,
-            rho_num,
-            theta_b_num,
-            ..FixedRxConfig::default()
-        };
-        let mut s = RxDataSchedule::new_link(
-            RxOfdmConfig::default(),
-            FixedOfdmConfig::default(),
-            pace,
-            clock_ratio(FS, CARRIER),
-            DataTiming::default(),
-            &FOUR,
-        )?;
-        let t = HandoffTiming::default();
-        let run = run_handoff_link(&adc[0], &others, &cfg, &fx, &pace, &t, &|_| 0, &mut s).ok()?;
-        // T1's FFT window: 160 + 32 samples after the frame's start, 32 more in the filter
-        // (the back-off is inside the 16).
-        let want = start + 192;
-        let mut front = RxFrontFixed::new(cfg.clone(), fx);
-        for n in 0..start + 320 {
-            let rest = [adc[1][n], adc[2][n], adc[3][n]];
-            o[3] |= front.push_link_traced(adc[0][n], &rest).1.event && n >= start;
-        }
-        for a in run.acquired.iter().flatten() {
-            let near = (want.saturating_sub(16)..=want + 16).contains(&a.fft_start);
-            o[usize::from(!near)] = true;
-        }
-        let octets: Vec<u8> = s
-            .events()
+    let mut s = RxDataSchedule::new_link(
+        RxOfdmConfig::default(),
+        FixedOfdmConfig::default(),
+        pace,
+        clock_ratio(FS, CARRIER),
+        DataTiming::default(),
+        &map,
+    )?;
+    let t = HandoffTiming::default();
+    let run = run_handoff_link(adc[0], &adc[1..], &cfg, fx, &pace, &t, &|_| 0, &mut s).ok()?;
+    let mut o = [false; 4];
+    // T1's FFT window: 160 + 32 samples after the frame's start (the back-off is inside the
+    // 16).
+    let want = scene.start + 192;
+    for a in run.acquired.iter().flatten() {
+        let near = (want.saturating_sub(16)..=want + 16).contains(&a.fft_start);
+        o[usize::from(!near)] = true;
+    }
+    let octets: Vec<u8> = s
+        .events()
+        .iter()
+        .filter_map(|e| match e.1 {
+            RxDataEvent::Octet { octet, .. } => Some(octet),
+            _ => None,
+        })
+        .collect();
+    o[2] = octets == scene.psdu
+        && s.events()
             .iter()
-            .filter_map(|e| match e.1 {
-                RxDataEvent::Octet { octet, .. } => Some(octet),
-                _ => None,
-            })
-            .collect();
-        o[2] = octets == psdu
-            && s.events()
-                .iter()
-                .any(|e| matches!(e.1, RxDataEvent::End(RxDataEnd::Decoded)));
+            .any(|e| matches!(e.1, RxDataEvent::End(RxDataEnd::Decoded)));
+    let mut front = RxFrontFixed::new(cfg, *fx);
+    for n in 0..scene.start + 320 {
+        let rest = [adc[1][n], adc[2][n], adc[3][n]];
+        o[3] |= front.push_link_traced(adc[0][n], &rest).1.event && n >= scene.start;
+    }
+    Some(o)
+}
+
+/// One frame through the closed loop with each of [`SEARCHES`], chain 0 the master.
+fn searched(scene: &Scene) -> Option<[Outcome; SEARCHES.len()]> {
+    let mut out = [[false; 4]; SEARCHES.len()];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = closed_loop(scene, &front_of(i), 0)?;
     }
     Some(out)
+}
+
+/// The searches of [`masters`] (into [`SEARCHES`]): the shipped one, the sums over two and
+/// over four chains, each with detector B.
+const MASTERED: [usize; 3] = [1, 3, 5];
+
+/// What a better choice of the master would give, on [`search`]'s 60-octet frames: chain 0
+/// always (Q12), and the chain with the most power over the frame's first 64 samples. The
+/// choice is made with the frame's place known, before the search, so detector B and a
+/// one-chain search look at the strongest chain as well: an upper bound for a front that
+/// would choose at its event.
+fn masters(frames: usize) -> ExitCode {
+    println!("# rxlink masters: rxlink search's frames, {frames} a point; A,B  2A,B  4A,B with chain 0 the master | with the strongest");
+    for (si, (name, rate, octets, tgn, snrs)) in SECTIONS.into_iter().enumerate().take(2) {
+        println!("\n## {name}");
+        for (ki, &snr) in snrs
+            .iter()
+            .enumerate()
+            .filter(|(_, snr)| (-3.0..=2.0).contains(*snr))
+        {
+            let n = threads();
+            let r = par(|t| {
+                (t..frames)
+                    .step_by(n)
+                    .filter_map(|k| {
+                        let s = scene(rate, octets, tgn, snr, mix(section_seed(si, ki), k as u64));
+                        let power = |c: &usize| -> i64 {
+                            s.adc[*c][s.start..s.start + 64]
+                                .iter()
+                                .map(|v| i64::from(v.0).pow(2) + i64::from(v.1).pow(2))
+                                .sum()
+                        };
+                        let best = (0..4).max_by_key(power)?;
+                        let mut o = [[false; 4]; 6];
+                        for (i, &q) in MASTERED.iter().enumerate() {
+                            o[i] = closed_loop(&s, &front_of(q), 0)?;
+                            o[i + 3] = closed_loop(&s, &front_of(q), best)?;
+                        }
+                        Some(o)
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let all: Vec<_> = r.into_iter().flatten().collect();
+            if all.len() != frames {
+                eprintln!("rxlink masters: {} of {frames} frames run", all.len());
+            }
+            for (label, what) in [("acq", 0), ("dec", 2)] {
+                let c: Vec<String> = (0..6)
+                    .map(|i| {
+                        let c = all.iter().filter(|o| o[i][what]).count();
+                        format!("{:.4}", c as f64 / all.len().max(1) as f64)
+                    })
+                    .collect();
+                println!(
+                    "  {snr:>4} {label} {} | {}",
+                    c[..3].join(" "),
+                    c[3..].join(" ")
+                );
+            }
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 /// Q26's second model run (the founder, 2026-12-21: before any RTL of the summed search): the
@@ -482,7 +557,7 @@ fn search(frames: usize) -> ExitCode {
             let r = par(|t| {
                 (t..frames)
                     .step_by(n)
-                    .map(|k| searched(rate, octets, tgn, snr, mix(seed, k as u64)))
+                    .map(|k| searched(&scene(rate, octets, tgn, snr, mix(seed, k as u64))))
                     .collect::<Vec<_>>()
             });
             let all: Vec<_> = r.into_iter().flatten().flatten().collect();
@@ -520,6 +595,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("search") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
         return search(n.unwrap_or(400));
+    }
+    if std::env::args().nth(1).as_deref() == Some("masters") {
+        let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
+        return masters(n.unwrap_or(400));
     }
     if std::env::args().nth(1).as_deref() == Some("ceiling") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
