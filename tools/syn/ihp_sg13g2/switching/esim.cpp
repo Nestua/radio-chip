@@ -1,11 +1,13 @@
 // esim <gates.txt> <stimulus> <out.saif> <warm-up cycles> <sent bits> <valid port> <bit port>
+// <most missing>
 // Event-driven simulation of a routed netlist with its delays (gates.py), for the switching
 // activity, glitches included. A gate is inertial: a pulse shorter than its delay is swallowed;
 // any longer one counts as a full swing. Flip-flops sample at their own clock pin, behind the
 // clock tree. Setup and hold are not checked (STA's job).
 // The stimulus: a line of input port names, then a line of 0/1 a cycle, applied 1.25 ns after
 // the edge. The activity counts from the warm-up on. The bits seen on <bit port> while <valid
-// port> is high must be the sent ones, or the exit code is 1.
+// port> is high must be the sent ones, all but the
+// last <most missing> of them (still inside the block at the end), or the exit code is 1.
 // <out.saif>.cnt: cell, toggles between settled values (what a zero-delay simulation sees), all.
 #include <cstdio>
 #include <cstdlib>
@@ -20,7 +22,7 @@ using namespace std; typedef long long ll; const ll T = 6250, IN = 1250; // ps
 struct Gate { char k; string name; vector<string> pn; vector<int> in, wr, wf, dr, df; string on; int out; unsigned long long tt; unsigned st = 0; int pend = -1; ll serial = 0; };
 struct Ev { ll t, seq; int kind, a, b, v; ll ser; bool operator<(const Ev& o) const { return t != o.t ? t > o.t : seq > o.seq; } };
 int main(int c, char** v) {
-    if (c != 8) { cerr << "see the header\n"; return 2; }
+    if (c != 9) { cerr << "see the header\n"; return 2; }
     ifstream f(v[1]); string w; map<string,int> port; vector<Gate> g; int N = 0; string line;
     while (getline(f, line)) { istringstream s(line); s >> w;
         if (w == "P") { string way, n; int x; s >> way >> n >> x; port[n] = x; continue; } if (w == "N") { s >> N; continue; }
@@ -64,6 +66,6 @@ int main(int c, char** v) {
     o << ")\n)\n"; ofstream z(string(v[3]) + ".cnt"); for (auto& q : g) if (q.out >= 0) z << q.name << " " << sc[q.out] << " " << tc[q.out] << "\n";
     ll a = 0, b = 0; for (auto& q : g) if (q.k == 'G' && q.out >= 0) { a += sc[q.out]; b += tc[q.out]; }
     printf("%lld cycles, %lld events, unsettled at an edge %lld; gate toggles settled %lld all %lld\n", cyc, evs, late, a, b); 
-    string sent; ifstream(v[5]) >> sent; size_t bad = obits.empty() || obits.size() > sent.size();
+    string sent; ifstream(v[5]) >> sent; size_t bad = obits.empty() || obits.size() > sent.size() || obits.size() + atoll(v[8]) < sent.size();
     for (size_t i = 0; i < min(obits.size(), sent.size()); ++i) bad += obits[i] != sent[i];
     printf("%zu bits out, %zu wrong\n", obits.size(), bad); return bad != 0; }

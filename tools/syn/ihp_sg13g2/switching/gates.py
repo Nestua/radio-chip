@@ -16,7 +16,7 @@ for n,(ports,body) in mods.items():
     def val(x,env):
         if x in env: return env[x]
         e=re.sub(r"1'h([01])",r"\1",asg[x]); e=re.sub(r"[A-Za-z_]\w*",lambda m:str(val(m[0],env)),e)
-        env[x]=eval(e.replace("~","1^"))&1; return env[x]
+        env[x]=eval(e.replace("~","-1-"))&1; return env[x]
     tts=[]
     for o in outs:
         t=0
