@@ -19,6 +19,10 @@
 # sizes its output drivers for the wires of the whole. mt1 at 0.2/0.2 and no load left the
 # whole 0.67 ns short at CTS: an output of the tracker (cr_im) reached its pin 1.78 ns after
 # the clock with a 0.41 ns slew and then crossed 4 ns of the whole's logic.
+# OUT_TIGHT ("<port pattern>:<share> ...", none unless given): a larger share than IO_OUT for some
+# outputs. cr_* of the tracker and of the symbol block cross a multiplexer and the CORDIC's
+# input stage (4 ns) in the whole; with 0.5 the tracker gave them 1.97 ns after its clock pin and
+# mh1, mh2 and mh7 failed there.
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; D=$(cd "$(dirname "$0")" && pwd)
 die() { echo "block: $*" >&2; exit 1; }
@@ -91,6 +95,9 @@ EOT
         grep -q 'pitch {20.0}' "$tp/$m/pdn.tcl" || die "the Metal5 pitch was not changed"
         cat "$D/block_pdn_sram.tcl" >> "$tp/$m/pdn.tcl"
     fi
+    for o in ${OUT_TIGHT:-}; do
+        echo "set_output_delay [expr \$clk_period * ${o##*:}] -clock clk [get_ports {${o%:*}}]" >> "$tp/$m/constraint.sdc"
+    done
     [ -z "${OUT_LOAD:-}" ] || echo "set_load $OUT_LOAD [all_outputs]" >> "$tp/$m/constraint.sdc"
     PROBE_CORES=${PROBE_CORES:-8} "$R/tools/probe_run.sh" start "$name" "tpl_$name" "$src"
     rm -rf "$tp" ;;
