@@ -4022,3 +4022,40 @@ repair's choices of one run, not a structure.
   pipeline stages (latency, the model's schedule), or harden the blocks as macros.
 - Placement regions are not an option in this flow: a test fence (an OpenDB region around the
   tracker alone, `global_placement`) was ignored, and 7212 of 12 347 fenced cells landed outside.
+
+## 2026-12-22 · R0-08d · The CORDIC's input stage without its two negations (0.71 ns)
+
+**Why.** With the tracker and the Viterbi decoder as macros (Q30), the whole receiver failed in
+`mh1_rx_all` (−0.22 ns) and `mh2_rx_all` (−0.54 ns) on the tracker's request into `u_cordic`'s
+`x` and `y`, 30 endpoints in both (`6_finish.rpt` of the kept runs `asic-mh1_rx_all-keep` and
+`asic-mh2_rx_all-keep` on the build server; seeds, set-up and the other figures come with the
+macros' own entry, branch `r0-08d-hard`). After the tracker's output that edge holds `cordic_share`'s
+multiplexer and `cordic_iter`'s block normalisation: |re| and |im| (two 35-bit negations), the
+leading one of their OR, and the shift.
+
+**What changed.** No bit and no cycle:
+- `cordic_iter` takes the length from the ones' complement. For a negative v, ~v = |v| − 1 has
+  |v|'s length unless |v| = 2^k; then ~v is k ones, and the operands move one more place right.
+- `cordic_share` chooses the operands by `a_valid`, not `a_take`, so the CORDIC's `busy` is not on
+  their path. They differ only without `c_valid`, when the CORDIC does not read them.
+
+**Evidence**
+
+| Check | Result |
+|---|---|
+| SAT proof over every input, old against new (`tools/syn/ihp_sg13g2/cordic_norm_eq.sh`) | proved; a variant without the short case is refused |
+| `make -C hw cordic_iter`, `cordic_arb` | 6 196 cases, 2 951 + 3 038 angles, 0 mismatches |
+| The normalisation alone, Yosys and ABC, typical corner, no wires | 3.35 → **2.64 ns**, 11 647 → 12 265 µm² |
+
+| Mutant | Mismatches |
+|---|---|
+| the short case dropped for re | 61 |
+| im's ones not tested | 732 |
+| −1 not short | 5 |
+| re's sign not tested | 2 |
+| zero taken from the ones' complement | 16 |
+| `cordic_share` with im's operands exchanged (`make -C hw rx_track`) | 83 109 |
+
+**Not shown yet:** the gain in the placed whole. The other users of `cordic_iter`, the front's
+two and the silicon probe's harness, get the same change; results of placed runs above are with
+the old one.
