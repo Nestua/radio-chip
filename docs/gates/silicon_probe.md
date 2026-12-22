@@ -4136,6 +4136,7 @@ over the slew limit, 6 over the load limit and 1 over the fanout limit; the trac
 timing, but at least 24 of the SRAMs' Metal4 supply pieces touched no stripe: they are 21 µm long
 and the Metal5 stripes of a net were 40 µm apart. A block with SRAMs now has them 20 µm apart,
 and `block.sh abstract` gives no views unless OpenROAD's grid check finds every shape connected.
+`mt2` and `mv2`, whose views are older than that check, pass it too (run by hand, 2026-12-22).
 
 **The whole with three macros**, `mk1_rx_all`: `mt3`, `mv2`, `ms3`, the shorter CORDIC input
 (#240), the clock tree options above, seed 2. Its floorplan has 15 macros, none closer than 20 µm to
