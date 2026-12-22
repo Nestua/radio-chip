@@ -141,7 +141,7 @@ integer data path, four chains, detector B on, 4000 frames a point):
 | the sum over four, the strongest the master | 0.369 | 0.595 | 0.802 | 0.973 |
 | a perfect front (1000 frames) | 0.362 | 0.586 | 0.827 | 0.972 |
 
-- In AWGN nothing changes: the shipped front is already as good as a perfect one there.
+- In AWGN nothing changes: the shipped front is within 0.03 of a perfect one there.
 - False events on noise stay within the budget (16 in 8·10⁸ samples for detector A over two
   chains, 20 allowed), and behind the AGC's gain steps there are no more than with one chain.
 - The choice without the sum gives nothing: the packet has to be seen first.
