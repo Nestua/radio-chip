@@ -7620,7 +7620,7 @@ RFIC's filter is not this 65-tap one, so its entries come from this method on it
 | `db1`, own history and energy | 0.588 mm² | +0.86 ns | +0.23 ns | |
 | `db2`, on `det_a`'s | 0.366 mm² (−38 %) | +0.86 ns | +0.29 ns | 0 |
 
-## 2026-12-22 · R0-08c · Q25: the front as a whole with detector B closes at 160 MHz
+## 2026-12-22 · R0-08c · Q25: the front as a whole with detector B meets 160 MHz setup and hold, with 17 slew and load violations left
 
 `fb3_rx_front`: `rx_front` of 7d03dd9 (#237), IHP SG13G2, 160 MHz, typical corner, through the
 flow on the build server (`6_report.json`, `5_2_route.json` of the kept copy
@@ -7630,7 +7630,10 @@ flow on the build server (`6_report.json`, `5_2_route.json` of the kept copy
 |---|---|---|
 | Setup | +0.34 ns | **+0.21 ns**, 0 failing endpoints |
 | Hold | +0.15 ns | **+0.16 ns**, 0 failing endpoints |
-| Routing and antenna violations | | 0 |
+| Routing and antenna violations | 0 | 0 |
+| Pins over the slew limit (worst) | 0 | **8** (21 % over: 0.58 for 0.48 ns) |
+| Pins over the load limit (worst) | 0 | **9** (12 % over) |
+| Pins over the fanout limit | 40 | 191 |
 | Cells and SRAMs | 4.876 mm² | 5.541 mm² |
 | Flip-flops | 23 092 | 25 184 |
 | Clock buffers (count, area) | 3 799, 0.172 mm² | 9 541, 0.433 mm² |
@@ -7639,10 +7642,14 @@ flow on the build server (`6_report.json`, `5_2_route.json` of the kept copy
 - **The open question of the `db1`/`db2` entry is answered:** `det_a`'s window drives B's taps as
   well, and its paths still have +0.42 ns or more. The worst path is in the latch's memory
   (`u_latch.wa` → `u_cline.u_b.rdata`).
+- **Not clean yet:** 8 pins are over the slew limit and 9 over the load limit, where `fr2` had none.
+  The 8 slew pins are inputs of 512-word SRAMs: seven data pins of `det_a`'s history, one address
+  pin of `rx_decide`'s. They have to go before this front could be a macro.
 - **The differences are not B's price alone.** Other RTL changed between the two commits
   (`det_a`, `dc_block`, `rx_latch`), and the clock tree is another one. `det_b` alone is 0.366 mm².
-- **0.26 mm² of the 0.665 is clock buffers.** Clock tree synthesis hung on `fb1` (default options) and
-  `fb2` (macro clusters of 2 within 500 µm); `fb3` is `fb1`'s placement continued with
+- **0.26 mm² of the 0.665 is clock buffers.** Clock tree synthesis got no further in the H-tree on
+  `fb1` (default options, stopped after about 68 min) and `fb2` (macro clusters of 2 within 500 µm,
+  about 6 min); `fb3` is `fb1`'s placement continued with
   `-clustering_exponent 2` added to `fb2`'s options, and its H-tree is deeper than `fr2`'s. In a
   repeat of that step alone, one more level of register clustering (`-sink_clustering_levels 1`)
   took the tree from 8 593 buffers to 5 459 and the estimated power from 0.833 to 0.728 W. That is
@@ -7663,4 +7670,5 @@ Hold is met in all three. The slow corner asks for a cycle of about 9.6 ns, insi
 that nine wholes gave (`silicon_probe.md`): the front does not close 160 MHz there, as
 the whole does not.
 
-Not shown: the front with the smaller tree through routing.
+Not shown: the front with the smaller tree through routing; a second placement (one seed here, and
+the front has moved 0.5 ns between seeds before); main's `cordic_iter` (#240), newer than this run.
