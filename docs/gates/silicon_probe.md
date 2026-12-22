@@ -4318,3 +4318,107 @@ leading one of their OR, and the shift.
 **Not shown yet:** the gain in the placed whole. The other users of `cordic_iter`, the front's
 two and the silicon probe's harness, get the same change; results of placed runs above are with
 the old one.
+
+## 2026-12-22 · R0-14 (b): the Tiny Tapeout submission package (prepared, not submitted)
+
+**Status.** A risk point (fab): nothing is submitted, and no submission repository exists. The
+founder decided on 2026-12-21 (Q29) to prepare it and approved this package on 2026-12-22.
+Submitting needs an explicit go for a named shuttle and its cost.
+
+**Finding: the open IHP shuttle is on another process variant.** Read on 2026-12-22 from Tiny
+Tapeout's public repositories:
+
+| Shuttle | PDK (its `config.yaml`) | Closes |
+|---|---|---|
+| TTIHP26b | `ihp-sg13g2` | 2026-09-21, closed |
+| TTIHP27a | `ihp-sg13cmos5l` | 2027-03-08 |
+
+Tiny Tapeout's chips page lists no later IHP shuttle. Every result of this probe so far is on
+SG13G2.
+- **The standard cells' timing is the same.** The liberty files of the two libraries are equal,
+  apart from the library's name, at the three corners used here (typ 1.20 V 25 °C, fast 1.32 V
+  −40 °C, slow 1.08 V 125 °C; IHP-Open-PDK's default branch). So the rings on TTIHP27a test the
+  same cell models that R5 would use.
+- **The metal is not.** The technology LEF has five routing layers (Metal1 to Metal4, TopMetal1)
+  against seven, and the shuttle's tools let a tile route on fewer: up to Metal4 (four layers)
+  on SG13CMOS5L, up to TopMetal1 (six) on SG13G2. Wires and the routed result differ, so tt4's figures (area, slack, the rings'
+  363/188 MHz with wires) do not carry over and need a run on that PDK.
+
+**The package.**
+- **Top:** `hw/asic/tt/tt_um_nestua_radio_probe.sv`, the shuttle's name and ports around
+  `tt_probe`. `make -C hw tt_probe` now drives the vectors through it.
+- **Rings:** `ring_osc.sv` takes SG13CMOS5L's cell names with `TT_SG13CMOS5L` defined. Lint
+  reads both.
+- **`hw/asic/tt/submission/`:** `info.yaml` (24 pins, 10 MHz, 2x2 tiles) and the datasheet page.
+  2x2 is 0.132 mm² of die for tt4's 0.056 mm² of cells, 43 %; 3x1 would be 57 %.
+- **`tools/tt_submission.sh`:** puts the tree together on a checkout of the shuttle's template,
+  for either PDK. No template file is kept here. It adds `USE_SLANG` (the package imports) and
+  the cell define to the shuttle's configuration. `--check` tests the package alone and runs
+  first in `make -C hw tt_probe`.
+
+**Evidence** (this branch on 7d03dd9):
+- `make -C hw tt_probe`: 0 mismatches through the new top (692 282 bits, 7 ring counts).
+- `make -C hw lint` is clean with both cell sets.
+- Both trees were assembled from `ttihp-verilog-template` at 3b87b05; their `config.json` parses.
+
+| Mutant | Result |
+|---|---|
+| wrapper: `ui_in[2]` and `[3]` swapped | 85 348 mismatches |
+| wrapper: `ena` tied high | 1 mismatch |
+| wrapper: `uio_in` rotated | 70 022 mismatches |
+| wrapper: `uo_out[0]` and `[1]` swapped | 56 984 mismatches |
+| `info.yaml`: another top; the top not the first source; a source missing; a pin missing; size 2x3; a clock that is no integer | each refused by `--check` |
+
+**Not shown yet:**
+- **The shuttle's own flow and precheck.** LibreLane has not run on this design: the results
+  above are from ORFS on SG13G2. What to look at there: the rings' loops kept as instanced
+  (`ring_period.sh`'s check) and no buffer inside them.
+- **The netlist LibreLane makes** has not been through the gate below: there is none yet.
+- **The price.** Tiny Tapeout gives it only in its calculator, which I could not read.
+
+**The pre-PR review found two errors that would have stopped the shuttle's workflow**, both by
+running its tools (tt-support-tools, Yosys 0.72's slang) on the assembled tree. Both are fixed,
+and the reviewer's trial of the same two fixes passed:
+- The shuttle's port check reads the sources with plain Yosys, first file first, and stopped at
+  `cordic_iter.sv`'s package import. The top is now the first source, and `--check` requires it.
+- `tt_probe.sv` used `m_busy` above its declaration. ORFS's slang took it in tt4; stock slang
+  does not. The declaration moved up; the logic is unchanged.
+
+**The gate for the shuttle's netlist** (2026-12-22, later). `make -C hw tt_probe_gl` now takes the
+top as `GL_TOP`, and `tools/syn/ihp_sg13g2/gl_file.sh` turns any flow's netlist and its PDK's
+Liberty into the plain-gate file it reads. After a LibreLane run (and `ring_check.py`, below):
+1. `gl_file.sh <netlist without power pins> tt_um_nestua_radio_probe <typical Liberty> $PWD/gl.v`
+2. `make -C hw tt_probe_gl GL=$PWD/gl.v GL_TOP=tt_um_nestua_radio_probe`
+
+*Tried on a stand-in*, since LibreLane has not run: the submission's sources with
+`TT_SG13CMOS5L`, mapped by ORFS's Yosys and flattened (3 060 cells). The Liberty was SG13G2's
+typical one with its cells renamed to SG13CMOS5L's (the tables are equal, see above).
+- **0 mismatches** over 692 282 bits and 323 375 steps, from random register values.
+- `tt4`'s netlist of `tt_probe` still passes with the default top (0 mismatches).
+- The stand-in has no placement, clock tree or routing, and its names are Yosys's. LibreLane's
+  file may need a change in the script.
+
+| Mutant of the stand-in's plain-gate netlist | Result |
+|---|---|
+| AND turned OR, at 1/10, 3/10, 5/10, 7/10 and 9/10 of its 2 644 plain AND assignments | 8 654, 2 497, 4 437, 722 and 4 014 mismatches |
+| `uo_out[0]` and `[1]` exchanged | 56 976 mismatches |
+| a cell the Liberty does not have (in the mapped netlist) | refused by `gl_file.sh` |
+
+**What this gate does not see: the rings.** They are off in the netlist simulation, so a netlist
+whose rings cannot run passes. The pre-PR review showed it with three mutants, each 0 mismatches:
+- `ena` removed from both rings' enables (the RTL gate catches this one);
+- both enables tied low;
+- both loops' NAND tied low.
+
+**So the rings have their own check**, `tools/syn/ihp_sg13g2/ring_check.py <netlist> 51 101`, on the
+mapped netlist (before `gl_file.sh`):
+- the netlist's combinational loops are exactly the two rings, of 51 and 101 cells;
+- each is one `nand2_1` and otherwise `inv_1`, so a buffer or a resized cell inside is refused;
+- each ring's enable is no constant, and `ena` low forces it low.
+
+It accepts the stand-in (3 060 cells) and `tt4`'s routed netlist (12 599 cells with fill). Six
+mutants of each, on the short ring, are all refused: enable tied low, tied high, taken from
+`rst_n`; an inverter resized; an inverter made a buffer; `ena` replaced by `rst_n` in the logic.
+
+*Not covered:* an enable that the logic holds low for ever without being a constant, and the
+divider behind the ring. Timing of the loop is `ring_period.sh`'s.

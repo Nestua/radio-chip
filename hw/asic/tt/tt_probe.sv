@@ -155,8 +155,10 @@ module tt_probe
 
     // The ring oscillators: the enable a register, at most one ring on; the running ring's
     // divided output is the meter's only input from outside clk (ADR 0014 decisions 3 to 5).
-    logic [1:0] ring_en;
-    logic       ring1_on, ring2_on;
+    logic [1:0]        ring_en;
+    logic              m_busy, m_done;   // the meter's
+    logic [RING_W-1:0] m_count;
+    logic              ring1_on, ring2_on;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             ring_en  <= '0;
@@ -174,8 +176,6 @@ module tt_probe
     // register values converges). A deselected tile (ena low) runs no ring either.
     ring_osc #(.N(RING_N1), .D(RING_D)) u_ring1 (.en(ring1_on && rst_n && ena), .tick(t1));
     ring_osc #(.N(RING_N2), .D(RING_D)) u_ring2 (.en(ring2_on && rst_n && ena), .tick(t2));
-    logic              m_busy, m_done;
-    logic [RING_W-1:0] m_count;
     ring_meter #(.W(RING_W)) u_meter (
         .clk, .rst_n,
         .tick (ring2_on ? t2 : t1),
