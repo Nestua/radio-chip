@@ -1,6 +1,7 @@
 # gates.py <netlist.v> <delays.sdf> <top> <gates.txt>   a routed netlist whose cells are modules
 # (power.sh writes it) and OpenSTA's SDF as one flat list for esim.cpp: each cell with its truth
-# table, taken from its Liberty function, and the longest delay of each arc and wire in ps.
+# table, taken from its Liberty function, and the longest delay of each arc and wire in ps. The
+# foundry's two-port SRAMs (RM_IHPSG13_2P_*) become M lines; esim.cpp knows what they do.
 # docs/gates/viterbi.md, 2026-12-22.
 import re,sys
 v,sdf,top,out=sys.argv[1:5]; src=open(v).read()
@@ -28,7 +29,7 @@ def net(x): return nets.setdefault(x.strip(),len(nets))
 net("1'h0"); net("1'h1")
 body=mods[top][1]; insts=[]; alias={}
 for a,b in re.findall(r"^  assign (.*?) = (.*?);",body,re.M): alias[a.strip()]=b.strip()
-for m in re.finditer(r"^  (sg13g2_\w+) (\\\S+|\w+)\s*\((.*?)\n?  \);",body,re.S|re.M):
+for m in re.finditer(r"^  ((?:sg13g2|RM_IHPSG13_2P)_\w+) (\\\S+|\w+)\s*\((.*?)\n?  \);",body,re.S|re.M):
     con=dict((p,x.strip()) for p,x in re.findall(r"\.(\w+)\((.*?)\)(?:,|\s*$)",m[3].strip(),re.S))
     insts.append((m[1],m[2].lstrip("\\"),con))
 r=lambda x: alias.get(x,x)
@@ -37,17 +38,30 @@ un=lambda s:s.replace("\\","")
 num=lambda s:round(1000*float(s))
 cur=None
 for l in open(sdf):
-    m=re.search(r"\(INTERCONNECT (\S+) (\S+)/(\w+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)
-    if m: wire[un(m[2]),m[3]]=(num(m[5]),num(m[7])); continue
+    m=re.search(r"\(INTERCONNECT (\S+) (\S+)/(\S+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)
+    if m: wire[un(m[2]),un(m[3])]=(num(m[5]),num(m[7])); continue
     m=re.search(r"\(INSTANCE (\S+)\)",l)
     if m: cur=un(m[1]); continue
-    m=re.search(r"\(IOPATH (\w+) (\w+) \((\S+?)::(\S+?)\) \((\S+?)::(\S+?)\)\)",l)
+    m=re.search(r"\(IOPATH (\S+) (\S+) \((\S+?)::(\S+?)\) \((\S+?)::(\S+?)\)\)",l)
     if m:
-        k=(cur,m[1],m[2]); d=(num(m[4]),num(m[6])); o=iop.get(k,(0,0)); iop[k]=(max(d[0],o[0]),max(d[1],o[1]))
+        k=(cur,un(m[1]),un(m[2])); d=(num(m[4]),num(m[6])); o=iop.get(k,(0,0)); iop[k]=(max(d[0],o[0]),max(d[1],o[1]))
 miss=0
 with open(out,"w") as f:
     L=[]
     for c,n,con in insts:
+        if c.startswith("RM_"):
+            pins=[]
+            for p,x in con.items():
+                if x.startswith("{"):
+                    b=[y.strip() for y in x.strip("{} ").split(",")]; pins+=[(f"{p}[{len(b)-1-i}]",y) for i,y in enumerate(b)]
+                else: pins.append((p,x))
+            mi=[x for x in pins if "DOUT" not in x[0]]; mo=[x for x in pins if "DOUT" in x[0]]
+            s=f"M {n} {len(mi)}"
+            for p,x in mi: w=wire.get((n,p),(0,0)); s+=f" {p} {net(r(x))} {w[0]} {w[1]}"
+            s+=f" {len(mo)}"
+            for p,x in mo:
+                a=iop.get((n,p[0]+"_CLK",p)); miss+=a is None; a=a or (0,0); s+=f" {p} {net(r(x))} {a[0]} {a[1]}"
+            L.append(s); continue
         k,ins,outs,tts=cell[c]
         if not ins and not outs: continue   # filler
         if not outs:
