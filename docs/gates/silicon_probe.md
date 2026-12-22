@@ -4151,6 +4151,10 @@ any timing repair, power by OpenROAD's default activity):
 It is now in `rx_all.sh`'s default with hardened blocks. `mk4_rx_all` (seed 2) and `mk5_rx_all`
 (seed 1) are `mk1` with it and the column. *Running.*
 
+**Not today's main:** the `mh` and `mk` wholes have the receiver front *without* detector B
+(`rx_front.sv` of ffc4662, `det_a.sv` of b55a347), so that they compare with `tq1`/`tq2`; `mk1` on
+has #240's `cordic_iter`. A whole with B is still to be run.
+
 ## 2026-12-22 · R0-08d · The CORDIC's input stage without its two negations (0.71 ns)
 
 **Why.** With the tracker and the Viterbi decoder as macros (Q30), the whole receiver failed in
