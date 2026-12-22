@@ -7,7 +7,8 @@
 //! [float]`
 //!
 //!        `rxlink search [frames per point]`: the closed loop with detector A's search summed
-//! over the chains (Q26), see [`search`].
+//! over the chains (Q26), see [`search`]; `rxlink ceiling [frames per point]`: the same frames
+//! behind a perfect front, see [`ceiling`].
 //!
 //! `S bits`: the tracker's constants over T > 1 with the pair sums cut to that many bits
 //! (`FixedOfdmConfig::link_s_bits`, R0-17 gate 3b's G2); absent, not cut. `float`: every
@@ -35,9 +36,9 @@ use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
 use radio_phy::rx_data::{DataTiming, RxDataSchedule};
 use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
-use radio_phy::rx_front::RxConfig;
+use radio_phy::rx_front::{backoff_samples, RxConfig};
 use radio_phy::rx_front_fixed::{
-    to_adc, FixedRxConfig, HandoffConfig, RxFrontFixed, ADC_FULL_SCALE, IQ,
+    handoff_fixed, to_adc, FixedRxConfig, HandoffConfig, RxFrontFixed, ADC_FULL_SCALE, IQ,
 };
 use radio_phy::rx_handoff::{run_handoff_link, HandoffTiming};
 use radio_phy::rx_ofdm::{decode_ppdu_transceivers, RxOfdmConfig, Tracking};
@@ -256,19 +257,49 @@ fn filtered(x: &[C], h: &[f64]) -> Vec<C> {
         .collect()
 }
 
-/// One frame through the closed loop on four chains (two transceivers), per search: whether
-/// chain 0's front placed the window within 16 samples of the frame's own, whether it acquired
-/// anything else, whether the PSDU came out whole, and whether an event came inside the
-/// preamble (the search alone, before chain 0's confirmation).
-fn searched(
-    rate: Rate,
-    octets: usize,
-    tgn: bool,
-    snr: f64,
-    seed: u64,
-) -> Option<[[bool; 4]; SEARCHES.len()]> {
+/// The carrier of [`search`]'s frames, Hz.
+const CARRIER: f64 = 5.8e9;
+/// Where [`search`]'s four chains sit: two on each transceiver.
+const FOUR: [usize; 4] = [0, 1, 0, 1];
+/// [`search`]'s sections: name, rate, octets, TGn D a chain (or AWGN), SNRs.
+type Section = (&'static str, Rate, usize, bool, &'static [f64]);
+const LOW: &[f64] = &[-6.0, -4.0, -3.0, -2.0, -1.0, 0.0, 2.0, 4.0];
+const SECTIONS: [Section; 4] = [
+    ("6 Mb/s, 60 octets, AWGN", Rate::R6, 60, false, LOW),
+    ("6 Mb/s, 60 octets, TGn D a chain", Rate::R6, 60, true, LOW),
+    (
+        "6 Mb/s, 1000 octets, AWGN",
+        Rate::R6,
+        1000,
+        false,
+        &[-3.0, 0.0, 3.0],
+    ),
+    (
+        "24 Mb/s, 1000 octets, TGn D a chain",
+        Rate::R24,
+        1000,
+        true,
+        &[3.0, 6.0, 9.0, 12.0],
+    ),
+];
+
+/// The seed of [`search`]'s section `si`, SNR `ki`.
+fn section_seed(si: usize, ki: usize) -> u64 {
+    (si * 100 + ki) as u64 + 9000
+}
+
+/// One frame of [`search`] at the four ADCs, and what a perfect front would know of it.
+struct Scene {
+    psdu: Vec<u8>,
+    adc: Vec<Vec<(i16, i16)>>,
+    /// The frame's first sample behind the channel filter.
+    start: usize,
+    ppm: f64,
+}
+
+/// The scene of one frame (the SNR is chain 0's).
+fn scene(rate: Rate, octets: usize, tgn: bool, snr: f64, seed: u64) -> Scene {
     const LEAD: usize = 500;
-    const CARRIER: f64 = 5.8e9;
     let mut rng = Rng::new(seed);
     let psdu: Vec<u8> = (0..octets).map(|_| (rng.next_u64() & 0xff) as u8).collect();
     let f = frame(&psdu, rate);
@@ -308,6 +339,79 @@ fn searched(
             to_adc(&filtered(&awgn(&y, snr, p, &mut rng), &h), gain)
         })
         .collect();
+    Scene {
+        psdu,
+        adc,
+        start: lead + 32,
+        ppm,
+    }
+}
+
+/// Whether the scene's PSDU comes out of a perfect front: the window at its place and the
+/// true carrier offset, every chain's DC offset still from its own long symbols.
+fn genie(s: &Scene) -> bool {
+    let cfg = RxConfig::new(FS);
+    let fx = FixedRxConfig::default();
+    let fft_start = s.start + 192 - backoff_samples(&cfg);
+    let word = s.ppm * 1e-6 * CARRIER / FS * 2f64.powi(fx.nco_phase_bits as i32);
+    let zs: Option<Vec<Vec<IQ>>> = s
+        .adc
+        .iter()
+        .map(|x| handoff_fixed(x, fft_start, word.round() as i64, &fx))
+        .collect();
+    let Some(zs) = zs else {
+        return false;
+    };
+    let zs: Vec<&[IQ]> = zs.iter().map(Vec::as_slice).collect();
+    let (cfg, fx) = (RxOfdmConfig::default(), FixedOfdmConfig::default());
+    let tracking = FixedTracking::from_clock_offset(s.ppm, &fx);
+    decode_ppdu_link(&zs, &FOUR, fft_start, &cfg, &fx, tracking).is_ok_and(|d| d.psdu == s.psdu)
+}
+
+/// The ceiling of [`search`]: its frames decoded behind a perfect front ([`genie`]).
+fn ceiling(frames: usize) -> ExitCode {
+    println!("# rxlink ceiling: rxlink search's frames, {frames} a point, the window and the carrier offset known");
+    for (si, (name, rate, octets, tgn, snrs)) in SECTIONS.into_iter().enumerate() {
+        println!("\n## {name}");
+        for (ki, &snr) in snrs.iter().enumerate() {
+            let n = threads();
+            let r = par(|t| {
+                (t..frames)
+                    .step_by(n)
+                    .filter(|&k| {
+                        genie(&scene(
+                            rate,
+                            octets,
+                            tgn,
+                            snr,
+                            mix(section_seed(si, ki), k as u64),
+                        ))
+                    })
+                    .count()
+            });
+            println!(
+                "  {snr:>4} dec {:.4}",
+                r.iter().sum::<usize>() as f64 / frames as f64
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// One frame through the closed loop on four chains (two transceivers), per search: whether
+/// chain 0's front placed the window within 16 samples of the frame's own, whether it acquired
+/// anything else, whether the PSDU came out whole, and whether an event came inside the
+/// preamble (the search alone, before chain 0's confirmation).
+fn searched(
+    rate: Rate,
+    octets: usize,
+    tgn: bool,
+    snr: f64,
+    seed: u64,
+) -> Option<[[bool; 4]; SEARCHES.len()]> {
+    let Scene {
+        psdu, adc, start, ..
+    } = scene(rate, octets, tgn, snr, seed);
     let others: Vec<&[(i16, i16)]> = adc[1..].iter().map(Vec::as_slice).collect();
     let (cfg, pace) = (RxConfig::new(FS), HandoffConfig::default());
     let mut out = [[false; 4]; SEARCHES.len()];
@@ -325,13 +429,12 @@ fn searched(
             pace,
             clock_ratio(FS, CARRIER),
             DataTiming::default(),
-            &[0, 1, 0, 1],
+            &FOUR,
         )?;
         let t = HandoffTiming::default();
         let run = run_handoff_link(&adc[0], &others, &cfg, &fx, &pace, &t, &|_| 0, &mut s).ok()?;
         // T1's FFT window: 160 + 32 samples after the frame's start, 32 more in the filter
         // (the back-off is inside the 16).
-        let start = lead + 32;
         let want = start + 192;
         let mut front = RxFrontFixed::new(cfg.clone(), fx);
         for n in 0..start + 320 {
@@ -369,32 +472,13 @@ fn search(frames: usize) -> ExitCode {
     println!("# rxlink search: the closed loop over 4 chains (2 transceivers), {frames} frames a point, ±40 ppm at 5.8 GHz, ±8.3 MHz filter;");
     println!("# chain 0's SNR, the chains' gains 1 to 0.85. evt = an event inside the preamble; acquired = the window within 16 samples of its place;");
     println!("# lost = frames the summed search with B does not decode and the shipped one (A,B) does / the reverse");
-    let low: &[f64] = &[-6.0, -4.0, -3.0, -2.0, -1.0, 0.0, 2.0, 4.0];
-    let sections: [(&str, Rate, usize, bool, &[f64]); 4] = [
-        ("6 Mb/s, 60 octets, AWGN", Rate::R6, 60, false, low),
-        ("6 Mb/s, 60 octets, TGn D a chain", Rate::R6, 60, true, low),
-        (
-            "6 Mb/s, 1000 octets, AWGN",
-            Rate::R6,
-            1000,
-            false,
-            &[-3.0, 0.0, 3.0],
-        ),
-        (
-            "24 Mb/s, 1000 octets, TGn D a chain",
-            Rate::R24,
-            1000,
-            true,
-            &[3.0, 6.0, 9.0, 12.0],
-        ),
-    ];
     let names: Vec<String> = SEARCHES.iter().map(|s| format!("{:>6}", s.0)).collect();
     let names = names.join(" ");
-    for (si, (name, rate, octets, tgn, snrs)) in sections.into_iter().enumerate() {
+    for (si, (name, rate, octets, tgn, snrs)) in SECTIONS.into_iter().enumerate() {
         println!("\n## {name}\n#     | event, acquired, decoded, acquired elsewhere: {names}");
         for (ki, &snr) in snrs.iter().enumerate() {
             let n = threads();
-            let seed = (si * 100 + ki) as u64 + 9000;
+            let seed = section_seed(si, ki);
             let r = par(|t| {
                 (t..frames)
                     .step_by(n)
@@ -436,6 +520,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("search") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
         return search(n.unwrap_or(400));
+    }
+    if std::env::args().nth(1).as_deref() == Some("ceiling") {
+        let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
+        return ceiling(n.unwrap_or(400));
     }
     let frames: usize = match std::env::args().nth(1).map(|s| s.parse()) {
         None => 400,
