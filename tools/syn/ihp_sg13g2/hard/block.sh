@@ -106,9 +106,11 @@ abstract)
     m=$3; d=$R/asic-$2_$m; [ -f "$d/DONE" ] && [ "$(cat "$d/DONE")" = 0 ] || die "$d has not ended well"
     # Views of an earlier try do not outlive a failure of this one.
     [ ! -d "$d/views" ] || rm -r "$d/views"
+    # do-: the views of the routed result as it is; without it make routed a gated netlist's block again
+    # (SYNTH_NETLIST_FILES, mv3).
     docker run --rm -v "$(cat "$d/SOURCE")":/repo:ro -v "$d":/work openroad/orfs:latest bash -lc \
         "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; cd /OpenROAD-flow-scripts/flow; \
-         make DESIGN_CONFIG=/work/$m/config.mk WORK_HOME=/work/$m/run generate_abstract" \
+         make DESIGN_CONFIG=/work/$m/config.mk WORK_HOME=/work/$m/run do-generate_abstract" \
         > "$d/abstract.log" 2>&1 || die "generate_abstract failed, see $d/abstract.log"
     res=$d/$m/run/results/ihp-sg13g2/$m/base
     # No views of a block with a supply pin that the grid does not reach.
