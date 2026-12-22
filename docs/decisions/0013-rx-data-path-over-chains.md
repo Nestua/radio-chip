@@ -1,8 +1,8 @@
 # ADR 0013 — The data path over one to eight chains: a slice per chain up to the products, one back half
 
 Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · **amended**
-2026-12-21 by the search summed over up to four chains (Q26; the amendment below, its text for the
-founder's approval) · settles the item
+2026-12-22 by two searching chains and the stronger as the master (Q26; the amendment below, its text
+for the founder's approval) · settles the item
 "More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
 shared; combining" in ADR 0010's Open list · amends nothing decided.
 
@@ -119,44 +119,58 @@ deadline, which the radio's delay and turn-around, unknown until R1, may need.
   for the gates and the FPGA prototype; two chains per FFT (option C, decision 5) becomes an
   R1 area item, to be taken before any MPW.
 
-## Amendment, 2026-12-21: the search summed over up to four chains (Q26)
+## Amendment, 2026-12-22: two chains search, and the stronger of them is the master (Q26)
 
-**In plain words.** Q12 let chain 0 alone find packets. The model shows that adding the
-detector's sums over the chains finds weak packets 3 to 4 dB sooner. The founder decided on
-2026-12-21 to do that over at most four chains, after two more model runs pass.
+**In plain words.** One antenna alone finds packets today (Q12), so a packet is lost when that
+antenna fades, although the others hear it. Two antennas now search together, and the packet is
+taken from the one that hears it better.
 
-**Evidence** (`docs/gates/rx_front.md`, 2026-12-20, Q17: `rxfront chains 400`, the same
-false-alarm budget of 1 a second, Pd 0.9):
-- In AWGN, 4 chains gain 3.4 dB and 8 chains 4.0 dB.
-- In TGn D, with a channel per chain, 4 chains gain at least 4 dB.
-- The rise check must follow N: summed over 8 chains, the rise is about 1.6 dB at −2 dB SNR,
-  so the shipped 2 dB threshold would block the gain.
+This replaces the first text of this amendment (the sum over up to four chains, chain 0 always
+the master), which the founder had tied to two model runs. They were done on 2026-12-22 and
+showed something cheaper and better.
 
-**Decision** (the founder, 2026-12-21: option (a) of Q26).
-1. Detector A's correlation C and powers P1, P2 are summed over the first min(N, 4) chains
-   before the comparison. The comparison, the squares, the run counter and the rise memory
-   stay one, shared. Chains beyond the fourth do not search; they follow chain 0's hand-off
-   as Q12 has it.
-2. The energy-rise check works on the summed power, with its threshold ρ lowered from 2 dB
-   to 1 dB.
-3. Chain 0 stays the master for everything after the detection: the latch, the search, the
-   decision, the carrier estimate and the window (Q12 unchanged). Only the detection's
-   sums are shared.
-4. **No RTL before two model runs pass:**
-   - `rxfront riseagc` with the summed power and ρ 1 dB, through the AGC's gain steps
-     (R0-07e): no more false rises than at one chain with 2 dB;
-   - the closed loop over a link (`rxlink`) with the summed search: PER no worse than with
-     chain 0 alone at every SNR of the link's gate.
-5. **Area:** about +0.45 mm² placed for each searching chain beyond the first. That is det_a's
-   products, sums and history per chain, about +1.4 mm² at 4 chains. It is an R1 area item
-   beside option C (two chains per FFT), to be taken before any MPW.
+**Evidence** (`docs/gates/rx_front.md`, 2026-12-22, two R0-17 entries; the closed loop with the
+integer data path, four chains, detector B on, 4000 frames a point):
+
+| Frames decoded, 6 Mb/s, TGn D | −2 dB | −1 dB | 0 dB | 2 dB |
+|---|---|---|---|---|
+| chain 0 searches and is the master (Q12) | 0.247 | 0.412 | 0.635 | 0.869 |
+| the sum over four chains, chain 0 the master | 0.306 | 0.505 | 0.724 | 0.928 |
+| **the sum over two, the stronger the master** | **0.345** | **0.561** | **0.774** | **0.962** |
+| the sum over four, the strongest the master | 0.369 | 0.595 | 0.802 | 0.973 |
+| a perfect front (1000 frames) | 0.362 | 0.586 | 0.827 | 0.972 |
+
+- In AWGN nothing changes: the shipped front is already as good as a perfect one there.
+- False events on noise stay within the budget (16 in 8·10⁸ samples for detector A over two
+  chains, 20 allowed), and behind the AGC's gain steps there are no more than with one chain.
+- The choice without the sum gives nothing: the packet has to be seen first.
+
+**Decision** (proposed; the founder agreed to the direction on 2026-12-22, this text is for the
+founder's approval).
+1. Detector A's C, P₁, P₂ and the rise's two sums are added over chains 0 and 1 before the one
+   comparison, with θ² = 126/2¹⁰ and ρ = 1289/2¹⁰ (1 dB). One chain keeps 185/2¹⁰ and 2 dB.
+2. At an event the master becomes the chain of the two with the more power over the last 64
+   samples. The latch, the rotator, the LTF search and the decision read its samples. It stays
+   while the search has a candidate or a decision is under way. **This changes Q12** (chain 0
+   always the master).
+3. Detector B, the hold and the rail check stay chain 0's (Q25, Q16). The hand-off is unchanged.
+4. Chains beyond the second do not search.
+5. The model is `FixedRxConfig::search_chains` = `master_chains` = 2; the RTL follows it bit for
+   bit (ADR 0003), one chain staying a build parameter.
+
+**Area.** About +0.45 mm² placed for the second searching chain (estimate of 2026-12-20), against
++1.4 mm² for four. The second history and the switches of the master are not in it and have not
+been synthesised; the RTL's probe decides whether the price holds.
+
+**To measure before or with the RTL.** Chains whose gains differ after an AGC step, chains with
+unequal noise, longer frames, Doppler.
 
 **Not chosen.**
-- The sum over all eight chains: 0.6 dB more in AWGN for about 1.8 mm² more.
-- Chain 0 alone: this keeps the 3–4 dB loss.
+- The sum over four with chain 0 the master: dearer and worse.
+- Sum and choice over four: 0.2 dB more (at 10 % of frames lost) for about 0.9 mm² more.
+- Chain 0 alone: 1.4 dB worse than the proposal in fading.
 
-**Reversible.** The number of summed chains is a build parameter (1 to 4); 1 is Q12's
-front.
+**Reversible.** The number of searching chains is a build parameter; 1 is Q12's front.
 
 ## Open
 
