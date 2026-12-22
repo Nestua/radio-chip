@@ -4058,7 +4058,7 @@ the drop yet; one is needed before a tape-out of the whole.
 
 ## 2026-12-22 · R0-08d · Q30: the tracker and the Viterbi decoder as macros, and the clock tree
 
-*In progress: `mh5` and `mh7` have no final yet.* The two blocks are hardened alone
+*In progress: `mk4` to `mk6` are in the flow.* The two blocks are hardened alone
 (`hard/block.sh`) and placed in the whole as macros (`HARD` in `rx_all.sh`). Setup in ns at the
 typical corner, 160 MHz:
 
@@ -4067,11 +4067,13 @@ typical corner, 160 MHz:
 | `mh1_rx_all` | default | −2.95 | −0.67 | −0.48 | **−0.22** (30 endpoints) | −0.10 (1 endpoint) |
 | `mh2_rx_all` | default | −2.60 | −0.51 | −0.79 | **−0.54** (30 endpoints) | +0.12 |
 | `mh3_rx_all` | default | −3.58 | −0.68 | stopped | | |
-| `mh5_rx_all` | macro groups of 2 within 500 µm | `mh3`'s | −0.66 | −0.58 | | |
-| `mh7_rx_all` | the same, clustering exponent 2 | `mh4`'s, −3.03 | −0.27 | | | |
+| `mh5_rx_all` | macro groups of 2 within 500 µm | `mh3`'s | −0.66 | −0.58 | stopped in routing | |
+| `mh7_rx_all` | the same, clustering exponent 2 | `mh4`'s, −3.03 | −0.27 | −0.52 | **−0.32** (30 endpoints) | +0.12 |
 
-`mh1` and `mh2` have 0 routing violations. All 30 endpoints of both are the tracker macro's output
-into `u_cordic`'s input registers.
+`mh1`, `mh2` and `mh7` have 0 routing violations, and all 30 endpoints of each are the tracker
+macro's output into `u_cordic`'s input registers: the path #240 shortens (these three have the old
+`cordic_iter`). `mh7`: 12.21 mm² of instances, 1.00 W, IR drop 4.6 % (`ir_drop.sh`), 3 pins over the
+slew and 44 over the load limit, kept as `asic-mh7_rx_all-keep`.
 
 **Why: the macros' clock.** In `mh3` the clock reaches the tracker's pin at 4.38 ns and the
 register that takes its output at 3.85 ns. TritonCTS puts up to four macros on one buffer, up to
@@ -4149,7 +4151,23 @@ any timing repair, power by OpenROAD's default activity):
 | | levels 1 | 7 036 | −1.78 ns | 0.252 W | 1.02 W |
 
 It is now in `rx_all.sh`'s default with hardened blocks. `mk4_rx_all` (seed 2) and `mk5_rx_all`
-(seed 1) are `mk1` with it and the column. *Running.*
+(seed 1) are `mk1` with it and the column. Setup in ns:
+
+| Run | Macros | Placement | Clock tree | of it, registers to registers |
+|---|---|---|---|---|
+| `mk1` | row | −3.89 | −2.38 | −2.38 |
+| `mk4` | column | −1.93 | −1.90 | −0.70 (`rx_symbol_n` → `u_cordic`) |
+| `mk5` | column | −1.96 | −1.93 | **−0.16** (the same path) |
+
+**The probe's clock for the pins was wrong.** The worst path of `mk4` and `mk5` is a register to the
+output `rx_age`. The pins are constrained against clocks that arrive 2.0 ns after the port
+(`OUT_CLOCK_LATENCY`, `IN_CLOCK_LATENCY`); in these trees the registers get the clock after 3.8 to
+4.8 ns. On `mk5`'s database after the clock tree, with 4.4 ns for both:
+- Every output passes, `rx_age` at +0.44 ns; all but `rst_n` is at −0.16 or better.
+- `rst_n` is at −1.56 ns. About 1.4 ns of its path is four hold cells, put in because an input that
+  comes 2.4 ns before the registers' clock looks like a hold problem.
+
+`mk6_rx_all` is `mk5`'s placement continued with `IO_LATENCY=4.4` (`recut.sh`). *Running.*
 
 **Not today's main:** the `mh` and `mk` wholes have the receiver front *without* detector B
 (`rx_front.sv` of ffc4662, `det_a.sv` of b55a347), so that they compare with `tq1`/`tq2`; `mk1` on
