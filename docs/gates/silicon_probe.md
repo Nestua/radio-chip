@@ -4127,7 +4127,15 @@ and `block.sh abstract` gives no views unless OpenROAD's grid check finds every 
 
 **The whole with three macros**, `mk1_rx_all`: `mt3`, `mv2`, `ms3`, the shorter CORDIC input
 (#240), the clock tree options above, seed 2. Its floorplan has 15 macros, none closer than 20 µm to
-another, and both supplies whole. *Running.*
+another, and both supplies whole. It was stopped after the clock tree at **−2.38 ns** (TNS −65):
+- **The worst path is in the front**, `u_decide`'s `qb_im` → `m_b`: about 2.7 ns of it is two
+  buffers and three long wires.
+- **The macros in a row across the middle are a wall:** x 823 to 5 206 of the core's 6 011 µm. The
+  middle 80 % of `u_decide`'s registers spread over 2.50 mm in y, against 1.20 mm in `mh7`.
+
+So the blocks can also stand in a column on the right edge (`HARD_PLACE=column`), which leaves the
+rest of the logic one region. `mk2_rx_all` (seed 2) and `mk3_rx_all` (seed 1) are `mk1` with it.
+*Running.*
 
 ## 2026-12-22 · R0-08d · The CORDIC's input stage without its two negations (0.71 ns)
 

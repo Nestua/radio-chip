@@ -82,7 +82,9 @@ MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
 # founder, 2026-12-21). Each <module> is taken from the views hard/block.sh made in
 # asic-<tag>_<module>/views (its LEF, Liberty and GDS), is a blackbox in synthesis, gets a
 # grid over it (hard/top_pdn.tcl) and is placed by hard/place.tcl after MACROS_TCL's macros.
+# HARD_PLACE: row (default, across the middle) or column (on the right edge).
 HARD=${HARD:-}
+case ${HARD_PLACE:-row} in row|column) ;; *) echo "rx_all: HARD_PLACE is row or column" >&2; exit 1 ;; esac
 if [ "$MACROS_TCL" = rx_all_macros.tcl ]; then
     DECIDE_CHANNEL=${DECIDE_CHANNEL-240}
 elif [ -n "${DECIDE_CHANNEL:-}" ]; then
@@ -188,6 +190,7 @@ EOP
     cat "$D/hard/place.tcl" >> "$t/rx_all/macros.tcl"
     { echo "export SYNTH_BLACKBOXES =$cells"; echo "export HARD_CELLS =$cells"
       echo "export PDN_TCL = /work/rx_all/pdn.tcl"
+      echo "export HARD_PLACE = ${HARD_PLACE:-row}"
       # The macros' clock: by default up to four share a buffer over 3.8 mm and a block's pin
       # gets the clock half a nanosecond late; the exponent keeps the grouping from hanging
       # (silicon_probe.md, 2026-12-22).
