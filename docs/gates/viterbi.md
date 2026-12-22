@@ -414,7 +414,7 @@ decoder's flip-flops, no RTL change; `mv3` is that netlist hardened as `mv2` was
 
 | Run | Setup | Hold | Area of cells | Over the slew / load limit |
 |---|---|---|---|---|
-| `mv2` | +0.29 | +0.29 | 0.946 mm² | |
+| `mv2` | +0.39 | +0.29 | 0.946 mm² | |
 | `mv3`, clock gates | +0.13 | +0.22 | 0.836 mm² | 0 / 0 |
 
 Power on recorded activity, method and stimulus of the entry above, 0 wrong outputs in each mode:
@@ -427,5 +427,5 @@ Power on recorded activity, method and stimulus of the entry above, 0 wrong outp
 
 - **G3 on the synthesised netlist** (`hw/tb/tb_viterbi.cpp`, no delays): 147 blocks, 44 837 bits, 0
   mismatches. With the gates held open: 16 384 mismatches, refused.
-- Setup is 0.16 ns worse, one run each: how much of it is the gates and how much is placement is not known.
+- Setup is 0.26 ns worse, one run each: how much of it is the gates and how much is placement is not known.
 - One netlist, one noise level, typical corner.

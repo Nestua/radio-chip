@@ -94,6 +94,8 @@ tools/probe_run.sh stop <run>
 tools/probe_run.sh keep <run>                # reports, logs, final database
 tools/blk_paths.sh <run> <top>               # slack by kind of path, the worst paths
 ihp_sg13g2/corner.sh <run> <typ|slow|fast> [top]  # a kept run (top rx_all unless given) re-timed at one corner (cells only)
+ihp_sg13g2/switching/power.sh <results> <top> <stimulus> <mode>...    # power from the routed netlist's own switching
+ihp_sg13g2/clock_gate/synth.sh <run> <top> <least flip-flops> <out>   # synthesis with clock gates; g3_front.sh, g3_whole.sh test it
 ```
 
 The header of `probe_run.sh` has the details; the set-up of each family of runs is in
