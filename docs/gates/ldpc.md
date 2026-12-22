@@ -429,7 +429,7 @@ figures ("0.08 dB more at 15 iterations" is 0.06 on (648, 1/2)).
 4. Early termination by the full parity check costs a pass of logic per iteration; cheaper
    stop rules are an RTL question with their own loss to measure here.
 
-## 2026-12-22 · G2 below 1 %: no error floor of the chosen widths' own down to about 10⁻⁵
+## 2026-12-22 · G2 below 1 %: the chosen widths cost nothing on four codes, a little on (1944, 1/2) below 10⁻⁴
 
 G2 open question 2. `g2 ldpc-tail 2000000 100 7` (commit 100645f; `reports/g2_ldpc_tail.txt`): BPSK in
 AWGN with exact scaling, the same noise for every decoder, 20 iterations. A point runs until the
@@ -452,18 +452,21 @@ choice has lost 100 blocks, or for 2 million blocks (none lost: below 1.5·10⁻
 | | 4.25 | 5 | 7 | 5 | 4 |
 | | 4.50 | 4 | 5 | 4 | 3 |
 
-Blocks lost of 2 million.
+Blocks lost of 2 million. (Points that stop at 100 losses, none of them in the table, read about
+1 % high for the choice.)
 
-- **The choice adds no floor of its own that these counts can show:** at every point it is with the
-  wide integer decoder. The largest gap is on (1944, 1/2), 87 against 76, 14 against 8 and
-  3 against 1: there may be a small one below 10⁻⁵.
+- **No penalty of the chosen widths on four codes:** they lose as many blocks as the wide integer
+  decoder, within two at any point.
+- **A small one on (1944, 1/2), from about 4·10⁻⁵ down:** 87 blocks against 76, 14 against 8, 3
+  against 1. The noise is the same, and 17 of the 19 more have 20 wrong bits or fewer, the mark of a
+  floor, far below that of 6 and 8 bits. How many blocks only one of the two loses was not recorded.
 - **6 and 8 bits do have a floor at rate 1/2:** on (1944, 1/2) the loss halves per quarter dB from
   2·10⁻³ on, where the choice falls by five to six, and nearly every lost block has 20 wrong bits or
   fewer (1 000 of 1 002 at 2.5 dB). So the 1 % column that moved the founder's choice to 7 and 9 had
   shown the start of a floor. At rates 3/4 and 5/6 the two widths are much closer.
 - **All the decoders flatten.** On (648, 1/2) the choice loses 89, 34 and 8 blocks over half a dB; on
-  (1944, 5/6) it has 5 and then 4, too few to say more, and the float decoder does the same. That
-  is of the codes and of min-sum at 20 iterations, not of the widths.
+  (1944, 5/6) it has 5 and then 4, too few to say more. The wide and the float decoder do the same, so
+  the widths are not the only cause; sum-product and other iteration limits were not run here.
 - **Wrong codewords:** 14 of the choice's lost blocks in the whole run pass every parity check, all
   but two on (648, 1/2). The checks alone do not vouch for a block; the frame's FCS does.
 - **The tool:** the 6 and 8 row is its control, known from the sweep to have a tail. The older
