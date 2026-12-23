@@ -232,3 +232,35 @@ full the input waits, a warning goes to standard error and the last line says ho
 - **In exact silence the front sometimes declares a packet:** 23 times in that minute at 54 Mb/s, each within zeros after a frame, level −∞; SIGNAL refuses
   each and no frame was lost by it. A radio's samples always have noise; not looked into.
 - **Not shown:** a radio. No sample here came from one.
+
+## 2026-12-23 · R0-13 · Samples from a real radio: 130 of 130 frames of 802.11a, 6 to 48 Mb/s
+
+**The first samples here that neither our model nor a simulation made.** The recordings are OpenOFDM's (`github.com/jhshi/openofdm`, Apache-2.0,
+commit ea638eb, `testing_inputs/`): a commercial access point (TP-LINK WDR3500) sending into a USRP N210, 20 Msample/s, `ci16_le`. They are downloaded to
+`target/ext/openofdm-rec` with the founder's yes and are not in the repository. No code of OpenOFDM was used.
+
+**Over a cable** (`testing_inputs/conducted/dot11a_*.dat`), `rcap listen 20000000 0 4` on a28ed8d:
+
+| Data rate of the file | Samples | Frames with a good FCS | Bad FCS, no SIGNAL, unfinished | Bursts not read |
+|---|---|---|---|---|
+| 6 Mb/s | 52 000 | 20 | 0 | 0 |
+| 9 Mb/s | 36 000 | 18 | 0 | 0 |
+| 12 Mb/s | 32 000 | 20 | 0 | 0 |
+| 18 Mb/s | 23 040 | 18 | 0 | 0 |
+| 24 Mb/s | 21 440 | 19 | 0 | 0 |
+| 36 Mb/s | 17 280 | 18 | 0 | 0 |
+| 48 Mb/s | 14 960 | 17 | 0 | 0 |
+| **Together** | | **130** | **0** | **0** |
+
+- **The reference is outside:** the FCS was computed by the access point. The rate in each file's name and the two addresses in it are those `rcap` prints.
+- **None was missed:** `tools/ref/recording_cover.py` finds no burst outside the frames read. With one frame taken out of `rcap`'s output it reports that place.
+- Carrier offset −34.5 to −37.5 kHz, SNR 33 to 36.5 dB. The files hold data, acknowledgements and probe responses, with the pauses cut short.
+
+**Over the air** (`testing_inputs/radiated/dot11n_*.dat`, shift 2): 61 frames of 802.11a format read with a good FCS (block acks, acks and data) in the four files.
+The rest is 802.11n (HT), which this receiver does not decode:
+- **An HT packet restarts the receiver inside itself.** Its legacy SIGNAL is read, then the search takes the HT preamble's own training fields for a new
+  packet, with a T1 464 samples after the first, and drops the one it was on (28 acquisitions end `Aborted(Acquisition)`, some of them false starts). What follows is noise to it. No
+  802.11a frame is known to be lost by it here, but this was not counted.
+- **Open:** a receiver beside 802.11n traffic should stay on such a packet for the length its legacy SIGNAL gives. For the HT profile's receiver, and for channel access before it.
+
+**Not shown:** 54 Mb/s (no such file), weak signals and fading (these are at 33 dB and more), and how many of the frames over the air were missed.
