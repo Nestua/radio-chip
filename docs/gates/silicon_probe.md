@@ -4725,7 +4725,7 @@ stands still outside a search (1 402 flip-flops on the free clock; `is1` 4 055).
 - From `mk7`, no clock gates, to `co1`: 0.85 to 0.28 W in a 54 Mb/s packet, 0.76 to 0.16 W searching.
 - **The clock tree is now the largest part:** 0.11 W of the 0.28, 0.09 W of the 0.16.
 - One packet each, typical silicon at 1.2 V and 25 °C, the receiver's baseband only. The other limits of the `mg1` entry hold here too.
-- *Not measured yet:* the IR drop. The analysis (`ir_drop.sh`, metal resistances from the LEF) had not finished on this layout after 15 minutes; `is1` took three.
+- **IR drop** on VDD below the top metals: 0.15 % with the recorded 54 Mb/s activity.
 
 **A fault in the measurement's tool, corrected** (`switching/gates.py`). OpenSTA writes one delay for an arc whose rise and fall are equal; the script knew only pairs. It
 refused `co1` for one such arc and had taken such a wire as 0 ps in the earlier runs without saying so. On `is1` the correction changes 19 lines of the
