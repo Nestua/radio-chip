@@ -1293,6 +1293,8 @@ pub struct RxFrontFixed {
     search: LtfSearch,
     pending: Option<Pending<FixedAcquisition>>,
     trace: SampleTrace,
+    /// The sample's trace is wanted: the correlator runs outside a search too.
+    traced: bool,
 }
 
 /// Whether a candidate's sums confirm a long training field: there is energy, and both
@@ -1414,6 +1416,7 @@ impl RxFrontFixed {
             search: LtfSearch::new(w),
             pending: None,
             trace: SampleTrace::default(),
+            traced: false,
         }
     }
 
@@ -1483,15 +1486,16 @@ impl RxFrontFixed {
         x: (i16, i16),
         rest: &[(i16, i16)],
     ) -> (Option<FixedAcquisition>, SampleTrace) {
+        self.traced = true;
         let acq = self.push_link(x, rest);
+        self.traced = false;
         (acq, self.trace)
     }
 
     /// [`RxFrontFixed::push`], also returning the intermediate values of this sample (the
     /// internal signals the RTL gates compare, `rvec`).
     pub fn push_traced(&mut self, x: (i16, i16)) -> (Option<FixedAcquisition>, SampleTrace) {
-        let acq = self.push(x);
-        (acq, self.trace)
+        self.push_link_traced(x, &[])
     }
 
     fn step_sample(&mut self, x: (i16, i16), rest: &[(i16, i16)]) -> Option<FixedAcquisition> {
@@ -1595,6 +1599,12 @@ impl RxFrontFixed {
     fn search_step(&mut self, n: usize) -> Option<()> {
         let fx = self.fx;
         let i = n.checked_sub(PAIR_LEN - 1)?;
+        // Outside a search nothing reads the correlator (ADR 0008; `ltf_corr.sv`'s `in_en`): a
+        // search's first energy is of positions after the event that opens it, whose windows
+        // end later still. Traced samples have every value.
+        if !self.traced && !self.search.searching() {
+            return None;
+        }
         let window: [IQ; PAIR_LEN] = std::array::from_fn(|k| self.z.get(i + k));
         let cq = ltf_corr_with(&window, &fx, &self.taps);
         self.trace.corr = Some(cq);

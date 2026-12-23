@@ -468,6 +468,57 @@ fn fixed_decision_latency_only_delays_the_result() {
     assert!(acquired >= 80, "{acquired} acquisitions in 80 scenes");
 }
 
+/// Without a trace the front's correlator stands still outside a search; what the front
+/// decides must be what it decides with every value traced: packets, noise and tones, with
+/// thresholds low enough that noise opens searches too, several back-offs and latencies.
+#[test]
+fn the_untraced_front_decides_as_the_traced_one() {
+    let mut rng = Rng::new(0x08_7ACE);
+    let f = preamble();
+    let (mut acquired, mut opened) = (0usize, 0usize);
+    for case in 0..48 {
+        let cfg = RxConfig {
+            decision_latency: [0, 40, 130][case % 3],
+            ..RxConfig::new(20e6)
+        };
+        let fx = FixedRxConfig {
+            theta_num: [FixedRxConfig::default().theta_num, 60, 20][case / 3 % 3],
+            rho_num: [FixedRxConfig::default().rho_num, 0][case / 9 % 2],
+            ..FixedRxConfig::default()
+        };
+        let mut adc = Vec::new();
+        for k in 0..12 {
+            let snr = [-3.0, 2.0, 8.0, 25.0][(rng.next_u64() % 4) as usize];
+            let (mut x, _, _) = adc_scene(&f, None, snr, 20e6, &mut rng);
+            if k % 5 == 4 {
+                // A tone over a frame: fires the detector for as long as it lasts.
+                let t = add_tone(&as_f64(&x), 160_000.0, 1.3e6, 20e6, 0.3);
+                x = to_adc(&t, 1.0);
+            }
+            adc.extend(x);
+            let quiet = awgn(&[(0.0, 0.0); 2000], 0.0, 9000.0, &mut rng);
+            adc.extend(to_adc(&quiet, 1.0));
+        }
+        let (mut a, mut b) = (
+            RxFrontFixed::new(cfg.clone(), fx),
+            RxFrontFixed::new(cfg, fx),
+        );
+        for (n, &s) in adc.iter().enumerate() {
+            let before = a.searching();
+            let got = a.push(s);
+            assert_eq!(got, b.push_traced(s).0, "case {case} sample {n}");
+            assert_eq!(a.searching(), b.searching(), "case {case} sample {n}");
+            acquired += usize::from(got.is_some());
+            opened += usize::from(!before && a.searching());
+        }
+    }
+    println!("{opened} searches, {acquired} acquisitions");
+    assert!(
+        acquired > 200 && opened > 3 * acquired / 2,
+        "{opened} {acquired}"
+    );
+}
+
 #[test]
 fn fixed_failed_candidate_does_not_block_a_weaker_packet_after_it() {
     // Open question 15 in the fixed model: a strong STF fragment and noise burst make a
