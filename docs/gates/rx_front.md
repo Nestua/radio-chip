@@ -8057,7 +8057,7 @@ start (the empty reference window is a rise):
 **2. A waiver that needs a rise** (`FixedRxConfig::waiver_needs_rise`, default off: the RTL's rule):
 only an event at which the rise itself holds opens the waiver. STF events still come under
 the waiver of the first.
-- **Decoded frames are the same** within 0.002 at 82 of the 84 points and never more than 0.006 apart.
+- **Decoded frames are the same** within 0.002 at 83 of the 84 points and never more than 0.006 apart.
   The largest loss, 0.068 to 0.062, is at 20 dB SNR with the tone as strong as the signal, on the
   STF's grid. The window's place moves more where hardly anything decodes: 0.335 to 0.289 (2 dB,
   tone +3 dB, grid), but also up by as much as 0.037 between the lines.
@@ -8070,7 +8070,7 @@ the waiver of the first.
   Without a tone that is what the rule's form gives (the first event needs a rise under both
   rules, and its 264 samples outlast the STF's 160), so those points confirm it, not stress it.
   The 0.893 at 6 dB over −12 dBFS is the same under both rules and not looked into here.
-- With the tone 2 dB under the signal or stronger some frames no longer see an event: 0.996 to 0.975
+- With the tone 2 dB under the signal or stronger some frames no longer see an event: 0.975 to 1.000
   of them do at equal powers, none to 0.08 when the tone is 6 dB and more over the signal, where
   nothing decodes either way.
 - **Gate** (`g2_rx_handoff_link.rs`): under a tone the events follow the definition written out with
