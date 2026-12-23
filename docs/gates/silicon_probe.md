@@ -4247,9 +4247,9 @@ too low by those blocks' current: neither compares with `tq1` and `tq2`.
 
 ## 2026-12-22 · R0-08d · Clock gates in the whole receiver
 
-*In progress: `mg1_rx_all` and `mg2_rx_all` (seeds 1 and 2) are in the flow.* What the gates do and what they
+*`mg1_rx_all`'s final is in the entry of 2026-12-23 below; `mg2_rx_all` (seed 2) is in the flow.* What the gates do and what they
 save in the front and in the Viterbi decoder: `rx_front.md` and `viterbi.md` of this date. It is a trial in the
-probe; how the chip gates its clock is open (Q33). `clock_gate/synth.sh`,
+probe; how the chip gates its clock was open (Q33; decided since, ADR 0004's amendment). `clock_gate/synth.sh`,
 groups of at least 8 flip-flops, no RTL change, `mk7`'s set-up (above):
 
 | Netlist | Clock gates | Synthesised area, before → after |
@@ -4422,3 +4422,37 @@ mutants of each, on the short ring, are all refused: enable tied low, tied high,
 
 *Not covered:* an enable that the logic holds low for ever without being a constant, and the
 divider behind the ring. Timing of the loop is `ring_period.sh`'s.
+
+## 2026-12-23 · R0-08d · The whole receiver with clock gates, routed: setup +0.15 ns, but three flip-flops miss hold at the slow corner (`mg1`)
+
+`mg1_rx_all` (set-up in the entry "Clock gates in the whole receiver", 2026-12-22) against `mk7`, the
+same without gates. Seed 1, 160 MHz, wires extracted, ns; the corners leave out the paths at the
+hardened blocks' pins in both:
+
+| Run | Placement | Clock tree | Global route | **Final** | Hold typ | Fast, setup / hold | Slow, setup / hold inside |
+|---|---|---|---|---|---|---|---|
+| `mk7` | −0.41 | −0.34 | −0.10 | +0.04 | +0.19 | +1.54 / +0.12 | −3.48 / +0.31 |
+| **`mg1`** | −0.50 | −1.05 | +0.12 | **+0.15** | 0.00 | +1.50 / +0.02 | −3.27 / **−0.08** |
+
+| Run | DRC | Slew / load / fanout | Clock buffers | Cells and macros | Power, default activity, without the hardened blocks | IR drop, the same |
+|---|---|---|---|---|---|---|
+| `mk7` | 0 | 8 / 40 / 60 | 7 409 | 13.86 mm² | 0.869 W | 2.17 % |
+| **`mg1`** | 0 | 9 / 48 / 82 | 8 611 | 13.19 mm² | 0.668 W | 4.62 % |
+
+- **It does not pass ADR 0004's fifth condition** (a gated layout meets hold at three corners). At the slow
+  corner 3 of the 5 000 worst endpoints fail, all on one bus: `u_front.u_latch.l_re/l_im` to
+  `u_front.u_cordic.ar/ai`, the pair that failed in `fg1`. The latch sits behind a clock gate and the
+  CORDIC's input stage behind another branch: 0.39 ns apart there, with no logic between the two.
+  `mk7` has none.
+- **The remedy is known from the front alone:** `HOLD_SLACK_MARGIN` 0.5 (`fg3`, `rx_front.md`, 2026-12-23)
+  left 0.55 ns there. `mg1` had 0.3. `mg3_rx_all`, `mg1` with 0.5, is in the flow.
+- The slow corner's worst hold over all paths, −0.83 ns, is at an input (`search_b_en`): the
+  constraint's clock latency for the pins is a fixed 2 ns, the tree's is 5.7 there.
+- Setup: +0.15 ns is one seed. The worst path is the tracker's request into the CORDIC, as in `mh1` and `mh2`
+  (in `mk7` the symbol block's). One antenna violation is left, as in `mk7`. At the clock tree's stage the −1.05 ns was at the output pins only.
+- The default activity is too high (2.6 times the recorded one in the front), and the gates save
+  most where little moves, so 0.869 against 0.668 W is not the saving. The whole's power from
+  recorded switching is not measured.
+- The IR drop (`ir_drop.sh`) is twice `mk7`'s at less power. Not looked into.
+- Commands: `probe_run.sh paths mg1_rx_all final`, `corner.sh mg1 typ|fast|slow`, `ir_drop.sh mg1_rx_all`.
+  The endpoints were counted with `corner.sh`'s set-up and `find_timing_paths -path_delay min`.
