@@ -9,7 +9,9 @@
 // "out <ports>"; then for every cycle the inputs' values, applied 1.25 ns after the clock's edge
 // (the front's set_input_delay; much later and its first flip-flops miss them), and the outputs'
 // expected ones just before the next edge (- for any). A wrong output, or no
-// expected 1 at all unless the file says "quiet", is exit code 1.
+// expected 1 at all unless the file says "quiet", is exit code 1. "latency <ps>": the inputs come,
+// and the outputs are read, that much later against the clock's pin (a deep clock tree).
+// A cell named <block>|<cell> (join.py) goes to <out.saif>.<block>, one of join| to no file.
 // <out.saif>.cnt: cell, toggles between settled values (what a zero-delay simulation sees), all.
 #include <cstdio>
 #include <cstdlib>
@@ -66,26 +68,28 @@ int main(int c, char** v) {
         q.pend = o; Q.push({now + (o ? q.dr[j] : q.df[j]), seq++, 1, i, 0, o, q.serial}); };
     auto run = [&](ll until) { while (!Q.empty() && Q.top().t < until) { Ev e = Q.top(); Q.pop(); now = e.t; if (e.kind == 0) pin(e.a, e.b, e.v); else if (e.kind == 2) setnet(e.a, e.v); else if (g[e.a].serial == e.ser && g[e.a].pend >= 0) { int o = g[e.a].pend; g[e.a].pend = -1; setnet(g[e.a].out, o); } } now = until; };
     auto net = [&](const string& n) { auto i = port.find(n); if (i == port.end()) { cerr << "no port " << n << "\n"; exit(2); } return i->second; };
-    ifstream st(v[2]); ll warm = -1, cyc = 0, late = 0, seen = 0, ones = 0, bad = 0; bool quiet = false; vector<int> in, out; const int CLK = net("clk");
-    while (out.empty() && getline(st, line)) { istringstream s(line); s >> w; if (w == "warm") s >> warm; else if (w == "quiet") quiet = true;
+    ifstream st(v[2]); ll warm = -1, cyc = 0, late = 0, seen = 0, ones = 0, bad = 0; ll lat = 0; bool quiet = false; vector<int> in, out; const int CLK = net("clk");
+    while (out.empty() && getline(st, line)) { istringstream s(line); s >> w; if (w == "warm") s >> warm; else if (w == "quiet") quiet = true; else if (w == "latency") s >> lat;
         else if (w == "in") while (s >> w) in.push_back(net(w)); else if (w == "out") while (s >> w) out.push_back(net(w)); }
-    while (getline(st, line)) { istringstream s(line); ll base = cyc * T; run(base + IN);
+    vector<string> want; auto check = [&](ll c) { for (size_t i = 0; i < want.size(); ++i) { const string& e = want[i]; if (e == "-") continue; ++seen; ones += e == "1"; if ((e == "1") != (bool)val[out[i]] && ++bad < 9) cerr << "cycle " << c << ": output " << i << " is " << (int)val[out[i]] << "\n"; } };
+    while (getline(st, line)) { istringstream s(line); ll base = cyc * T; if (lat) { run(base + lat); check(cyc - 1); } run(base + lat + IN);
         for (int n : in) { int x; if (!(s >> x)) { cerr << "short stimulus line\n"; return 2; } setnet(n, x); }
-        run(base + T / 2); setnet(CLK, 0); run(base + T); if (!Q.empty()) ++late;
+        run(max(base + T / 2, now)); setnet(CLK, 0); run(base + T); if (!Q.empty()) ++late;
         if (t0 >= 0) for (int n = 0; n < N; ++n) sc[n] += val[n] != last[n];
         for (int n = 0; n < N; ++n) last[n] = val[n];
-        for (int& n : out) { if (!(s >> w)) { cerr << "short stimulus line\n"; return 2; } if (w == "-") continue; ++seen; ones += w == "1"; if ((w == "1") != (bool)val[n] && ++bad < 9) cerr << "cycle " << cyc << ": output " << &n - &out[0] << " is " << (int)val[n] << "\n"; }
+        want.clear(); for (size_t i = 0; i < out.size(); ++i) { if (!(s >> w)) { cerr << "short stimulus line\n"; return 2; } want.push_back(w); }
+        if (!lat) check(cyc);
         if (cyc == warm) { t0 = now; for (int n = 0; n < N; ++n) since[n] = now; }
         setnet(CLK, 1); ++cyc; }
     if (t0 < 0 || now == t0) { cerr << "nothing after the warm-up\n"; return 2; }
     ll dur = now - t0; for (int n = 0; n < N; ++n) if (val[n]) t1[n] += now - since[n];
-    ofstream o(v[3]); o << "(SAIFILE\n(SAIFVERSION \"2.0\")\n(DIRECTION \"backward\")\n(DIVIDER / )\n(TIMESCALE 1ps)\n(DURATION " << dur << ")\n(INSTANCE dut\n";
+    map<string, ofstream> fs; auto file = [&](const string& b) -> ofstream& { auto [i, fresh] = fs.try_emplace(b); if (fresh) { i->second.open(string(v[3]) + (b.empty() ? "" : "." + b)); i->second << "(SAIFILE\n(SAIFVERSION \"2.0\")\n(DIRECTION \"backward\")\n(DIVIDER / )\n(TIMESCALE 1ps)\n(DURATION " << dur << ")\n(INSTANCE dut\n"; } return i->second; };
     auto esc = [](string p) { size_t i = p.find('['); return i == string::npos ? p : p.substr(0, i) + "\\[" + p.substr(i + 1, p.size() - i - 2) + "\\]"; };
-    auto pr = [&](const string& p, int n) { o << "(" << esc(p) << " (T0 " << dur - t1[n] << ") (T1 " << t1[n] << ") (TX 0) (TC " << tc[n] << "))\n"; };
-    for (auto& q : g) { int depth = 1;   // a / in a cell's name is a level of hierarchy to the reader
-        o << "(INSTANCE "; for (char ch : q.name) if (ch == '/') { o << "\n(INSTANCE "; ++depth; } else o << ch;
-        o << "\n(NET\n"; for (size_t j = 0; j < q.in.size(); ++j) pr(q.pn[j], q.in[j]); if (q.out >= 0) pr(q.on, q.out); for (size_t j = 0; j < q.q.size(); ++j) pr(q.qn[j], q.q[j]); o << ")\n"; while (depth--) o << ")\n"; }
-    o << ")\n)\n"; ofstream z(string(v[3]) + ".cnt"); for (auto& q : g) if (q.out >= 0) z << q.name << " " << sc[q.out] << " " << tc[q.out] << "\n";
+    auto pr = [&](ofstream& o, const string& p, int n) { o << "(" << esc(p) << " (T0 " << dur - t1[n] << ") (T1 " << t1[n] << ") (TX 0) (TC " << tc[n] << "))\n"; };
+    file(""); for (auto& q : g) { size_t bar = q.name.find('|'); string block = bar == string::npos ? "" : q.name.substr(0, bar), name = q.name.substr(bar + 1); if (block == "join") continue; ofstream& o = file(block); int depth = 1;   // a / in a cell's name is a level of hierarchy to the reader
+        o << "(INSTANCE "; for (char ch : name) if (ch == '/') { o << "\n(INSTANCE "; ++depth; } else o << ch;
+        o << "\n(NET\n"; for (size_t j = 0; j < q.in.size(); ++j) pr(o, q.pn[j], q.in[j]); if (q.out >= 0) pr(o, q.on, q.out); for (size_t j = 0; j < q.q.size(); ++j) pr(o, q.qn[j], q.q[j]); o << ")\n"; while (depth--) o << ")\n"; }
+    for (auto& [b, o] : fs) o << ")\n)\n"; ofstream z(string(v[3]) + ".cnt"); for (auto& q : g) if (q.out >= 0) z << q.name << " " << sc[q.out] << " " << tc[q.out] << "\n";
     ll a = 0, b = 0; for (auto& q : g) if (q.k == 'G' && q.out >= 0) { a += sc[q.out]; b += tc[q.out]; }
     printf("%lld cycles, %lld events, unsettled at an edge %lld; gate toggles settled %lld all %lld\n", cyc, evs, late, a, b); 
     printf("%lld output values checked (%lld ones), %lld wrong\n", seen, ones, bad); return bad || !seen || (!ones && !quiet); }
