@@ -353,7 +353,7 @@ const CARRIER_HZ: f64 = 5.5e9;
 /// The streaming fixed-point receiver from the ADC's samples to the PSDU: `RxHandoffFixed`
 /// (detection, timing, CFO, offset) and `RxDataFixed` (FFT to descrambler), told nothing of
 /// where the frame is. SIGNAL's verdict goes back to the front 50 samples after it is made.
-/// `Some` with the octets and the scrambler's seed of every frame decoded to its end.
+/// The octets and the scrambler's seed of every frame decoded to its end.
 fn receive(adc: &[(i16, i16)]) -> Vec<(Vec<u8>, u8)> {
     let pace = HandoffConfig::default();
     let mut front = RxHandoffFixed::new(RxConfig::new(FS), FixedRxConfig::default(), pace);
