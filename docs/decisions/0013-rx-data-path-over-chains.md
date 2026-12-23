@@ -1,6 +1,8 @@
 # ADR 0013 — The data path over one to eight chains: a slice per chain up to the products, one back half
 
-Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · settles the item
+Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · **amended**
+2026-12-22 by two searching chains and the stronger as the master (Q26; the amendment below, its text
+approved by the founder on 2026-12-23) · settles the item
 "More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
 shared; combining" in ADR 0010's Open list · amends nothing decided.
 
@@ -116,6 +118,67 @@ deadline, which the radio's delay and turn-around, unknown until R1, may need.
   #182) gave about 1.0 mm² a chain, about twice this ADR's estimate. A slice per chain stays
   for the gates and the FPGA prototype; two chains per FFT (option C, decision 5) becomes an
   R1 area item, to be taken before any MPW.
+
+## Amendment, 2026-12-22: two chains search, and the stronger of them is the master (Q26)
+
+**In plain words.** One antenna alone finds packets today (Q12), so a packet is lost when that
+antenna fades, although the others hear it. In a receiver of four or more antennas two of them
+now search together, and the packet is taken from the one that hears it better. The drone and
+the dock are to have four (`ROADMAP.md`). Receivers of one or two antennas stay as they are.
+
+This replaces the first text of this amendment (the sum over up to four chains, chain 0 always
+the master), which the founder had tied to two model runs. They were done on 2026-12-22 and
+showed something cheaper and better.
+
+**Evidence** (`docs/gates/rx_front.md`, 2026-12-22, two R0-17 entries; the closed loop with the
+integer data path, four chains, detector B on, 4000 frames a point):
+
+| Frames decoded, 6 Mb/s, TGn D | −2 dB | −1 dB | 0 dB | 2 dB |
+|---|---|---|---|---|
+| chain 0 searches and is the master (Q12) | 0.247 | 0.412 | 0.635 | 0.869 |
+| the sum over four chains, chain 0 the master | 0.306 | 0.505 | 0.724 | 0.928 |
+| **the sum over two, the stronger the master** | **0.345** | **0.561** | **0.774** | **0.962** |
+| the sum over four, the strongest the master | 0.369 | 0.595 | 0.802 | 0.973 |
+| a perfect front (1000 frames) | 0.362 | 0.586 | 0.827 | 0.972 |
+
+- In AWGN nothing changes: the shipped front is within 0.03 of a perfect one there.
+- False events on noise stay within the budget (16 in 8·10⁸ samples for detector A over two
+  chains, 20 allowed), and behind the AGC's gain steps there are no more than with one chain.
+- The choice without the sum gives nothing: the packet has to be seen first.
+- **The gain is for four chains combined, at the lowest rate:** 1.4 dB at 10 % of frames lost. A
+  receiver with only two chains gains 0.2 dB (at 0 dB 0.334 to 0.365, a perfect front 0.368). At
+  24 Mb/s with 1000 octets the sum gains nothing over four chains: the search is not the limit there.
+
+**Decision** (the founder agreed to the direction on 2026-12-22 and approved this text on
+2026-12-23; it is built with the first receiver of four chains).
+1. This holds for receivers of four or more chains; with one or two Q12's front stays. Three and
+   eight chains were not run.
+2. Detector A's C, P₁, P₂ and the rise's two sums are added over chains 0 and 1 before the one
+   comparison, with θ² = 126/2¹⁰ and ρ = 1289/2¹⁰ (1 dB). One chain keeps 185/2¹⁰ and 2 dB.
+3. At an event the master becomes the chain of the two with the more power over the last 64
+   samples. The latch, the rotator, the LTF search and the decision read its samples. It stays
+   while the search has a candidate or a decision is under way. **This changes Q12** (chain 0
+   always the master).
+4. Detector B, the hold and the rail check stay chain 0's (Q25, Q16). The hand-off is unchanged.
+5. Chains beyond the second do not search.
+6. The model is `FixedRxConfig::search_chains` = `master_chains` = 2; the RTL follows it bit for
+   bit (ADR 0003), one chain staying a build parameter.
+
+**Area.** About +0.45 mm² placed for the second searching chain (estimate of 2026-12-20), against
++1.4 mm² for four. Not in it, and not synthesised: a DC blocker for the second chain (0.022 mm² for one), a 64-sample
+power sum for each of the two chains and their compare, the second history and the switches of
+the master. The RTL's probe decides whether the price holds.
+
+**To measure before or with the RTL.** Chains whose gains differ after an AGC step, chains with
+unequal noise, the choice on longer frames and other rates, eight chains, Doppler.
+
+**Not chosen.**
+- The sum over four with chain 0 the master: dearer and worse.
+- Sum and choice over four: 0.2 dB more (at 10 % of frames lost) for about 0.9 mm² more.
+- Chain 0 alone: 1.4 dB worse than the proposal in fading.
+
+**Reversible.** The number of searching chains is a build parameter; 1 is Q12's front. Nothing
+is built before the first receiver of four chains.
 
 ## Open
 
