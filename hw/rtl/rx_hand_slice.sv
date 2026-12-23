@@ -38,6 +38,10 @@ module rx_hand_slice
     input  wire logic signed [P-1:0]      cfo,
     input  wire logic signed [Q-1:0]      c2,
     input  wire logic signed [Q-1:0]      s2,
+    input  wire logic                     v0,
+    input  wire logic                     v1,
+    input  wire logic                     v2,
+    input  wire logic                     v3,
     input  wire logic                     v4,
     input  wire logic [2:0]               wp,
     input  wire logic [2:0]               rp,
@@ -113,15 +117,24 @@ module rx_hand_slice
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Y_BITS)) u_rs_im (.in(p3_im), .out(n_im));
     always_ff @(posedge clk) begin
         // stage 1: the sample; stage 2: with the table's values; stage 3: the product;
-        // stage 4: narrowed
-        y1_re <= y0_re;
-        y1_im <= y0_im;
-        y2_re <= y1_re;
-        y2_im <= y1_im;
-        p3_re <= m_rc - m_is;
-        p3_im <= m_rs + m_ic;
-        z_re  <= n_re;
-        z_im  <= n_im;
+        // stage 4: narrowed. Each moves only with its word, so that the clock gates the
+        // synthesis inserts from these enables (ADR 0004) stop them between words.
+        if (v0) begin
+            y1_re <= y0_re;
+            y1_im <= y0_im;
+        end
+        if (v1) begin
+            y2_re <= y1_re;
+            y2_im <= y1_im;
+        end
+        if (v2) begin
+            p3_re <= m_rc - m_is;
+            p3_im <= m_rs + m_ic;
+        end
+        if (v3) begin
+            z_re <= n_re;
+            z_im <= n_im;
+        end
     end
 
     // ---------------------------------------------------------------- the buffer

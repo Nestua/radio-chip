@@ -79,10 +79,8 @@ module fft64
 
     // The model's j·step: j = rev6(label) mod 2^s, step = 32 >> s.
     function automatic int tw_index(input logic [5:0] lab, input int s);
-        int j;
-        j = 0;
-        for (int b = 0; b < s; b++) j = j | (int'(lab[5-b]) << b);
-        return j * (32 >> s);
+        // rev6 puts label bit 5 − b at bit b; the bits below 2^s are j.
+        return (int'(rev6(lab)) & ((1 << s) - 1)) * (32 >> s);
     endfunction
 
     // v / 2^sh, half to even, saturated to W bits.
@@ -150,13 +148,8 @@ module fft64
     // tw_r[s], tw_i[s]: stage s's twiddle for the token in st[s], registered with it.
     // (Each element is driven by one register, through an assign: one process per element.)
     logic signed [T_BITS-1:0] tw_r[6], tw_i[6];
-    logic signed [T_BITS-1:0] tw0_r, tw0_i;
-    always_ff @(posedge clk) begin
-        tw0_r <= tw_re(tw_index(cnt, 0));
-        tw0_i <= tw_im(tw_index(cnt, 0));
-    end
-    assign tw_r[0] = tw0_r;
-    assign tw_i[0] = tw0_i;
+    assign tw_r[0] = tw_re(0);   // stage 0's is 1 for every label
+    assign tw_i[0] = tw_im(0);
     always_ff @(posedge clk) begin
         if (!rst_n || drop) begin
             cnt       <= '0;
@@ -181,11 +174,15 @@ module fft64
                 end
             end
         end
-        t_in.lab  <= cnt;
-        t_in.cur  <= !flushing;
-        t_in.prev <= prev_real;
-        t_in.re   <= FFT_W_BITS'(tok_re) <<< IN_SHIFT;
-        t_in.im   <= FFT_W_BITS'(tok_im) <<< IN_SHIFT;
+        // The data registers here and below take a new value only with a token, so the clock
+        // gates the synthesis inserts from these enables (ADR 0004) stop an idle pipeline.
+        if (tok_v) begin
+            t_in.lab  <= cnt;
+            t_in.cur  <= !flushing;
+            t_in.prev <= prev_real;
+            t_in.re   <= FFT_W_BITS'(tok_re) <<< IN_SHIFT;
+            t_in.im   <= FFT_W_BITS'(tok_im) <<< IN_SHIFT;
+        end
     end
 
 `ifndef SYNTHESIS
@@ -273,12 +270,14 @@ module fft64
         always_ff @(posedge clk) begin
             if (!rst_n || drop) pv <= 1'b0;
             else                 pv <= st[s].v;
-            plab   <= st[s].lab;
-            plater <= later;
-            pcur   <= st[s].cur;
-            pprev  <= st[s].prev;
-            pre    <= mr;
-            pim    <= mi;
+            if (st[s].v) begin
+                plab   <= st[s].lab;
+                plater <= later;
+                pcur   <= st[s].cur;
+                pprev  <= st[s].prev;
+                pre    <= mr;
+                pim    <= mi;
+            end
         end
 
         // Butterfly register and the delay line (D words, advancing on a token).
@@ -317,17 +316,19 @@ module fft64
         always_ff @(posedge clk) begin
             if (!rst_n || drop) q.v <= 1'b0;
             else                 q.v <= pv;
-            q.lab  <= plab - 6'(D);
-            q.cur  <= pcur;
-            q.prev <= pprev;
-            q.re   <= o_re;
-            q.im   <= o_im;
+            if (pv) begin
+                q.lab  <= plab - 6'(D);
+                q.cur  <= pcur;
+                q.prev <= pprev;
+                q.re   <= o_re;
+                q.im   <= o_im;
+            end
         end
         assign st[s+1] = q;
         if (s < 5) begin : g_next
             // The next stage's twiddle, from the label q takes on the same edge.
             logic signed [T_BITS-1:0] nw_r, nw_i;
-            always_ff @(posedge clk) begin
+            always_ff @(posedge clk) if (pv) begin
                 nw_r <= tw_re(tw_index(plab - 6'(D), s + 1));
                 nw_i <= tw_im(tw_index(plab - 6'(D), s + 1));
             end
