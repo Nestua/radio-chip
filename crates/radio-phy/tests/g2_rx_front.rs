@@ -20,7 +20,7 @@ use radio_phy::rx_front::{acquire, detections, ltf_dc_offset, RxConfig};
 use radio_phy::rx_front_fixed::{
     acquire_fixed, acquisitions_fixed, cordic_angle, correct_fixed, dc_block_fixed,
     detections_fixed, handoff_fixed, ltf_dc_offset_fixed, nco_mix, nco_rotator, remove_dc_fixed,
-    to_adc, FixedRxConfig, RxFrontFixed, ADC_FULL_SCALE, IQ, Y_BITS,
+    to_adc, FixedRxConfig, RxFrontFixed, SampleTrace, ADC_FULL_SCALE, IQ, Y_BITS,
 };
 use radio_phy::rx_ofdm::RxOfdmConfig;
 use radio_phy::rx_ofdm_fixed::{clock_ratio, decode_ppdu_fixed, FixedOfdmConfig, FixedTracking};
@@ -475,7 +475,7 @@ fn fixed_decision_latency_only_delays_the_result() {
 fn the_untraced_front_decides_as_the_traced_one() {
     let mut rng = Rng::new(0x08_7ACE);
     let f = preamble();
-    let (mut acquired, mut opened) = (0usize, 0usize);
+    let (mut acquired, mut opened, mut missing) = (0usize, 0usize, 0usize);
     for case in 0..48 {
         let cfg = RxConfig {
             decision_latency: [0, 40, 130][case % 3],
@@ -499,6 +499,7 @@ fn the_untraced_front_decides_as_the_traced_one() {
             let quiet = awgn(&[(0.0, 0.0); 2000], 0.0, 9000.0, &mut rng);
             adc.extend(to_adc(&quiet, 1.0));
         }
+        let mut mixed = RxFrontFixed::new(cfg.clone(), fx);
         let (mut a, mut b) = (
             RxFrontFixed::new(cfg.clone(), fx),
             RxFrontFixed::new(cfg, fx),
@@ -506,13 +507,25 @@ fn the_untraced_front_decides_as_the_traced_one() {
         for (n, &s) in adc.iter().enumerate() {
             let before = a.searching();
             let got = a.push(s);
-            assert_eq!(got, b.push_traced(s).0, "case {case} sample {n}");
+            let (want, t) = b.push_traced(s);
+            assert_eq!(got, want, "case {case} sample {n}");
+            // Traced in stretches: an energy that is given is the one of the whole trace.
+            if n % 500 < 250 {
+                assert_eq!(mixed.push(s), want, "case {case} sample {n}");
+            } else {
+                let (acq, m) = mixed.push_traced(s);
+                assert_eq!(acq, want, "case {case} sample {n}");
+                let energy = if m.energy.is_none() { None } else { t.energy };
+                assert_eq!(m, SampleTrace { energy, ..t }, "case {case} sample {n}");
+                missing += usize::from(m.energy != t.energy);
+            }
             assert_eq!(a.searching(), b.searching(), "case {case} sample {n}");
             acquired += usize::from(got.is_some());
             opened += usize::from(!before && a.searching());
         }
     }
-    println!("{opened} searches, {acquired} acquisitions");
+    println!("{opened} searches, {acquired} acquisitions, {missing} energies not given");
+    assert!(missing > 0);
     assert!(
         acquired > 200 && opened > 3 * acquired / 2,
         "{opened} {acquired}"

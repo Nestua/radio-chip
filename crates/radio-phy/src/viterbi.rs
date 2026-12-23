@@ -182,7 +182,7 @@ const NARROW_UNREACHABLE: i16 = -16_000;
 /// In 16 bits: a step moves a metric by at most 254. Six steps reach every state, by then a
 /// reachable metric is within ±1524 and one from an unreachable state below −14 476, so the
 /// two never meet. From there the spread is at most 24·127 = 3048, and 64 steps on from a best
-/// metric of 0 all are within ±(3048 + 16 256).
+/// metric of 0 (which never falls) all are between −3048 and 16 256.
 #[derive(Debug, Clone)]
 enum Metrics {
     Narrow { m: [i16; STATES], steps: u32 },
@@ -224,9 +224,10 @@ impl Metrics {
             })));
         }
         match self {
-            // No overflow: a step moves a metric by at most 2^32 and UNREACHABLE is −2^61, so
-            // it takes over 2^29 steps to reach the ends of an i64.
+            // A step moves a metric by at most 2^32 and UNREACHABLE is −2^61: an i64 holds
+            // 2^30 steps of the largest soft values, a PPDU has under 2^16.
             Self::Wide(m) => acs(m, sign, i64::from(sa), i64::from(sb)),
+            // Not reached: the soft values that do not fit have just made it wide.
             Self::Narrow { m, .. } => acs(m, sign, sa as i16, sb as i16),
         }
     }

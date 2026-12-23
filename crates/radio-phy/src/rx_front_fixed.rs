@@ -1081,6 +1081,8 @@ struct LtfSearch {
     pair: Ring<i128>,
     energy: Ring<i128>,
     search: Option<Search>,
+    /// The positions given since the last gap: from the first to before the second.
+    given: (usize, usize),
 }
 
 impl LtfSearch {
@@ -1090,6 +1092,7 @@ impl LtfSearch {
             pair: Ring::new(GI_LEN, 0),
             energy: Ring::new(LTF_SYMBOL_LEN + GI_LEN + 1, 0),
             search: None,
+            given: (0, 0),
         }
     }
 
@@ -1133,10 +1136,15 @@ impl LtfSearch {
         decision_free: bool,
     ) -> (Option<i128>, Option<Accepted>) {
         self.pair.put(i, iabs2(cq));
+        if self.given.1 != i {
+            self.given.0 = i;
+        }
+        self.given.1 = i + 1;
         if self.w == 0 {
             return (None, None);
         }
-        let Some(j) = (i + 1).checked_sub(self.w) else {
+        // An energy is of positions that were all given.
+        let Some(j) = (i + 1).checked_sub(self.w).filter(|&j| j >= self.given.0) else {
             return (None, None);
         };
         let e: i128 = (j..j + self.w).map(|p| self.pair.get(p)).sum();
@@ -1332,7 +1340,8 @@ pub struct SampleTrace {
     pub event: bool,
     /// The search's energy metric completed at this sample: the sum of GI − B squared
     /// correlator outputs from position n + 1 − [`PAIR_LEN`] − (GI − B) on. `None` before
-    /// the first one.
+    /// the first one, and after a sample pushed untraced outside a search (which makes no
+    /// correlator output) until GI − B outputs have been made again.
     pub energy: Option<i128>,
     /// The candidate accepted at this sample, whose decision is applied
     /// `decision_latency` samples later.
@@ -1599,9 +1608,9 @@ impl RxFrontFixed {
     fn search_step(&mut self, n: usize) -> Option<()> {
         let fx = self.fx;
         let i = n.checked_sub(PAIR_LEN - 1)?;
-        // Outside a search nothing reads the correlator (ADR 0008; `ltf_corr.sv`'s `in_en`): a
-        // search's first energy is of positions after the event that opens it, whose windows
-        // end later still. Traced samples have every value.
+        // Outside a search nothing reads the correlator (ADR 0008; `ltf_corr.sv`'s `in_en`):
+        // the first position a search reads is of samples after the event that opened it, so
+        // every output it sums is made while it is open.
         if !self.traced && !self.search.searching() {
             return None;
         }
