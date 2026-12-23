@@ -264,3 +264,16 @@ The rest is 802.11n (HT), which this receiver does not decode:
 - **Open:** a receiver beside 802.11n traffic should stay on such a packet for the length its legacy SIGNAL gives. For the HT profile's receiver, and for channel access before it.
 
 **Not shown:** 54 Mb/s (no such file), weak signals and fading (these are at 33 dB and more), and how many of the frames over the air were missed.
+
+## 2026-12-23 · R1-01 · `rcap stats`: what a block of samples says about the radio
+
+`rcap stats <rate Hz> [shift] < samples` for steps 2 and 5 of `docs/r1-bringup.md` and for R1-03: level without the DC offset, DC offset (whole, first and last tenth), low bits never used,
+samples at the rails of 12 bits, gain and angle between the I and Q branches with the image they make, the spread of the level over windows of 320 samples, and jumps of 6 dB or more.
+
+- **G1** (`crates/radio-tools/tests/g1_stats.rs`, 9 tests, written before the code): blocks built with known figures. The image is measured a second way, by the power a tone leaves at the
+  opposite frequency: within 0.05 dB for four pairs of gain and angle.
+- **What noise alone would show** is printed beside the image, 10·log(2n) dB for n samples. The first version said 4n, from memory; a simulation gave an image of 0.47/n of the signal and corrected it.
+- **Mutants:** 15; 14 refused. Two of those lived at first (the offset left in the covariance, jumps downward missed) and the tests were completed. The one that lives, full scale 2047 for 2048, moves the level by 0.004 dB.
+- **On a real recording** (OpenOFDM's 6 Mb/s one, `shift` 4): −13.0 dBFS, offset (−3, 13) of 32 768, no sample at the rails, 1.7° and 0.1 dB between the branches: an image 36 dB down.
+- **Limits.** The image is right only for a signal whose own I and Q are alike and independent. A short block of the same few symbols is not quite that, so **the 36 dB are not that radio's figure**; measure it on noise or a tone.
+  A jump inside a window can show as two smaller ones. Not run on a board yet.

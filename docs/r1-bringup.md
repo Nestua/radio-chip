@@ -40,7 +40,8 @@ file and output of these steps outside git, in `captures/`.
 
 1. **Each board alone.** `ping 192.168.1.10`, then `tools/sdr/e200.sh 192.168.1.10 info`. Write down firmware and serial. Give board B the address 192.168.1.11
    (the vendor's page "set the iio firmware ip"). *Good:* both answer at the same time.
-2. **Receive only, a 50 Ω load or nothing on the port.** `setup 20000000 5180000000 40`, `record 1000000 noise.ci16`. *To learn:* the noise level, the DC offset, whether samples are 12 bits (shift 0).
+2. **Receive only, a 50 Ω load or nothing on the port.** `setup 20000000 5180000000 40`, `record 1000000 noise.ci16`. Then `rcap stats 20000000 < noise.ci16`.
+   *To learn:* the noise level, the DC offset, whether samples are 12 bits (no bit unused: shift 0; `low bits unused: 4`: shift 4 from here on). Again at gains 0, 20 and 60: level and offset per gain (R1-03).
 3. **What the network carries.** `iio_readdev` of 60 s to `/dev/null` at 20, 15 and 10 Msample/s, timed. *Good:* 60 s take 60 s. Slower means gaps: use blocks, or 10 Msample/s live. The timing alone
    does not prove that nothing is lost; the frame numbers of step 5 do.
 4. **The cable: A's TX, 30 dB pad, B's RX.**
@@ -55,7 +56,7 @@ file and output of these steps outside git, in `captures/`.
 ## What to bring back
 
 - One `record` file per step as `ci16`, with rate, carrier, gain and attenuation written down.
-- With `setup … slow_attack` and `fast_attack`: blocks that begin before a frame, for the AGC's steps (ADR 0007, R0-07e) and the DC offset after a gain change (ADR 0008).
+- With `setup … slow_attack` and `fast_attack`: blocks that begin before a frame, for the AGC's steps (ADR 0007, R0-07e) and the DC offset after a gain change (ADR 0008). `rcap stats` lists the level's jumps.
 - The boards' temperature by hand after ten minutes, and the CFO at the start and then.
 
 ## Sources
