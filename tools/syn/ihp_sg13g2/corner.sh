@@ -4,7 +4,8 @@
 # the macros' (taken from asic-HL1, as rx_all.sh does), and the run's own SPEF, which the
 # flow extracted with its single RC set: only the cells change corner, not the wires. Prints
 # the worst paths between flip-flops (twelve), from an input, to an output, the worst hold
-# path, then "@@ tns .. wns .. hold_wns ..". Minutes, two cores. As run for
+# path, the worst hold path between flip-flops (an input's delay is the constraint's and does not
+# slow down with the clock tree), then "@@ tns .. wns .. hold_wns ..". Minutes, two cores. As run for
 # docs/gates/silicon_probe.md, 2026-12-14. typ reproduces the flow's final report (ec1).
 [ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: corner.sh <run> <typ|slow|fast> [top]" >&2; exit 1; }
 r=$1; c=$2; k=/data/radio-chip/asic-${r}_${3:-rx_all}-keep; m=/data/radio-chip/asic-HL1/macros
@@ -25,6 +26,7 @@ puts "@@ reg2reg"; report_checks -path_delay max -from [all_registers -clock_pin
 puts "@@ in2reg";  report_checks -path_delay max -from $ins -to [all_registers -data_pins] -format full -digits 2
 puts "@@ reg2out"; report_checks -path_delay max -from [all_registers -clock_pins] -to [all_outputs] -format full -digits 2
 puts "@@ hold";    report_checks -path_delay min -format full -digits 2
+puts "@@ hold reg2reg"; report_checks -path_delay min -from [all_registers -clock_pins] -to [all_registers -data_pins] -format full -digits 2
 puts "@@ tns [sta::format_time [sta::total_negative_slack_cmd max] 2] wns [sta::format_time [sta::worst_slack_cmd max] 2] hold_wns [sta::format_time [sta::worst_slack_cmd min] 2]"
 exit
 EOT

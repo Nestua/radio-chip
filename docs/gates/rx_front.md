@@ -8123,8 +8123,8 @@ extracted, 160 MHz, seed 1:
 - Two things changed at once, so the run does not say which of them moved the hold.
 - 4 slew and 3 load violations are left; `fg1`, with the margins, had 0 and 2. They are not looked into.
 - Power is from recorded switching; the netlist gave 0 wrong of 13 779 output values with packets, 9 611
-  each on noise and with the input off. IR drop 3.26 % (the flow's report, whose grid model is in
-  doubt: `silicon_probe.md`, 2026-12-22). 818 antenna cells.
+  each on noise and with the input off. IR drop 3.26 % with the LEF's resistances (`ir_drop.sh`;
+  the flow's own report says 17.1 %, wrong for the reason in `silicon_probe.md`, 2026-12-22). 818 antenna cells.
 - Commands: `corner.sh fg2 typ|fast|slow rx_front`; `MACROS=<the SRAMs' views> switching/power.sh
   <fg2's results> rx_front switching/front_stim.py packets noise off`.
 
@@ -8147,3 +8147,28 @@ netlist, recorded switching, typical corner, 160 MHz (`switching/front_stim.py`,
 - Command: `MACROS=<the SRAMs' views> switching/power.sh <fg2's results> rx_front
   switching/front_stim.py packets noise tone toneidle`. The modes that were there before give the
   same stimulus files byte for byte.
+
+## 2026-12-23 · R0-08d · A hold margin of 0.5 ns works inside the gated front, and costs 1.2 % of area (`fg3`); a "violation" at an input is the constraint's
+
+`fg3_rx_front` is `fg1` with `HOLD_SLACK_MARGIN = 0.5` and nothing else changed. Routed, wires
+extracted, 160 MHz, seed 1. `corner.sh` now also prints the worst hold path between flip-flops:
+
+| Run | Setup typ | Hold typ, all / inside | Hold fast, all / inside | Setup slow | Hold slow, all / inside | DRC | Slew / cap / fanout | Repair buffers | Area | Power, packets / noise / off |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `fg1` | +0.22 | +0.03 / – | +0.04 / – | −3.42 | −0.06 / **−0.06** | 0 | 0 / 2 / 64 | 31 037 | 5.15 mm² | 0.211 / 0.208 / 0.121 W |
+| `fg2` | +0.08 | +0.11 / +0.11 | +0.09 / +0.09 | −3.42 | +0.07 / +0.07 | 0 | 4 / 3 / 72 | 30 467 | 5.15 mm² | 0.207 / 0.205 / 0.119 W |
+| **`fg3`** | +0.17 | +0.23 / +0.37 | +0.25 / +0.25 | −3.51 | **−0.10 / +0.55** | 0 | 0 / 0 / 56 | 34 882 | 5.21 mm² | 0.213 / 0.210 / 0.121 W |
+
+- **Inside the block the margin does its work:** the worst hold path between flip-flops has 0.25 ns
+  or more at every corner, where `fg1` missed by 0.06 at the slow one.
+- **The −0.10 ns is at an input** (`theta[8]` to `u_det.th3[8]`). The constraint gives an input's delay
+  as a fixed 1.25 ns, while the clock reaches the flip-flop at 3.34 ns at the slow corner. In the
+  whole that input comes from a flip-flop on the same slow clock. So a block's hold at an input
+  at the slow corner says nothing about the block; `fg1`'s violation, between `u_latch` and
+  `u_cordic`, was a real one.
+- The margin costs 3 845 repair buffers, 0.063 mm² (1.2 %) and 2 mW against `fg1`.
+- **Which to use:** `fg2` meets hold everywhere by 0.07 ns; the margin buys 0.18 to 0.48 ns more
+  inside the block. One seed each. For the front as a macro the margin is the safer choice.
+- IR drop 3.30 % (`ir_drop.sh`). 673 antenna cells, 6 287 clock buffers, as `fg1`'s tree.
+- Commands: `corner.sh fg3 typ|fast|slow rx_front`, `ir_drop.sh fg3_rx_front`, `switching/power.sh`
+  as in the entry of `fg2`.
