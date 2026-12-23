@@ -4698,3 +4698,35 @@ the build server; blocks `mt4`, `mv3`, `ms4`; the memories by their accesses). A
 - **IR drop** on VDD below the top metals: 0.19 % with the recorded 54 Mb/s activity, 5.18 % with the flow's default one, which is not to be believed (entry on `mg2`).
 
 `co1` (registers held between samples, the search's correlator idle: 1 402 on the free clock) is in the flow.
+
+## 2026-12-23 · R0-08d · Registers held between samples, in silicon (`co1`): 0.28 W in a 54 Mb/s packet, 0.16 W searching
+
+**`co1_rx_all`** has the RTL of the two entries just before `is1`'s: the stages that work one clock a sample hold their registers, and the search's correlator
+stands still outside a search (1 402 flip-flops on the free clock; `is1` 4 055). Seed 1, `HOLD_SLACK_MARGIN` 0.5, the hardened blocks of `is1`. 160 MHz, wires extracted, ns;
+"inside" is between flip-flops, by the 5 000 worst endpoints:
+
+| Run | Final setup | Hold inside: typical | Fast | Slow | Setup fast / slow | Slew / load / fanout | Clock buffers | Area, mm² |
+|---|---|---|---|---|---|---|---|---|
+| `is1` | +0.16 | +0.20 | +0.17 | +0.20 | +1.44 / −3.39 | 8 / 59 / 80 | 8 794 | 13.28 |
+| **`co1`** | **+0.22** | +0.31 | +0.19 | +0.46 | +1.54 / −3.10 | 8 / 45 / 75 | 8 991 | 13.28 |
+
+- **It meets hold inside at the three corners,** the second whole in a row with the margin of 0.5 to do so.
+- **Setup at the slow corner fails by 3.1 ns:** 160 MHz is met at the typical corner only. The slew, load and fanout violations are open too.
+
+**Power, W,** from recorded switching, as in `is1`'s entry (`ctsx/wp7` on the build server). All 235 938 output values checked are right.
+
+| Mode | `co1` without the three blocks | Tracker | Viterbi | Symbol block | **`co1`, sum** | of it flip-flops and clock tree | `is1`, sum | Less |
+|---|---|---|---|---|---|---|---|---|
+| `rate7`, a packet at 54 Mb/s | 0.167 | 0.005 | 0.073 | 0.031 | **0.28** | 0.20 | 0.37 | 25 % |
+| `rate0`, a packet at 6 Mb/s | 0.158 | 0.005 | 0.014 | 0.026 | **0.20** | 0.16 | 0.30 | 32 % |
+| `noise`, both detectors searching | 0.134 | 0.005 | 0.006 | 0.020 | **0.16** | 0.14 | 0.26 | 36 % |
+| `off`, the clock alone | 0.087 | 0.005 | 0.006 | 0.020 | **0.12** | 0.12 | 0.17 | 30 % |
+
+- From `mk7`, no clock gates, to `co1`: 0.85 to 0.28 W in a 54 Mb/s packet, 0.76 to 0.16 W searching.
+- **The clock tree is now the largest part:** 0.11 W of the 0.28, 0.09 W of the 0.16.
+- One packet each, typical silicon at 1.2 V and 25 °C, the receiver's baseband only. The other limits of the `mg1` entry hold here too.
+- **IR drop** on VDD below the top metals: 0.15 % with the recorded 54 Mb/s activity.
+
+**A fault in the measurement's tool, corrected** (`switching/gates.py`). OpenSTA writes one delay for an arc whose rise and fall are equal; the script knew only pairs. It
+refused `co1` for one such arc and had taken such a wire as 0 ps in the earlier runs without saying so. On `is1` the correction changes 19 lines of the
+simulator's list of 2.2 million cells, by a few ps: its power was not measured again.

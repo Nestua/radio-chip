@@ -39,16 +39,17 @@ idx={n:i for i,(_,n,_) in enumerate(insts)}; wire={}; iop={}
 un=lambda s:s.replace("\\","")
 num=lambda s:round(1000*float(s))
 cur=None
+# One delay where SDF could have two is both the rise's and the fall's; OpenSTA writes that when they are equal.
 for l in open(sdf):
-    m=re.search(r"\(INTERCONNECT (\S+) (\S+)/(\S+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)
-    if m: wire[un(m[2]),un(m[3])]=(num(m[5]),num(m[7])); continue
-    m=re.search(r"\(INTERCONNECT (\S+) ([^/\s]+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)   # to a port of the design
-    if m: wire["",un(m[2])]=(num(m[4]),num(m[6])); continue
+    m=re.search(r"\(INTERCONNECT (\S+) (\S+)/(\S+) \((\S*?)::(\S*?)\)(?: \((\S*?)::(\S*?)\))?",l)
+    if m: wire[un(m[2]),un(m[3])]=(num(m[5]),num(m[7] or m[5])); continue
+    m=re.search(r"\(INTERCONNECT (\S+) ([^/\s]+) \((\S*?)::(\S*?)\)(?: \((\S*?)::(\S*?)\))?",l)   # to a port of the design
+    if m: wire["",un(m[2])]=(num(m[4]),num(m[6] or m[4])); continue
     m=re.search(r"\(INSTANCE (\S+)\)",l)
     if m: cur=un(m[1]); continue
-    m=re.search(r"\(IOPATH (\S+) (\S+) \((\S+?)::(\S+?)\) \((\S+?)::(\S+?)\)\)",l)
+    m=re.search(r"\(IOPATH (\S+) (\S+) \((\S+?)::(\S+?)\)(?: \((\S+?)::(\S+?)\))?\)",l)
     if m:
-        k=(cur,un(m[1]),un(m[2])); d=(num(m[4]),num(m[6])); o=iop.get(k,(0,0)); iop[k]=(max(d[0],o[0]),max(d[1],o[1]))
+        k=(cur,un(m[1]),un(m[2])); d=(num(m[4]),num(m[6] or m[4])); o=iop.get(k,(0,0)); iop[k]=(max(d[0],o[0]),max(d[1],o[1]))
 miss=0
 with open(out,"w") as f:
     L=[]
