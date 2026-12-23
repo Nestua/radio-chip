@@ -4247,7 +4247,7 @@ too low by those blocks' current: neither compares with `tq1` and `tq2`.
 
 ## 2026-12-22 · R0-08d · Clock gates in the whole receiver
 
-*`mg1_rx_all`'s final is in the entry of 2026-12-23 below; `mg2_rx_all` (seed 2) is in the flow.* What the gates do and what they
+*`mg1_rx_all`'s final is in the entry of 2026-12-23 below; `mg2_rx_all`'s (seed 2) in the one after.* What the gates do and what they
 save in the front and in the Viterbi decoder: `rx_front.md` and `viterbi.md` of this date. It is a trial in the
 probe; how the chip gates its clock was open (Q33; decided since, ADR 0004's amendment). `clock_gate/synth.sh`,
 groups of at least 8 flip-flops, no RTL change, `mk7`'s set-up (above):
@@ -4453,7 +4453,8 @@ hardened blocks' pins in both:
 - The default activity is too high (2.6 times the recorded one in the front), and the gates save
   most where little moves, so 0.869 against 0.668 W is not the saving. The whole's power from
   recorded switching is not measured.
-- The IR drop (`ir_drop.sh`) is twice `mk7`'s at less power. Not looked into.
+- The IR drop (`ir_drop.sh`) is twice `mk7`'s at less power: the default activity's doing, see the entry
+  on `mg2` of the same day.
 - Commands: `probe_run.sh paths mg1_rx_all final`, `corner.sh mg1 typ|fast|slow`, `ir_drop.sh mg1_rx_all`.
   The endpoints were counted with `corner.sh`'s set-up and `find_timing_paths -path_delay min`.
 
@@ -4548,3 +4549,41 @@ depends only on label bits that stay the same from the first half of a group, wh
 *Not measured yet:* the power and the timing of a layout. The latest enable is `dc_estimate`'s, from the hand-off's
 `est_start` (an 8-bit compare): the first clock gate to look at. Left on the free clock, among others:
 the detectors 974, the search's correlator `ltf_corr` 923 (all of these work in every sample), the channel 411, the two oscillators 334, the front's CORDIC 138; the rest is control.
+
+## 2026-12-23 · R0-08d · A second seed of the gated whole meets hold at three corners (`mg2`); the symbol block with clock gates; the IR drop was the default activity's
+
+**`mg2_rx_all`** is `mg1` with placement seed 2 (the RTL before the idle pipelines). 160 MHz, wires extracted, ns; the
+corners leave out the paths at the hardened blocks' pins:
+
+| Run | Placement | Clock tree | Global route | **Final** | Hold typ | Fast, setup / hold inside | Slow, setup / hold inside |
+|---|---|---|---|---|---|---|---|
+| `mg1` | −0.50 | −1.05 | +0.12 | +0.15 | 0.00 | +1.50 / +0.02 | −3.27 / −0.08 |
+| **`mg2`** | −0.51 | −1.07 | +0.02 | **+0.07** | +0.15 | +1.34 / +0.08 | −3.35 / **+0.25** |
+
+- **It meets hold at the three corners,** the fifth condition of ADR 0004, with the same `HOLD_SLACK_MARGIN` of 0.3 that
+  failed in `mg1`: none of the 5 000 worst endpoints between flip-flops fails. One seed of two, so 0.3 is not
+  enough to rely on; `mg3` (seed 1, 0.5) is in the flow. Setup at the slow corner fails, as in every run of the whole.
+- Slew / load / fanout violations 9 / 42 / 88, 8 626 clock buffers, 13.19 mm². The worst path is the input `in_im` into the DC
+  blocker, the next one inside is the CORDIC's (+0.19).
+
+**`ms4_rx_symbol_n`,** the symbol block alone with clock gates and a hold margin of 0.5: setup +0.22 ns (typical), hold between
+flip-flops +0.44 typical, +0.29 fast, +0.69 slow, 0.802 mm². It takes `ms3`'s place in the next whole.
+
+**The IR drop of the gated wholes** (`ir_drop.sh`: `mk7` 2.17 %, `mg1` 4.62, `mg2` 3.74) is not the grid's. With the voltage
+of every cell written, `mg1`'s cells above 4 % all lie in one row at one adder of detector A
+(`u_front.u_det.u_a_re1`). Power of that adder's 412 cells, by the activity given to `report_power`:
+
+| Activity | The adder | The whole, without the hardened blocks' inside | Worst drop on VDD |
+|---|---|---|---|
+| `mg1`, default | 54.5 mW | 0.668 W | 4.62 % |
+| `mg1`, recorded, 54 Mb/s packet | 0.35 mW | 0.308 W | **0.19 %** |
+| `mg1`, recorded, noise | not read | 0.279 W | 0.19 % |
+| `mk7`, default | 7.7 mW | 0.869 W | 2.17 % |
+| `mk7`, recorded, 54 Mb/s packet | not read | 0.640 W | 0.19 % |
+
+- The default activity is propagated through the logic by estimate; in this adder it is 155 times the recorded one, and
+  in `mk7`'s copy of it seven times less than in `mg1`'s. So drops from the default activity do not compare two layouts, and the
+  earlier ones in this journal are not measurements of the grid.
+- *Not in 0.19 %:* the current of the hardened blocks' inside, most of the SRAMs' (OpenSTA under-reports them, see the entry on the
+  whole's power), the package, and any dynamic drop. It is a static average at the typical corner.
+- `ir_drop.sh` takes the recorded activity now: `SAIF=<power.sh's rate7.saif> ir_drop.sh mg1_rx_all`.

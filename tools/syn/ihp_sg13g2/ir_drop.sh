@@ -3,6 +3,8 @@
 # (asic-<run>-keep) with the tech LEF's resistances. With `platform`, ORFS's own values, which is
 # the figure in the flow's 6_report.log. The platform's setRC.tcl gives Metal1 ten times the
 # LEF's sheet resistance and the vias a tenth, so that figure is not the grid's.
+# SAIF=<file> takes the activity from a recorded simulation (switching/power.sh leaves <mode>.saif):
+# the default activity puts milliwatts into single adders that hardly move (2026-12-23).
 # 6 to 15 minutes, 2 cores. docs/gates/silicon_probe.md, 2026-12-22.
 set -euo pipefail
 [ $# -ge 1 ] || { echo "usage: ir_drop.sh <run> [platform]" >&2; exit 1; }
@@ -12,6 +14,8 @@ odb=$(find "$k" -name 6_final.odb | head -1)
 [ -d "$m" ] || { echo "no macro libraries in $m" >&2; exit 1; }
 [ -s "$(dirname "$odb")/6_final.spef" ] || { echo "no spef beside $odb" >&2; exit 1; }
 t=$(mktemp -d /tmp/ir_XXXXXX); trap 'rm -r "$t"' EXIT
+saif=${SAIF:-}
+if [ -n "$saif" ]; then [ -s "$saif" ] || { echo "no activity file $saif" >&2; exit 1; }; cp "$saif" "$t/a.saif"; fi
 cat > "$t/ir.tcl" <<'T'
 read_liberty /P/lib/sg13g2_stdcell_typ_1p20V_25C.lib
 foreach l [glob -nocomplain /M/*typ*.lib] { read_liberty $l }
@@ -28,6 +32,7 @@ if {$::env(LEF)} {
     }
 }
 foreach l {Metal1 Via1 TopVia1} { puts "used $l [[$tech findLayer $l] getResistance]" }
+if {[file exists /t/a.saif]} { read_saif -scope dut /t/a.saif; puts "used recorded activity" }
 set_pdnsim_net_voltage -net VDD -voltage 1.2
 analyze_power_grid -net VDD
 exit
