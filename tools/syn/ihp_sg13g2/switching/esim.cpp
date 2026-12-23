@@ -10,7 +10,8 @@
 // (the front's set_input_delay; much later and its first flip-flops miss them), and the outputs'
 // expected ones just before the next edge (- for any). A wrong output, or no
 // expected 1 at all unless the file says "quiet", is exit code 1. "latency <ps>": the inputs come,
-// and the outputs are read, that much later against the clock's pin (a deep clock tree).
+// and the outputs are read, that much later against the clock's pin (a deep clock tree); the counts printed as unsettled and
+// settled then mean nothing.
 // A cell named <block>|<cell> (join.py) goes to <out.saif>.<block>, one of join| to no file.
 // <out.saif>.cnt: cell, toggles between settled values (what a zero-delay simulation sees), all.
 #include <cstdio>

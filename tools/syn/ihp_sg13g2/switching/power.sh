@@ -68,5 +68,7 @@ for n in ${names[@]+"${names[@]}"}; do logs+=("$n.power.log"); power "$n: " "$n.
 for k in "${p[@]}"; do wait "$k" || exit 1; done
 grep -E "^==|^saif|^unannotated|^Group|^Sequential|^Combinational|^Clock|^Macro|^Total" -h "${logs[@]}"
 # A netlist whose names do not match gets its activity from assumptions, not from the simulation.
-for f in "${logs[@]}"; do awk -v want=$# '/^saif/ {s = $2; ++n} /^unannotated/ && $2 > s / 1000 {bad = 1} END {exit bad || n != want}' "$f" ||
+# The design's own ports are the pins it may leave.
+for f in "${logs[@]}"; do g=${f%power.log}txt; [ "$f" != power.log ] || g=gates.txt
+  awk -v want=$# -v ports="$(grep -c '^P ' "$g")" '/^saif/ {++n} /^unannotated/ && $2 > ports {bad = 1} END {exit bad || n != want}' "$f" ||
   { echo "power.sh: pins without a recorded activity in $f" >&2; exit 1; }; done
