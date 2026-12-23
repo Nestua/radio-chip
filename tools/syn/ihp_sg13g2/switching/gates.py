@@ -1,10 +1,12 @@
-# gates.py <netlist.v> <delays.sdf> <top> <gates.txt>   a routed netlist whose cells are modules
+# gates.py <netlist.v> <delays.sdf> <top> <gates.txt> [<module>,...]   a routed netlist whose cells are modules
 # (power.sh writes it) and OpenSTA's SDF as one flat list for esim.cpp: each cell with its truth
 # table, taken from its Liberty function, and the longest delay of each arc and wire in ps. The
 # foundry's two-port SRAMs (RM_IHPSG13_2P_*) become M lines; esim.cpp knows what they do.
+# The modules named last are hardened blocks inside it: their instances become B lines, their pins
+# with the wires' delays, for join.py.
 # docs/gates/viterbi.md, 2026-12-22.
 import re,sys
-v,sdf,top,out=sys.argv[1:5]; src=open(v).read()
+v,sdf,top,out=sys.argv[1:5]; hard=[x for x in "".join(sys.argv[5:6]).split(",") if x]; src=open(v).read()
 mods={}
 for m in re.finditer(r"^module (\S+?)\s*\((.*?)\);(.*?)^endmodule",src,re.S|re.M): mods[m[1]]=(m[2],m[3])
 cell={"sg13g2_lgcp_1":("C",["CLK","GATE"],["GCLK"],None)}   # clock gate: no function in Yosys's output
@@ -29,7 +31,7 @@ def net(x): return nets.setdefault(x.strip(),len(nets))
 net("1'h0"); net("1'h1")
 body=mods[top][1]; insts=[]; alias={}
 for a,b in re.findall(r"^  assign (.*?) = (.*?);",body,re.M): alias[a.strip()]=b.strip()
-for m in re.finditer(r"^  ((?:sg13g2|RM_IHPSG13_2P)_\w+) (\\\S+|\w+)\s*\((.*?)\n?  \);",body,re.S|re.M):
+for m in re.finditer(r"^  ((?:sg13g2|RM_IHPSG13_2P)_\w+"+"".join("|"+h for h in hard)+r") (\\\S+|\w+)\s*\((.*?)\n?  \);",body,re.S|re.M):
     con=dict((p,x.strip()) for p,x in re.findall(r"\.(\w+)\((.*?)\)(?:,|\s*$)",m[3].strip(),re.S))
     insts.append((m[1],m[2].lstrip("\\"),con))
 r=lambda x: alias.get(x,x)
@@ -40,6 +42,8 @@ cur=None
 for l in open(sdf):
     m=re.search(r"\(INTERCONNECT (\S+) (\S+)/(\S+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)
     if m: wire[un(m[2]),un(m[3])]=(num(m[5]),num(m[7])); continue
+    m=re.search(r"\(INTERCONNECT (\S+) ([^/\s]+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)   # to a port of the design
+    if m: wire["",un(m[2])]=(num(m[4]),num(m[6])); continue
     m=re.search(r"\(INSTANCE (\S+)\)",l)
     if m: cur=un(m[1]); continue
     m=re.search(r"\(IOPATH (\S+) (\S+) \((\S+?)::(\S+?)\) \((\S+?)::(\S+?)\)\)",l)
@@ -49,12 +53,15 @@ miss=0
 with open(out,"w") as f:
     L=[]
     for c,n,con in insts:
-        if c.startswith("RM_"):
+        if c.startswith("RM_") or c in hard:
             pins=[]
             for p,x in con.items():
                 if x.startswith("{"):
                     b=[y.strip() for y in x.strip("{} ").split(",")]; pins+=[(f"{p}[{len(b)-1-i}]",y) for i,y in enumerate(b)]
                 else: pins.append((p,x))
+            if c in hard:
+                pins=[(p,x) for p,x in pins if x]
+                L.append(f"B {n} {c} {len(pins)}"+"".join(" %s %d %d %d"%((p,net(r(x)))+wire.get((n,p),(0,0))) for p,x in pins)); continue
             mi=[x for x in pins if "DOUT" not in x[0]]; mo=[x for x in pins if "DOUT" in x[0]]
             s=f"M {n} {len(mi)}"
             for p,x in mi: w=wire.get((n,p),(0,0)); s+=f" {p} {net(r(x))} {w[0]} {w[1]}"
@@ -77,7 +84,7 @@ with open(out,"w") as f:
     ports=[]
     for way,rng,name in re.findall(r"^  (input|output) (\[\d+:0\] )?(\w+);",body,re.M):
         ports+=[(way,name)] if not rng else [(way,f"{name}[{i}]") for i in range(int(rng[1:-4])+1)]
-    for way,name in ports: f.write(f"P {way} {name} {net(r(name))}\n")
+    for way,name in ports: f.write(f"P {way} {name} {net(r(name))} %d %d\n"%wire.get(("",name),(0,0)))
     f.write(f"N {len(nets)}\n"+"\n".join(L)+"\n")
 if miss: sys.exit(f"{miss} arcs without a delay")
 print(len(insts),"cells",len(nets),"nets")
