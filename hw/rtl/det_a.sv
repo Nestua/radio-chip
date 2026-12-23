@@ -198,22 +198,26 @@ module det_a
         (.a({PR_W'(m_or_or), PR_W'(m_oi_oi)}), .b('0), .y(so1_n));
     sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_sq1
         (.a({PR_W'(m_qr_qr), PR_W'(m_qi_qi)}), .b('0), .y(sq1_n));
+    // A sample every 8 clocks at the fewest: each stage's data are taken with its valid only,
+    // so that the synthesis can stop their clock in the other seven (ADR 0004).
     always_ff @(posedge clk) begin
-        a_re1 <= signed'(a_re1_n);
-        a_im1 <= signed'(a_im1_n);
-        s_re1 <= signed'(s_re1_n);
-        s_im1 <= signed'(s_im1_n);
-        ak1   <= ak1_n;
-        an1   <= an1_n;
-        so1   <= so1_n;
-        sq1   <= sq1_n;
-        add1  <= int'(n) >= LAG;
-        sub1  <= int'(n) >= DEPTH;
-        full1 <= int'(n) >= DEPTH - 1;
-        i1     <= ni;
-        g80_1  <= int'(nr) >= RISE_SHORT + RISE_GAP;
-        g144_1 <= int'(nr) >= SPAN - RISE_SHORT;
-        en1    <= search_en;
+        if (in_valid) begin
+            a_re1 <= signed'(a_re1_n);
+            a_im1 <= signed'(a_im1_n);
+            s_re1 <= signed'(s_re1_n);
+            s_im1 <= signed'(s_im1_n);
+            ak1   <= ak1_n;
+            an1   <= an1_n;
+            so1   <= so1_n;
+            sq1   <= sq1_n;
+            add1  <= int'(n) >= LAG;
+            sub1  <= int'(n) >= DEPTH;
+            full1 <= int'(n) >= DEPTH - 1;
+            i1     <= ni;
+            g80_1  <= int'(nr) >= RISE_SHORT + RISE_GAP;
+            g144_1 <= int'(nr) >= SPAN - RISE_SHORT;
+            en1    <= search_en;
+        end
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
     end
@@ -246,8 +250,10 @@ module det_a
             p1   <= p1_n;
             p2   <= p2_n;
         end
-        full2 <= full1;
-        en2   <= en1;
+        if (v1) begin
+            full2 <= full1;
+            en2   <= en1;
+        end
         if (!rst_n) v2 <= 1'b0;
         else        v2 <= v1;
     end
@@ -262,9 +268,11 @@ module det_a
     always_ff @(posedge clk) begin
         if (!rst_n)  s_sum <= '0;
         else if (v1) s_sum <= s_sum_n;
-        i2     <= i1;
-        g80_2  <= g80_1;
-        g144_2 <= g144_1;
+        if (v1) begin
+            i2     <= i1;
+            g80_2  <= g80_1;
+            g144_2 <= g144_1;
+        end
     end
     // S(n) written while sample n is in stage 2; S(n−80) and S(n−144) read while it is in
     // stage 1, out in stage 2 (never the address written in that cycle: 80, 144 ≠ 1 mod 256).
@@ -326,18 +334,20 @@ module det_a
     logic                   unused_hl;             // hi·lo's upper sign bit, a copy
     assign unused_hl = &{1'b0, hl_re[C_W], hl_im[C_W]};
     always_ff @(posedge clk) begin
-        sqd_re3 <= {unsigned'(hh_re), ll_re};
-        sqd_im3 <= {unsigned'(hh_im), ll_im};
-        sqx_re3 <= {!hl_re[C_W-1], hl_re[C_W-2:0]};
-        sqx_im3 <= {!hl_im[C_W-1], hl_im[C_W-2:0]};
-        ppl3    <= ppl;
-        pph3    <= pph;
-        ok3  <= full2 && p1 != '0 && p2 != '0;
-        en3  <= en2;
-        th3  <= theta;
-        s3     <= s_sum;
-        l80_3  <= g80_2  ? s80  : '0;
-        l144_3 <= g144_2 ? s144 : '0;
+        if (v2) begin
+            sqd_re3 <= {unsigned'(hh_re), ll_re};
+            sqd_im3 <= {unsigned'(hh_im), ll_im};
+            sqx_re3 <= {!hl_re[C_W-1], hl_re[C_W-2:0]};
+            sqx_im3 <= {!hl_im[C_W-1], hl_im[C_W-2:0]};
+            ppl3    <= ppl;
+            pph3    <= pph;
+            ok3  <= full2 && p1 != '0 && p2 != '0;
+            en3  <= en2;
+            th3  <= theta;
+            s3     <= s_sum;
+            l80_3  <= g80_2  ? s80  : '0;
+            l144_3 <= g144_2 ? s144 : '0;
+        end
         if (!rst_n) v3 <= 1'b0;
         else        v3 <= v2;
     end

@@ -122,14 +122,18 @@ module det_b
 
     logic [HW-1:0]   lo_re1, hi_re1, lo_im1, hi_im1;
     logic            mok1, full1, en1, v1;
+    // A sample every 8 clocks at the fewest: each stage's data are taken with its valid only,
+    // so that the synthesis can stop their clock in the other seven (ADR 0004).
     always_ff @(posedge clk) begin
-        lo_re1 <= lo_re_n;
-        hi_re1 <= hi_re_n;
-        lo_im1 <= lo_im_n;
-        hi_im1 <= hi_im_n;
-        mok1   <= int'(n) >= LAG - 1;                 // m exists from sample 15
-        full1  <= int'(n) >= WIN - 1;                 // a full window
-        en1    <= search_en;
+        if (in_valid) begin
+            lo_re1 <= lo_re_n;
+            hi_re1 <= hi_re_n;
+            lo_im1 <= lo_im_n;
+            hi_im1 <= hi_im_n;
+            mok1   <= int'(n) >= LAG - 1;                 // m exists from sample 15
+            full1  <= int'(n) >= WIN - 1;                 // a full window
+            en1    <= search_en;
+        end
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
     end
@@ -142,10 +146,12 @@ module det_b
         (.a({M_W'(signed'(lo_im1)), M_W'(signed'(hi_im1))}), .b('0), .y(m_im_n));
     logic full2, en2, v2;
     always_ff @(posedge clk) begin
-        m_re <= mok1 ? signed'(m_re_n) : '0;
-        m_im <= mok1 ? signed'(m_im_n) : '0;
-        full2 <= full1;
-        en2   <= en1;
+        if (v1) begin
+            m_re <= mok1 ? signed'(m_re_n) : '0;
+            m_im <= mok1 ? signed'(m_im_n) : '0;
+            full2 <= full1;
+            en2   <= en1;
+        end
         if (!rst_n) v2 <= 1'b0;
         else        v2 <= v1;
     end
@@ -160,13 +166,15 @@ module det_b
     logic [E_W-1:0]  e3;
     logic            nz3, full3, en3, v3;
     always_ff @(posedge clk) begin
-        sq_re3 <= SQ_W'(sq_re_n);
-        sq_im3 <= SQ_W'(sq_im_n);
-        ke3    <= K_W'(s_sum) * K_W'(B_TAP_ENERGY);      // a product by a constant (ADR 0011)
-        e3     <= s_sum;
-        nz3    <= s_sum != '0;
-        full3  <= full2;
-        en3    <= en2;
+        if (v2) begin
+            sq_re3 <= SQ_W'(sq_re_n);
+            sq_im3 <= SQ_W'(sq_im_n);
+            ke3    <= K_W'(s_sum) * K_W'(B_TAP_ENERGY);      // a product by a constant (ADR 0011)
+            e3     <= s_sum;
+            nz3    <= s_sum != '0;
+            full3  <= full2;
+            en3    <= en2;
+        end
         if (!rst_n) v3 <= 1'b0;
         else        v3 <= v2;
     end
@@ -189,13 +197,13 @@ module det_b
         if (v3) begin
             dl[0] <= m2_n;
             for (int i = 1; i < DL; i++) dl[i] <= dl[i-1];
+            num <= full3 ? num_n : '0;
+            e   <= e3;
+            ke4 <= ke3;
+            ok4 <= full3 && nz3;
+            en4 <= en3;
+            th4 <= theta_b;
         end
-        num <= full3 ? num_n : '0;
-        e   <= e3;
-        ke4 <= ke3;
-        ok4 <= full3 && nz3;
-        en4 <= en3;
-        th4 <= theta_b;
         if (!rst_n) v4 <= 1'b0;
         else        v4 <= v3;
     end
