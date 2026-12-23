@@ -62,10 +62,15 @@ module cordic_arb
             av <= a_req;
             bv <= b_req && !a_req;
         end
-        ar <= a_re;
-        ai <= a_im;
-        br <= b_re;
-        bi <= b_im;
+        // Taken with the request only, so that the synthesis can stop their clock (ADR 0004).
+        if (a_req) begin
+            ar <= a_re;
+            ai <= a_im;
+        end
+        if (b_req) begin
+            br <= b_re;
+            bi <= b_im;
+        end
     end
 
     // ---- a unit each

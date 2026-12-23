@@ -3,7 +3,8 @@
 // three half-width products with an offset, P1·P2 gated by each bit of the register theta
 // (Q18), summed in lib/sumge_alone.sv), against exact
 // 128-bit arithmetic. The registers of stage 2 (c_re, c_im, p1, p2) are written from here and
-// the comparison's output read two clocks on, with no sample going in.
+// the comparison's output read two clocks on, with no sample going in: stage 2's valid is
+// written with them.
 // Why it exists: det's vectors come through a 12-bit ADC and keep |C| under 2^29, so the upper
 // bits of each half and the equality are in no vector; three mutants of the recombination
 // passed every other gate (docs/gates/rx_front.md, 2026-11-30, the review).
@@ -70,6 +71,7 @@ void check(int32_t cr, int32_t ci, uint32_t p1, uint32_t p2) {
     r->det_a__DOT__c_im = static_cast<uint32_t>(ci);
     r->det_a__DOT__p1 = p1;
     r->det_a__DOT__p2 = p2;
+    r->det_a__DOT__v2 = 1;  // stage 3 takes stage 2's registers with their valid only
     dut->theta = static_cast<uint32_t>(theta);
     tick();
     tick();

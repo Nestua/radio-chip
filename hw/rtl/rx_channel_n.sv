@@ -133,6 +133,7 @@ module rx_channel_n
 
     // stage 1 registers (the tags; each slice keeps its own data)
     logic                      s1_v, s1_p1;
+    logic                      s2_v, s3_v;           // stages 2 and 3: their data are the slices'
     logic [5:0]                s1_k;
 
     wire                  st_we    = t1_wr || (s1_v && s1_p1);
@@ -145,15 +146,16 @@ module rx_channel_n
     for (genvar c = 0; c < NCH; c++) begin : g_slice
         rx_chan_slice u_slice (
             .clk, .neg, .bin_re(bin_re[c]), .bin_im(bin_im[c]), .t1_wr, .t2_in,
+            .s0_v(t2_in || p2_issue), .s1_v, .s2_v, .s3_v,
             .st_we, .st_waddr, .st_rd, .st_raddr,
             .hs_re(hs_rdata_re[c]), .hs_im(hs_rdata_im[c]), .full(full[c])
         );
     end
 
     // ---- stages 2 to 5 (the tags) -----------------------------------------------------------
-    logic                      s2_v, s2_p1;
+    logic                      s2_p1;
     logic [5:0]                s2_k;
-    logic                      s3_v, s3_p1;
+    logic                      s3_p1;
     logic [5:0]                s3_k;
     logic                      s4_v, s4_p1;
     logic [5:0]                s4_k;
@@ -294,12 +296,16 @@ module rx_channel_n
     wire [44:0] mph_w, mpl_w;
     mul_alone #(.AW(37), .BW(8)) u_mul_h (.a(mqa), .b(mqb[15:8]), .y(mph_w));
     mul_alone #(.AW(37), .BW(8)) u_mul_l (.a(mqa), .b(mqb[7:0]),  .y(mpl_w));
+    // Its registers move only while the constants are made (every product is issued and read
+    // between QUOT's first clock and cr), so that the synthesis can stop their clock.
     always_ff @(posedge clk) begin
-        mqa <= ma;
-        mqb <= mb;
-        mph <= mph_w;
-        mpl <= mpl_w;
-        mp  <= {mph, 8'b0} + 53'(mpl);
+        if (state == QUOT && !cr) begin
+            mqa <= ma;
+            mqb <= mb;
+            mph <= mph_w;
+            mpl <= mpl_w;
+            mp  <= {mph, 8'b0} + 53'(mpl);
+        end
     end
 
     wire [XW-1:0] x5 = {sps, 2'b00} + XW'(sps);      // 5·(spread >> s)

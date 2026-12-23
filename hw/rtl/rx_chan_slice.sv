@@ -21,6 +21,10 @@ module rx_chan_slice
     input  wire signed [W_BITS-1:0]     bin_im,
     input  wire                         t1_wr,    // T1's bin written this edge
     input  wire                         t2_in,    // T2's bin read this edge
+    input  wire                         s0_v,     // a word is read this edge (either pass)
+    input  wire                         s1_v,     // the controller's valids of the stages after
+    input  wire                         s2_v,
+    input  wire                         s3_v,
     input  wire                         st_we,
     input  wire        [5:0]            st_waddr,
     input  wire                         st_rd,
@@ -63,15 +67,24 @@ module rx_chan_slice
     assign sq_unused = &{1'b0, sq_re_w[2*HS_BITS-1:FULL_BITS], sq_im_w[2*HS_BITS-1:FULL_BITS]};
     logic [FULL_BITS-1:0] s3_pr, s3_pi;
 
-    // Data only: the controller's tags say which of these words mean anything.
+    // Data only, each stage's taken with its tag's valid (s0_v to s3_v, the controller's), so
+    // that the synthesis can stop their clock (ADR 0004).
     always_ff @(posedge clk) begin
-        s1_add_re <= t2_in ? lx_re : '0;
-        s1_add_im <= t2_in ? lx_im : '0;
-        s2_re <= hs1_re;
-        s2_im <= hs1_im;
-        s3_pr <= FULL_BITS'(sq_re_w);   // ≤ 2^32 (G0)
-        s3_pi <= FULL_BITS'(sq_im_w);
-        full  <= s3_pr + s3_pi;
+        if (s0_v) begin
+            s1_add_re <= t2_in ? lx_re : '0;
+            s1_add_im <= t2_in ? lx_im : '0;
+        end
+        if (s1_v) begin
+            s2_re <= hs1_re;
+            s2_im <= hs1_im;
+        end
+        if (s2_v) begin
+            s3_pr <= FULL_BITS'(sq_re_w);   // ≤ 2^32 (G0)
+            s3_pi <= FULL_BITS'(sq_im_w);
+        end
+        if (s3_v) begin
+            full  <= s3_pr + s3_pi;
+        end
     end
 endmodule
 
