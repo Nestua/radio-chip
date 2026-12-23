@@ -72,6 +72,7 @@ int main(int c, char** v) {
     ifstream st(v[2]); ll warm = -1, cyc = 0, late = 0, seen = 0, ones = 0, bad = 0; ll lat = 0; bool quiet = false; vector<int> in, out; const int CLK = net("clk");
     while (out.empty() && getline(st, line)) { istringstream s(line); s >> w; if (w == "warm") s >> warm; else if (w == "quiet") quiet = true; else if (w == "latency") s >> lat;
         else if (w == "in") while (s >> w) in.push_back(net(w)); else if (w == "out") while (s >> w) out.push_back(net(w)); }
+    if (lat < 0 || lat + IN >= T) { cerr << "the latency and the input delay must fit in a period\n"; return 2; }
     vector<string> want; auto check = [&](ll c) { for (size_t i = 0; i < want.size(); ++i) { const string& e = want[i]; if (e == "-") continue; ++seen; ones += e == "1"; if ((e == "1") != (bool)val[out[i]] && ++bad < 9) cerr << "cycle " << c << ": output " << i << " is " << (int)val[out[i]] << "\n"; } };
     while (getline(st, line)) { istringstream s(line); ll base = cyc * T; if (lat) { run(base + lat); check(cyc - 1); } run(base + lat + IN);
         for (int n : in) { int x; if (!(s >> x)) { cerr << "short stimulus line\n"; return 2; } setnet(n, x); }
@@ -82,6 +83,7 @@ int main(int c, char** v) {
         if (!lat) check(cyc);
         if (cyc == warm) { t0 = now; for (int n = 0; n < N; ++n) since[n] = now; }
         setnet(CLK, 1); ++cyc; }
+    if (lat) { run(cyc * T + lat); check(cyc - 1); }
     if (t0 < 0 || now == t0) { cerr << "nothing after the warm-up\n"; return 2; }
     ll dur = now - t0; for (int n = 0; n < N; ++n) if (val[n]) t1[n] += now - since[n];
     map<string, ofstream> fs; auto file = [&](const string& b) -> ofstream& { auto [i, fresh] = fs.try_emplace(b); if (fresh) { i->second.open(string(v[3]) + (b.empty() ? "" : "." + b)); i->second << "(SAIFILE\n(SAIFVERSION \"2.0\")\n(DIRECTION \"backward\")\n(DIVIDER / )\n(TIMESCALE 1ps)\n(DURATION " << dur << ")\n(INSTANCE dut\n"; } return i->second; };

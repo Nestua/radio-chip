@@ -2,7 +2,7 @@
 # gates.py's lists of a routed design and of the hardened blocks inside it, each with its own
 # delays. <block> is the module's name (one instance each). The block's cells are named <block>|<cell>;
 # between a pin of the whole and the block's own net stands a cell join|..., without delay but for the
-# wire's to an input. The block's pins are recorded in the whole's activity too (an L line). docs/gates/silicon_probe.md, 2026-12-23.
+# wire's to it. The block's pins are recorded in the whole's activity too (an L line). docs/gates/silicon_probe.md, 2026-12-23.
 import sys
 top,out=sys.argv[1:3]; blocks=dict(a.split("=") for a in sys.argv[3:])
 P,L,B,N=[],[],{},0
@@ -22,7 +22,7 @@ for b,path in blocks.items():
         if k=="P":
             pin=left.pop(f[2],None); inner=mv(f[3])
             if pin is None: assert f[1]=="output",f"{b}: input {f[2]} is not connected"; continue
-            joined+=1; a,y,w=(pin[0],inner,pin[1:]) if f[1]=="input" else (inner,pin[0],(0,0))
+            joined+=1; a,y,w=(pin[0],inner,pin[1:]) if f[1]=="input" else (inner,pin[0],(int(f[4]),int(f[5])))
             L.append(f"G join|{b}.{f[2]} 1 A {a} {w[0]} {w[1]} Y {y} 2 0 0\n"); continue
         f[1]=b+"|"+f[1]; n=int(f[2]); i=3; step=2 if k=="L" else 4
         for _ in range(n): f[i+1]=str(mv(f[i+1])); i+=step

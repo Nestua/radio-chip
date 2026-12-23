@@ -42,6 +42,8 @@ cur=None
 for l in open(sdf):
     m=re.search(r"\(INTERCONNECT (\S+) (\S+)/(\S+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)
     if m: wire[un(m[2]),un(m[3])]=(num(m[5]),num(m[7])); continue
+    m=re.search(r"\(INTERCONNECT (\S+) ([^/\s]+) \((\S*?)::(\S*?)\) \((\S*?)::(\S*?)\)",l)   # to a port of the design
+    if m: wire["",un(m[2])]=(num(m[4]),num(m[6])); continue
     m=re.search(r"\(INSTANCE (\S+)\)",l)
     if m: cur=un(m[1]); continue
     m=re.search(r"\(IOPATH (\S+) (\S+) \((\S+?)::(\S+?)\) \((\S+?)::(\S+?)\)\)",l)
@@ -82,7 +84,7 @@ with open(out,"w") as f:
     ports=[]
     for way,rng,name in re.findall(r"^  (input|output) (\[\d+:0\] )?(\w+);",body,re.M):
         ports+=[(way,name)] if not rng else [(way,f"{name}[{i}]") for i in range(int(rng[1:-4])+1)]
-    for way,name in ports: f.write(f"P {way} {name} {net(r(name))}\n")
+    for way,name in ports: f.write(f"P {way} {name} {net(r(name))} %d %d\n"%wire.get(("",name),(0,0)))
     f.write(f"N {len(nets)}\n"+"\n".join(L)+"\n")
 if miss: sys.exit(f"{miss} arcs without a delay")
 print(len(insts),"cells",len(nets),"nets")

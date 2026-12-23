@@ -16,6 +16,10 @@ m=; [ -z "${MACROS:-}" ] || m=$(cd "$MACROS" && pwd)
 for e in odb sdc spef; do [ -s "$r/6_final.$e" ] || { echo "no 6_final.$e in $r" >&2; exit 1; }; done
 hard=(); [ -z "${HARD:-}" ] || read -r -a hard <<< "$HARD"
 hl=; if [ ${#hard[@]} -gt 0 ]; then hl=$(cd "${HARD_LIBS:?}" && pwd); fi
+vol=(); names=(); for b in ${hard[@]+"${hard[@]}"}; do n=${b%%=*}; d=$(cd "${b#*=}" && pwd)
+  for e in odb sdc spef; do [ -s "$d/6_final.$e" ] || { echo "no 6_final.$e in $d" >&2; exit 1; }; done
+  [ -s "$hl/${n}_typ.lib" ] || { echo "no ${n}_typ.lib in $hl" >&2; exit 1; }
+  vol+=(-v "$d:/b/$n:ro"); names+=("$n"); done
 mkdir "power-$top" || exit 1; w=$PWD/power-$top; cd "$w"
 libs=()
 if [ -n "$m" ]; then for f in "$m"/*_typ_1p20V_25C.lib; do [ -s "$f" ] || { echo "no Liberty views in $m" >&2; exit 1; }; libs+=("/m/$(basename "$f")"); done; fi
@@ -25,10 +29,6 @@ hl=${hl:-$w}
 load() {   # <database directory in the container> <Liberty files...>
   local d=$1 f; shift; for f in "$@"; do echo "read_liberty $f"; done
   printf 'read_db %s/6_final.odb\nread_sdc %s/6_final.sdc\nread_spef %s/6_final.spef\n' "$d" "$d" "$d"; }
-vol=(); names=(); for b in ${hard[@]+"${hard[@]}"}; do n=${b%%=*}; d=$(cd "${b#*=}" && pwd)
-  for e in odb sdc spef; do [ -s "$d/6_final.$e" ] || { echo "no 6_final.$e in $d" >&2; exit 1; }; done
-  [ -s "$hl/${n}_typ.lib" ] || { echo "no ${n}_typ.lib in $hl" >&2; exit 1; }
-  vol+=(-v "$d:/b/$n:ro"); names+=("$n"); done
 or() { docker run --rm -v "$w":/t -v "$r":/r:ro -v "$m":/m:ro -v "$hl":/h:ro ${vol[@]+"${vol[@]}"} openroad/orfs:latest bash -lc "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; set -e; $1"; }
 # The clock gate's Liberty entry has no function Yosys reads; esim.cpp has its behaviour.
 echo 'module sg13g2_lgcp_1(input CLK, input GATE, output GCLK); endmodule' > clock_gate.v
@@ -67,6 +67,10 @@ modes=("$@"); logs=(power.log); p=(); power "" "" "" /r "${tlibs[@]}" & p+=($!)
 for n in ${names[@]+"${names[@]}"}; do logs+=("$n.power.log"); power "$n: " "$n." ".$n" "/b/$n" "$lib" ${libs[@]+"${libs[@]}"} & p+=($!); done
 for k in "${p[@]}"; do wait "$k" || exit 1; done
 grep -E "^==|^saif|^unannotated|^Group|^Sequential|^Combinational|^Clock|^Macro|^Total" -h "${logs[@]}"
+# The SRAMs again, by their accesses: OpenSTA's Macro line above is several times too low for them.
+if [ "$m" != "$w" ]; then for k in "$@"; do for n in "" ${names[@]+"${names[@]}"}; do
+  grep -q "RM_IHPSG13_2P" "${n:+$n.}cells.v" || continue
+  echo "== ${n:+$n: }$k: $(python3 -I "$here/sram_power.py" "${n:+$n.}cells.v" "$k.saif${n:+.$n}" "$m"/*_typ_1p20V_25C.lib | tail -1)"; done; done; fi
 # A netlist whose names do not match gets its activity from assumptions, not from the simulation.
 # The design's own ports are the pins it may leave.
 for f in "${logs[@]}"; do g=${f%power.log}txt; [ "$f" != power.log ] || g=gates.txt
