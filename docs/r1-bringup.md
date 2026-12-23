@@ -48,7 +48,8 @@ file and output of these steps outside git, in `captures/`.
    `rcap tx test.sigmf-meta 20 6 1000 200`, then on A `setup 20000000 5180000000` and `WIRED=yes … send test.sigmf-data 30`; on B `setup 20000000 5180000000 40` and
    `record 1000000 link.ci16`; `rcap listen 20000000 5180000000 0 < link.ci16`. *Good:* every whole frame of the block with a good FCS. The CFO column over 5 180 MHz is the two oscillators' difference in ppm.
 5. **The link's numbers.** All eight rates; then more attenuation (`send … 40`, `50`, … and a second pad) until frames fail: the level and SNR where each rate loses 10 %. That is the first comparison of the model's
-   sensitivity with a real radio. Then `live` at 10 Msample/s for ten minutes, with the loss from the frame numbers.
+   sensitivity with a real radio. **The prediction to hold it against:** 10 % of 1000-octet frames lost at 3.6, 4.5, 6.7, 8.7, 11.4, 14.5, 18.6 and 19.9 dB for 6 to 54 Mb/s (`docs/gates/capture.md`); a real
+   radio should need the same or more. Then `live` at 10 Msample/s for ten minutes, with the loss from the frame numbers.
 6. **Listening to real Wi-Fi, still sending nothing.** An antenna on B only, `setup` on an ordinary network's channel, `record`, `rcap listen`. *Good:* its beacons (6 Mb/s) with a good FCS.
    Afterwards the other way round, an ordinary Wi-Fi card hearing our frames, first by cable.
 7. **On the air:** not before the founder has agreed channel, power and place.

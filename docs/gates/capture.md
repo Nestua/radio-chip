@@ -277,3 +277,21 @@ samples at the rails of 12 bits, gain and angle between the I and Q branches wit
 - **On a real recording** (OpenOFDM's 6 Mb/s one, `shift` 4): −13.0 dBFS, offset (−3, 13) of 32 768, no sample at the rails, 1.7° and 0.1 dB between the branches: an image 36 dB down.
 - **Limits.** The image is right only for a signal whose own I and Q are alike and independent. A short block of the same few symbols is not quite that, so **the 36 dB are not that radio's figure**; measure it on noise or a tone.
   A jump inside a window can show as two smaller ones. Not run on a board yet.
+
+## 2026-12-23 · R1-02 · The prediction for the cable, written down before a board has been measured
+
+`rcap cable <snr> [frames] [rate] [ppm]` writes what a board at the other end of a cable would give for `rcap tx`'s frames: white noise over the whole 20 MHz and one oscillator that is
+`ppm` fast for carrier and samples. `tools/sdr/predict.sh` puts it through `rcap listen`, the program that will read the board. 1000 frames of 1000 octets a point, 10 ppm at 5.18 GHz, 0.5 dB steps
+(`reports/r1_cable_prediction.txt`, rcap of 4a384fe):
+
+| Rate, Mb/s | 6 | 9 | 12 | 18 | 24 | 36 | 48 | 54 |
+|---|---|---|---|---|---|---|---|---|
+| **SNR at 10 % loss, dB** | **3.6** | **4.5** | **6.7** | **8.7** | **11.4** | **14.5** | **18.6** | **19.9** |
+| `rxper`'s of the float receiver, 4-bit soft values (`rx_ofdm.md`) | 3.5 | 4.4 | 6.8 | 8.7 | 11.6 | 14.6 | 18.9 | 19.9 |
+
+- **How sure:** 1000 frames at 10 % loss leave ±1 % of loss, about 0.1 dB. Both rows are our own simulator: they agree with each other, not with anything outside.
+- **The SNR column of `rcap listen` can be used on the board:** its mean is within 0.2 dB of the true one at every point here.
+- **What a board adds** and this leaves out: phase noise, I/Q mismatch, DC offset, the sender's own distortion, noise that is not white over the 20 MHz. So the measured points should come out at these figures or
+  higher. **A measured point more than 0.3 dB lower** means a mistake in the measurement or in the simulator, not a good radio.
+- **Tests** (`crates/radio-tools/tests/cable.rs`, 4): the SNR as the level of the frames over the gaps, the offset, the sample clock, fresh noise at each point. **Mutants:** 9, 8 refused, two of them only after the tests were
+  completed; the one that lives sets every frame's starting phase to 0, which the receiver does not notice.
