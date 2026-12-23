@@ -213,6 +213,53 @@ fn decode_reads_the_annotated_frames() {
     );
     assert!(summary(&text).ends_with("; 0 samples beyond the 12-bit ADC"));
 
+    // Numbered frames to send, received 4 bits down with frame 3 and the last lost,
+    // frame 5 there twice and frame 6 damaged: the loss is between the first and the last that came.
+    let sent = run(&["tx", p, "9", "24", "200", "50"]).unwrap();
+    assert!(
+        sent.contains("9 test frames") && sent.contains("; 0 values held"),
+        "{sent}"
+    );
+    let rec = Recording::read(&path).unwrap();
+    let x = rec.to_i16().unwrap();
+    // 200 octets at 24 Mb/s: 17 symbols (16 + 1600 + 6 bits, 96 a symbol).
+    let (gap, len) = (1000, 320 + 80 + 17 * 80 + 1);
+    let step = (x.len() - gap) / 9;
+    assert!(step.abs_diff(gap + len) <= 1, "{step}");
+    let loud = |s: &[(i16, i16)]| s.iter().any(|v| v.0 != 0 || v.1 != 0);
+    assert!(!loud(&x[..gap]) && loud(&x[gap..gap + 16]));
+    let mean = x[gap..gap + len - 1]
+        .iter()
+        .map(|v| f64::from(v.0).powi(2) + f64::from(v.1).powi(2))
+        .sum::<f64>()
+        / (len - 1) as f64;
+    assert!((10.0 * (mean / 32768f64.powi(2)).log10() + 14.0).abs() < 0.1);
+    let frame = |k: usize| x[k * step..k * step + step].to_vec();
+    let mut seen: Vec<(i16, i16)> = [0, 1, 2, 4, 5, 5, 6, 7]
+        .iter()
+        .flat_map(|&k| frame(k))
+        .collect();
+    // Frame 6 with its last symbols hit: its number is readable, its FCS is bad.
+    let hit = 6 * step + gap + len - 300;
+    let mut state = 7u32;
+    for s in &mut seen[hit..hit + 200] {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let sign = |bit: u32| if state >> bit & 1 == 1 { 9000 } else { -9000 };
+        *s = (sign(31), sign(30));
+    }
+    seen.extend(vec![(0, 0); 2000]);
+    write(&seen);
+    let text = run(&["decode", p, "4"]).unwrap();
+    let numbers: Vec<String> = frames(&text)
+        .iter()
+        .map(|g| g.join(" ").split("test ").nth(1).unwrap_or("-").to_string())
+        .collect();
+    assert_eq!(numbers, ["0", "1", "2", "4", "5", "5", "-", "7"]);
+    assert_eq!(
+        summary(&text),
+        "# test frames 0 to 7: 6 of 8 came, loss 0.2500"
+    );
+
     // Noise alone.
     let mut state = 1u32;
     let mut next = || {
@@ -231,6 +278,10 @@ fn decode_reads_the_annotated_frames() {
         vec!["synth", p, "3", "20", "7"],
         vec!["synth", p, "3", "20", "108"],
         vec!["decode", p, "16"],
+        vec!["tx", p, "3", "7"],
+        vec!["tx", p, "3", "6", "39"],
+        vec!["tx", p, "3", "6", "4096"],
+        vec!["tx", p, "0"],
         vec!["decode", "/nonexistent/x.sigmf-meta"],
     ] {
         assert!(run(&args).is_err(), "{args:?}");

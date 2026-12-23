@@ -12,8 +12,13 @@
 //!   samples to the model's 12-bit ADC is 4.
 //! - `decode [shift]`: the whole fixed-point receiver over the capture: every frame it finds
 //!   with its rate, length, CFO, level, SNR, whether its FCS holds, and what the MAC header
-//!   says; then the counts.
+//!   says; then the counts, and of `tx`'s frames how many of the numbers sent came.
+//! - `tx [frames] [rate Mb/s] [octets] [gap us]`: writes numbered test frames as the samples a
+//!   radio would send, 16 bits, `ci16_le` (100 frames of 1000 octets at 6 Mb/s, 1000 us apart,
+//!   unless given). It writes a file and sends nothing: what may go on the air, where and at
+//!   what power is for whoever connects a radio.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -114,6 +119,66 @@ fn data_frame(len: usize, number: usize) -> Vec<u8> {
     f.extend((f.len()..len.saturating_sub(4)).map(|i| (i * 29 + number) as u8));
     f.extend(fcs(&f));
     f
+}
+
+/// The first octets of a test frame's body, before its number (four octets, low first).
+const TEST_MARK: [u8; 8] = *b"nestua-t";
+/// Octets of a test frame at the least: header, mark, number, FCS.
+const TEST_MIN: usize = 24 + 8 + 4 + 4;
+/// The level `tx` writes at: OFDM's peaks stand some 10 dB above its mean.
+const TX_DBFS: f64 = -14.0;
+
+/// Test frame `number`, of `len` octets with its FCS.
+fn test_frame(len: usize, number: u32) -> Vec<u8> {
+    let mut f = data_frame(len.max(TEST_MIN), number as usize);
+    let end = f.len() - 4;
+    f[24..32].copy_from_slice(&TEST_MARK);
+    f[32..36].copy_from_slice(&number.to_le_bytes());
+    let sum = fcs(&f[..end]);
+    f[end..].copy_from_slice(&sum);
+    f
+}
+
+/// The number of a test frame, from its octets without the FCS.
+fn test_number(body: &[u8]) -> Option<u32> {
+    let rest = body.get(24..)?.strip_prefix(&TEST_MARK)?;
+    rest.first_chunk::<4>().map(|n| u32::from_le_bytes(*n))
+}
+
+fn tx(path: &Path, frames: u32, rate: Rate, octets: usize, gap_us: usize) -> Result<(), String> {
+    let cfg = IfftConfig::tx_default();
+    let gap = gap_us * (FS / 1e6) as usize;
+    let mut meta = Meta::new(Datatype::Ci16Le, FS, None);
+    meta.description = Some(format!(
+        "rcap tx: {frames} numbered test frames of {octets} octets at {} Mb/s, {gap_us} us apart, mean level {TX_DBFS} dBFS, to be sent",
+        rate.mbps()
+    ));
+    let mut out: Vec<(i16, i16)> = vec![(0, 0); gap];
+    let (mut gain, mut held) = (None, 0usize);
+    for number in 0..frames {
+        let x =
+            build_ppdu(&test_frame(octets, number), rate, 0x5d, &cfg).map_err(|e| e.to_string())?;
+        let x: Vec<(f64, f64)> = x.iter().map(|s| (s.re as f64, s.im as f64)).collect();
+        // One gain for all: a receiver's level then says the path's.
+        let g = *gain
+            .get_or_insert_with(|| 32768.0 * (10f64.powf(TX_DBFS / 10.0) / mean_power(&x)).sqrt());
+        let mut q = |v: f64| {
+            let v = (v * g).round();
+            held += usize::from(!(-32768.0..=32767.0).contains(&v));
+            v.clamp(-32768.0, 32767.0) as i16
+        };
+        out.extend(x.iter().map(|s| (q(s.0), q(s.1))));
+        out.extend(std::iter::repeat_n((0, 0), gap));
+    }
+    let rec = Recording::from_i16(meta, &out);
+    rec.write(path).map_err(|e| e.to_string())?;
+    println!(
+        "{} samples ({:.3} s), {frames} test frames written to {}; {held} values held at the rails",
+        rec.len(),
+        rec.len() as f64 / FS,
+        path.display()
+    );
+    Ok(())
 }
 
 fn synth(path: &Path, frames: usize, snr_db: f64, rate: Rate) -> Result<(), String> {
@@ -280,6 +345,8 @@ struct Counts {
     bad_fcs: usize,
     no_signal: usize,
     unfinished: usize,
+    /// The numbers of the test frames that came with a good FCS.
+    tests: BTreeSet<u32>,
 }
 
 /// One packet's line, and its place in the counts.
@@ -296,6 +363,8 @@ fn report(p: &Packet, end: RxDataEnd, rate: f64, counts: &mut Counts) {
                 Some(_) => counts.good += 1,
                 None => counts.bad_fcs += 1,
             }
+            let number = body.and_then(test_number);
+            counts.tests.extend(number);
             // The rate's name is that of 20 MHz; the bits on the air go with the sample rate.
             let mbps = f64::from(s.rate.mbps()) * rate / 20e6;
             let mac = |a: [u8; 6]| a.map(|o| format!("{o:02x}")).join(":");
@@ -310,10 +379,11 @@ fn report(p: &Packet, end: RxDataEnd, rate: f64, counts: &mut Counts) {
                 )
             });
             format!(
-                "{mbps:>4} Mb/s {:>4} octets  FCS {}{}",
+                "{mbps:>4} Mb/s {:>4} octets  FCS {}{}{}",
                 s.length,
                 if body.is_some() { "good" } else { "bad " },
-                head.unwrap_or_default()
+                head.unwrap_or_default(),
+                number.map(|n| format!("  test {n}")).unwrap_or_default()
             )
         }
         (_, Some(s)) => {
@@ -417,13 +487,22 @@ fn decode(path: &Path, shift: u32) -> Result<(), String> {
         "# {samples} samples ({:.6} s), {} acquisitions: {} frames with a good FCS, {} with a bad one, {} without SIGNAL, {} not finished; {clipped} samples beyond the 12-bit ADC",
         samples as f64 / rate, counts.acquired, counts.good, counts.bad_fcs, counts.no_signal, counts.unfinished
     );
+    // The frames before the first one that came and after the last are not known to be sent
+    // within the recording, so the loss is between the two.
+    if let (Some(first), Some(last)) = (counts.tests.first(), counts.tests.last()) {
+        let (sent, came) = (u64::from(last - first) + 1, counts.tests.len() as u64);
+        println!(
+            "# test frames {first} to {last}: {came} of {sent} came, loss {:.4}",
+            1.0 - came as f64 / sent as f64
+        );
+    }
     Ok(())
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: rcap info|verify|synth|replay|decode <file.sigmf-meta> [args]");
+        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]");
         return ExitCode::from(2);
     };
     let path = Path::new(file);
@@ -448,6 +527,13 @@ fn main() -> ExitCode {
             })
         }),
         "replay" => arg(2, "shift", 0.0, 0.0..=15.0).and_then(|shift| replay(path, shift as u32)),
+        "tx" => (|| {
+            let frames = arg(2, "frames", 100.0, 1.0..=100_000.0)?;
+            let rate = arg(3, "rate", 6.0, 6.0..=54.0).and_then(rate_of)?;
+            let octets = arg(4, "octets", 1000.0, TEST_MIN as f64..=4095.0)?;
+            let gap = arg(5, "gap", 1000.0, 20.0..=100_000.0)?;
+            tx(path, frames as u32, rate, octets as usize, gap as usize)
+        })(),
         "decode" => arg(2, "shift", 0.0, 0.0..=15.0).and_then(|shift| decode(path, shift as u32)),
         _ => Err("unknown command".into()),
     };
