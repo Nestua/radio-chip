@@ -2085,3 +2085,41 @@ must give the annex's PSDU and scrambler seed.
 - **Mutants:** 5, all refused: the stream handed on 20 samples late (60 lost), the CFO word zeroed (52), the timing tracker started
   with a wrong rate (3), and in the test another PSDU and another seed expected (60 each).
 - **What it is not:** a sensitivity figure (`rxper`'s curves are), nor an AGC: the gain is set from the received frame's own level.
+
+## 2026-12-23 · R0-09 · How fast the model runs, and three to six times faster with the same bits
+
+Stage R1 wants "the same model running in real time on a PC". Nobody had measured how far it is. A 20 MHz channel is 20 Msample/s.
+
+**Measured** (new tool `rxspeed`: two million samples a row, frames of 1500 octets 16 µs apart, 28 dB; one thread of an Apple M5, best of
+three, other jobs on the machine; Msample/s; all frames decoded in every row):
+
+| Stream | `RxHandoffFixed` before | now | with `RxDataFixed` before | now |
+|---|---|---|---|---|
+| noise | 5.2 | 28.9 | 5.2 | 28.6 |
+| 6 Mb/s | 4.4 | 13.1 | 2.8 | 8.3 |
+| 24 Mb/s | 4.3 | 12.7 | 1.5 | 6.1 |
+| 54 Mb/s | 4.4 | 11.5 | 1.0 | 4.8 |
+
+**What changed; no output bit did:**
+- `viterbi.rs`: the add-compare-select step butterfly by butterfly, path metrics in 16 bits while the soft values stay within ±127
+  (64 bits from the first larger one on), survivors in one word, and the streaming decoder's walk back stops where it meets the walk before it.
+- `rx_front_fixed.rs`: the search correlator runs only while a search is open, as in the RTL (ADR 0008); a traced sample
+  (`push_traced`, what `rvec` uses) still has every value.
+
+**Evidence.**
+- The old step, state by state, is kept in the tests as the reference: 280 000 steps, seven kinds of soft values.
+- `the_untraced_front_decides_as_the_traced_one` (`g2_rx_front.rs`): 683 searches, 424 acquisitions, no difference.
+- Eleven simulations print the same on the old model and on this one, line for line: `rxper stream 120`, `fixedw 60`, `awgn 60`,
+  `tgn 30`; `rxlink masters 100`, `event 100`, `pair 100`, `spur 4`; `rxagc loop 40`, `release 40`, `per 40`.
+- **Mutants:** 14 refused, the review's below, 11 in the decoder and 2 in the front (the correlator never run, and started 150 samples after the first
+  position). Started 127 samples after it nothing is lost; 140 passes the test, for the 13 positions it drops hold no maximum there.
+- **An independent review** ran old and new in one program: 200 000 blocks through the decoders (16 kinds of soft values, all depths, clones
+  in mid-stream), 2 400 set-ups of the front (17.8 million samples, 5 263 acquisitions, 1 to 8 chains), 1 800 frames through the whole receiver:
+  the same decisions, bits and beats. It found one difference, now closed: with traced and untraced samples mixed on one front, the
+  trace's energy after a gap summed old values. It is `None` there now, until GI − B correlations have been made again; the test mixes them
+  too, and a mutant one position short is refused. Beyond 2^30 steps of the largest 32-bit soft values the 64-bit metrics would overflow (they saturated); a
+  PPDU has under 2^16.
+
+**What it means for R1.** A receiver in real time at 20 MHz does not fit in one thread of this model at full air time; listening does. At 54 Mb/s
+it is a factor of 4 short. Splitting the front, the symbols and the decoder over threads is the next thing to try; a channel of 5 MHz is
+within reach already but for the highest rate. Recording and decoding later needs none of it.
