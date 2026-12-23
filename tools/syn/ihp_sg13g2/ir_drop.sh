@@ -5,6 +5,8 @@
 # LEF's sheet resistance and the vias a tenth, so that figure is not the grid's.
 # SAIF=<file> takes the activity from a recorded simulation (switching/power.sh leaves <mode>.saif):
 # the default activity puts milliwatts into single adders that hardly move (2026-12-23).
+# The supply pins are the top two metals' whole stripes, ideal along their length: the figure is the
+# drop below them, without the way from the pads. VDD only, static.
 # 6 to 15 minutes, 2 cores. docs/gates/silicon_probe.md, 2026-12-22.
 set -euo pipefail
 [ $# -ge 1 ] || { echo "usage: ir_drop.sh <run> [platform]" >&2; exit 1; }
@@ -32,7 +34,7 @@ if {$::env(LEF)} {
     }
 }
 foreach l {Metal1 Via1 TopVia1} { puts "used $l [[$tech findLayer $l] getResistance]" }
-if {[file exists /t/a.saif]} { read_saif -scope dut /t/a.saif; puts "used recorded activity" }
+if {[file exists /t/a.saif]} { read_saif -scope dut /t/a.saif; puts "used recorded activity"; report_activity_annotation }
 set_pdnsim_net_voltage -net VDD -voltage 1.2
 analyze_power_grid -net VDD
 exit
@@ -41,4 +43,9 @@ lef=1; [ "${2:-}" = platform ] && lef=0
 docker run --rm --cpus 2 -e LEF=$lef -v "$(dirname "$odb")":/O:ro -v "$m":/M:ro -v "$t":/t:ro \
     openroad/orfs:latest bash -c 'ln -s /OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2 /P
     /OpenROAD-flow-scripts/tools/install/OpenROAD/bin/openroad -exit /t/ir.tcl' 2>&1 |
-    grep -E '^used|Total power|IR drop|Percentage|ERROR|rror:'
+    grep -E '^used|^saif|^unannotated|Total power|IR drop|Percentage|ERROR|rror:' | tee "$t/out"
+if [ -n "$saif" ]; then
+    # a file of another run leaves its pins on the default activity
+    awk '/^saif/ {a = $2} /^unannotated/ {u = $2; seen = 1} END {exit !(seen && a > 0 && u <= a / 100)}' "$t/out" ||
+        { echo "the activity file does not cover this run's pins: the figures are not its" >&2; exit 1; }
+fi
