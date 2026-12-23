@@ -32,7 +32,8 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use radio_phy::channel::{
-    awgn, frequency_offset, mean_power, resample, tgn_taps, Doppler, Multipath, Rng, TgnModel,
+    add_tone, awgn, frequency_offset, mean_power, resample, tgn_taps, Doppler, Multipath, Rng,
+    TgnModel,
 };
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
@@ -301,12 +302,26 @@ struct Scene {
 
 /// The scene of one frame (the SNR is chain 0's).
 fn scene(rate: Rate, octets: usize, tgn: bool, snr: f64, seed: u64) -> Scene {
-    const LEAD: usize = 500;
+    scene_with(rate, octets, tgn, snr, seed, 500, None)
+}
+
+/// [`scene`] behind at least `least_lead` samples of noise, with a CW tone of its own random
+/// phase on every chain: its power over the noise's in 20 MHz (dB) and its frequency (Hz),
+/// from the first sample to the last, before the channel filter.
+fn scene_with(
+    rate: Rate,
+    octets: usize,
+    tgn: bool,
+    snr: f64,
+    seed: u64,
+    least_lead: usize,
+    tone: Option<(f64, f64)>,
+) -> Scene {
     let mut rng = Rng::new(seed);
     let psdu: Vec<u8> = (0..octets).map(|_| (rng.next_u64() & 0xff) as u8).collect();
     let f = frame(&psdu, rate);
     let p = mean_power(&f);
-    let lead = LEAD + (rng.uniform() * 64.0) as usize;
+    let lead = least_lead + (rng.uniform() * 64.0) as usize;
     let mut x = vec![(0.0, 0.0); lead];
     x.extend_from_slice(&f);
     x.extend(vec![(0.0, 0.0); 400]);
@@ -338,7 +353,12 @@ fn scene(rate: Rate, octets: usize, tgn: bool, snr: f64, seed: u64) -> Scene {
                 .iter()
                 .map(|s| (s.0 * gr - s.1 * gi, s.0 * gi + s.1 * gr))
                 .collect();
-            to_adc(&filtered(&awgn(&y, snr, p, &mut rng), &h), gain)
+            let mut y = awgn(&y, snr, p, &mut rng);
+            if let Some((inr, hz)) = tone {
+                let power = p * 10f64.powf((inr - snr) / 10.0);
+                y = add_tone(&y, power, hz, FS, std::f64::consts::TAU * rng.uniform());
+            }
+            to_adc(&filtered(&y, &h), gain)
         })
         .collect();
     Scene {
@@ -430,6 +450,145 @@ fn noise(million: usize) -> ExitCode {
             sum(0) as f64 / samples,
             sum(1)
         );
+    }
+    ExitCode::SUCCESS
+}
+
+/// Where [`spur`]'s tone sits: on the STF's own grid (a multiple of 1.25 MHz but 0), half-way
+/// between two lines of it, or anywhere; within ±7.5 MHz and at least 0.3 MHz from DC (the
+/// blocker's).
+const PLACES: [&str; 3] = ["on the STF's grid", "between its lines", "anywhere"];
+
+fn tone_hz(place: usize, rng: &mut Rng) -> f64 {
+    let sign = if rng.uniform() < 0.5 { -1.0 } else { 1.0 };
+    let u = rng.uniform();
+    sign * match place {
+        0 => 1.25e6 * (1.0 + (u * 6.0).floor()),
+        1 => 1.25e6 * (0.5 + (u * 6.0).floor()),
+        _ => 0.3e6 + u * 7.2e6,
+    }
+}
+
+/// Open question 4 (R0-08c): one chain under a CW tone. Frames of 6 Mb/s and 60 octets in
+/// AWGN through the closed loop with the shipped front (A and B) and with
+/// `waiver_needs_rise`, beside the
+/// same frames behind a perfect front ([`genie`]): what the tone takes from the front and what
+/// it takes from the data whatever the front does. Then the idle front: the events and
+/// acquisitions the tone makes on noise alone, `frames` / 100 M samples a row.
+fn spur(frames: usize) -> ExitCode {
+    const INRS: [Option<f64>; 7] = [
+        None,
+        Some(-10.0),
+        Some(-3.0),
+        Some(0.0),
+        Some(3.0),
+        Some(10.0),
+        Some(20.0),
+    ];
+    let label = |i: Option<f64>| i.map_or("none".into(), |v| format!("{v:+}"));
+    let n = threads();
+    let fronts = [
+        front_of(1),
+        FixedRxConfig {
+            waiver_needs_rise: true,
+            ..front_of(1)
+        },
+    ];
+    println!("# rxlink spur: 6 Mb/s, 60 octets, AWGN, one chain, {frames} frames a point; a CW tone, its power over the noise's");
+    println!(
+        "# A,B: event, window in place, decoded | the waiver only from an event with a rise: the same | a perfect front: decoded"
+    );
+    for (pi, place) in PLACES.iter().enumerate() {
+        for snr in [2.0, 4.0, 10.0, 20.0] {
+            println!("\n## {place}, SNR {snr} dB");
+            for inr in INRS {
+                let r = par(|t| {
+                    let mut c = [0usize; 8];
+                    for k in (t..frames).step_by(n) {
+                        // The same frames, noise and tone frequencies in every row of an SNR.
+                        let seed = mix(0x5b00 + (pi * 100) as u64 + snr as u64, k as u64);
+                        let hz = tone_hz(pi, &mut Rng::new(seed ^ 0x7031));
+                        let tone = inr.map(|i| (i, hz));
+                        let mut s = scene_with(Rate::R6, 60, false, snr, seed, 1500, tone);
+                        s.adc.truncate(1);
+                        let mut o = [false; 7];
+                        for (i, fx) in fronts.iter().enumerate() {
+                            let Some(l) = closed_loop(&s, fx, 0) else {
+                                eprintln!("rxlink spur: a frame did not run");
+                                continue;
+                            };
+                            o[3 * i] = l[3];
+                            o[3 * i + 1] = l[0];
+                            o[3 * i + 2] = l[2];
+                        }
+                        o[6] = genie(&s);
+                        for (c, o) in c.iter_mut().zip(o) {
+                            *c += usize::from(o);
+                        }
+                    }
+                    c
+                });
+                let f = |k: usize| {
+                    let c: usize = r.iter().map(|c| c[k]).sum();
+                    format!("{:.3}", c as f64 / frames as f64)
+                };
+                println!(
+                    "  {:>5} dB  {} {} {} | {} {} {} | {}",
+                    label(inr),
+                    f(0),
+                    f(1),
+                    f(2),
+                    f(3),
+                    f(4),
+                    f(5),
+                    f(6)
+                );
+            }
+        }
+    }
+    const BLOCK: usize = 1_000_000;
+    const SKIP: usize = 2000;
+    let blocks = frames.div_ceil(100);
+    let h = channel_filter();
+    println!("\n## noise at −30 dBFS and the tone, {blocks} M samples a row: A,B events, acquisitions | the waiver only from an event with a rise");
+    for (pi, place) in PLACES.iter().enumerate() {
+        for inr in INRS {
+            let r = par(|t| {
+                let mut c = [0usize; 4];
+                for b in (t..blocks).step_by(n) {
+                    let mut rng = Rng::new(mix(0x5bff + pi as u64, b as u64));
+                    let hz = tone_hz(pi, &mut rng);
+                    let mut y: Vec<C> = (0..BLOCK)
+                        .map(|_| (rng.gaussian(), rng.gaussian()))
+                        .collect();
+                    if let Some(i) = inr {
+                        y = add_tone(&y, 2.0 * 10f64.powf(i / 10.0), hz, FS, 0.4);
+                    }
+                    let sigma = f64::from(ADC_FULL_SCALE) * 10f64.powf(-30.0 / 20.0) / 2f64.sqrt();
+                    let adc = to_adc(&filtered(&y, &h), sigma);
+                    for (i, fx) in fronts.iter().enumerate() {
+                        let mut front = RxFrontFixed::new(RxConfig::new(FS), *fx);
+                        for (k, &x) in adc.iter().enumerate() {
+                            let (a, t) = front.push_traced(x);
+                            if k >= SKIP {
+                                c[2 * i] += usize::from(t.event);
+                                c[2 * i + 1] += usize::from(a.is_some());
+                            }
+                        }
+                    }
+                }
+                c
+            });
+            let f = |k: usize| r.iter().map(|c| c[k]).sum::<usize>();
+            println!(
+                "  {place:<18} {:>5} dB  {} {} | {} {}",
+                label(inr),
+                f(0),
+                f(1),
+                f(2),
+                f(3)
+            );
+        }
     }
     ExitCode::SUCCESS
 }
@@ -724,6 +883,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("masters") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
         return masters(n.unwrap_or(400), false);
+    }
+    if std::env::args().nth(1).as_deref() == Some("spur") {
+        let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
+        return spur(n.unwrap_or(400));
     }
     if std::env::args().nth(1).as_deref() == Some("pair") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
