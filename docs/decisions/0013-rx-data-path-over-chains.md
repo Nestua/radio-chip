@@ -2,7 +2,7 @@
 
 Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · **amended**
 2026-12-22 by two searching chains and the stronger as the master (Q26; the amendment below, its text
-for the founder's approval) · settles the item
+approved by the founder on 2026-12-23) · settles the item
 "More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
 shared; combining" in ADR 0010's Open list · amends nothing decided.
 
@@ -149,8 +149,8 @@ integer data path, four chains, detector B on, 4000 frames a point):
   receiver with only two chains gains 0.2 dB (at 0 dB 0.334 to 0.365, a perfect front 0.368). At
   24 Mb/s with 1000 octets the sum gains nothing over four chains: the search is not the limit there.
 
-**Decision** (proposed; the founder agreed to the direction on 2026-12-22, this text is for the
-founder's approval).
+**Decision** (the founder agreed to the direction on 2026-12-22 and approved this text on
+2026-12-23; it is built with the first receiver of four chains).
 1. This holds for receivers of four or more chains; with one or two Q12's front stays. Three and
    eight chains were not run.
 2. Detector A's C, P₁, P₂ and the rise's two sums are added over chains 0 and 1 before the one
