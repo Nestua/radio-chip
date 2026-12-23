@@ -4730,3 +4730,33 @@ stands still outside a search (1 402 flip-flops on the free clock; `is1` 4 055).
 **A fault in the measurement's tool, corrected** (`switching/gates.py`). OpenSTA writes one delay for an arc whose rise and fall are equal; the script knew only pairs. It
 refused `co1` for one such arc and had taken such a wire as 0 ps in the earlier runs without saying so. On `is1` the correction changes 19 lines of the
 simulator's list of 2.2 million cells, by a few ps: its power was not measured again.
+
+## 2026-12-23 · R0-14 (b): the submission through the shuttle's own flow and precheck; its netlist is bit-exact
+
+**Status.** The founder approved the public repository and, the same day, the shuttle's 635 € (calculator: 4 tiles 320, one board 300, shipping 15). **Nothing is submitted or paid yet:** the
+founder does both, TTIHP27a closes 2027-03-08.
+
+`github.com/Nestua/ttihp-radio-probe`, commit 153461c, is `tools/tt_submission.sh`'s output from a28ed8d on the template at 3b87b05, for `ihp-sg13cmos5l`. Run 51396036439
+(`tt-gds-action@ttihp27a`, LibreLane), first try:
+
+| Job | Result |
+|---|---|
+| gds | passed |
+| precheck (Tiny Tapeout's own) | passed |
+| docs (its own run) | passed |
+| viewer | failed: it publishes a preview on GitHub Pages, which is not switched on in that repository |
+
+| The layout | |
+|---|---|
+| Tile | 2x2, 419.52 × 313.74 µm, 50.7 % full, routed on up to Metal4 |
+| Routing, Magic DRC, LVS, antenna | 0 errors each |
+| Setup slack at the flow's 20 ns clock (the datasheet says 100 ns), typ/fast/slow | +12.52 / +14.11 / +8.34 ns |
+| Hold slack, typ/fast/slow | +0.33 / +0.13 / +0.68 ns |
+| Slew and load violations | 0 at the three corners |
+
+**The gate for the shuttle's netlist** (the entry of 2026-12-22 says how), on `final/nl/tt_um_nestua_radio_probe.nl.v` from the run's `GDS_logs`:
+- `ring_check.py <netlist> 51 101`: the only loops are the two rings, 51 and 101 stages, nothing inserted in them, both held by `ena`.
+- `gl_file.sh` with SG13CMOS5L's typical Liberty, then `make -C hw tt_probe_gl GL=… GL_TOP=tt_um_nestua_radio_probe`: **0 mismatches** over 692 282 bits and 323 375 steps.
+- The same netlist with one AND gate inverted: 1 025 mismatches.
+
+**Not shown:** the rings' frequencies with this layout's wires (`ring_period.sh` reads ORFS runs only), and KLayout's DRC, which the flow skipped and the precheck may cover (not looked up).
