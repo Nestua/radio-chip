@@ -2182,3 +2182,35 @@ or air that is empty part of the time: noise runs at 33.
   not reach today (a packet without a mark; two declarations within the start delay of 20 samples), one splits at the verdict instead of the start, which come together.
 
 **Not this:** an answer within a SIFS. Packets are handed over whole, so a PC that must acknowledge needs another arrangement.
+
+## 2026-12-23 · R0-09 · 20 Msample/s at every rate on a laptop; the speeds of the entry before corrected
+
+**Correction.** The table of the entry before was measured minutes after an hour of full load, on a hot laptop. The same program measured cool, 40 minutes later:
+54 Mb/s with 3 workers 16.0 instead of 10.8 Msample/s, 24 Mb/s 20.3 instead of 18.7. Its statement that busy cores slow the front from 19 to 12 was
+the heat too: cool, the front on 54 Mb/s does 30 alone, 30, 28 to 29, 25 to 27 and 21 to 22 beside 1, 2, 3 and 5 threads busy with something else.
+
+**Measured now** (`rxspeed`, Apple M5, cool, two million samples a row, best of three, the second of two runs; Msample/s; every frame decoded in every column):
+
+| Stream | Front, one thread: entry before | now | Receiver, one thread | +2 workers | +4 | +6 | +8 |
+|---|---|---|---|---|---|---|---|
+| noise | 36.7 | 41.0 | 40.1 | 38.8 | 38.7 | 39.3 | 38.6 |
+| 6 Mb/s | 28.4 | 32.5 | 13.1 | 26.9 | 27.6 | 27.4 | 27.4 |
+| 24 Mb/s | 24.5 | 31.1 | 8.3 | 18.2 | 25.1 | 24.9 | 24.4 |
+| 54 Mb/s | 19.9 | 28.8 | 6.2 | 12.8 | 18.6 | 22.0 | 21.9 |
+
+**For R1:** a 20 MHz channel's 20 Msample/s is reached at every rate measured with frames 16 µs apart, with 6 workers on a cool laptop. The margin at 54 Mb/s is 10 %, and heat takes more
+than that; a real link's air is not full. Not shown: samples arriving from a radio, and what happens when the receiver falls behind it.
+
+**What changed; no output bit did:**
+- `fixed.rs`: `requantize` narrows in 64 bits instead of 128.
+- `rx_front_fixed.rs`: the search correlator's window lies in one piece, its two halves are added before the taps, and its sums are in 32 bits where Z + T ≤ 24
+  (12 and 8 as shipped; 64 bits beyond); detector B compares in 64 bits; the values for `push_traced` are only written when it asks.
+
+**Evidence.**
+- `requantize` against its first form in 128 bits, kept in the tests: all shifts from 90 fractional bits down, both overflow modes, the three roundings, ties and their neighbours,
+  the ends of 64 bits. The correlator against `ltf_corr` at five pairs of widths, on noise and at the largest sums.
+- `make -C hw vectors`: no vector changed.
+- Eight simulations print the same bytes on af055ac (before today's speed work) and here: `rxper stream 40`; `rxagc per 20`, `edge 20`, `hold 20`, `loop 20`,
+  `release 20`; `rxfront slotbfix 200`, `g2 100`.
+- **Mutants:** 12, 10 refused. "Old trace values left in place" lived at first: a sample refused for a missing chain would have told the one before; a test
+  was added. The two that live: 32 bits never used (slower, the same), and used up to Z + T = 25, where the bound is exceeded but the real taps' sum is not.
