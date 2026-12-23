@@ -246,7 +246,18 @@ half clock in 10 MHz. The non-HT PPDU is the fallback (decision 10).
 **Open.**
 1. No external tool's number yet. The references are the standard's printed tables and its
    own receive-side equations, both transcribed here. A black-box run of a PPDU-duration
-   calculator (MATLAB's WLAN toolbox, or ns-3 as a black box) would close it.
+   calculator (MATLAB's WLAN toolbox, or ns-3 as a black box) would close it. **2026-12-23: partly closed**, see the end.
 2. The 1.2 factor of §19.3.11.7.5 d) decides no case in either sweep (HE SU here, 802.11n in
    `g1_ldpc`). A case where it decides, from a published example, would make it tested.
 3. **Next:** `radio_mac::sched` takes these durations, in place of its test's 400 µs.
+
+## 2026-12-23 · G1 · R0-18: N_SYM against ns-3's known durations
+
+`n_sym_is_the_one_in_ns3s_known_durations` (`g1_he_timing.rs`): the 18 durations of HE SU at 20 MHz that ns-3's own test holds as known (ns-3.44,
+`tx-duration-test.cc`; 1536, 76 and 14 octets at HE-MCS 0 and 11 with each guard interval). Only the numbers are taken, no code (ADR 0005). Less ns-3's 44 µs before the data, each
+is a whole number of symbols, and that number is `he_su_time`'s N_SYM: **18 of 18**.
+
+**It is a coarse reference.** ns-3 has neither the pre-FEC padding factor nor the LDPC extra symbol segment, and no length lies near a symbol's edge. Alone it refuses 2 of 4 mutants: symbols
+rounded down, and a symbol too many with the extra segment; it does not notice the SERVICE field left out or 48 bits too many (the older tests' matter).
+Where a and the extra segment decide N_SYM, the standard's receive-side equations remain the only reference.
+**Still open:** a number from a tool that has both (MATLAB's WLAN toolbox), or a captured HE frame's own L-SIG LENGTH, which R1's boards can record beside an 802.11ax network.
