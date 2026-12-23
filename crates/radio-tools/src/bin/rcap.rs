@@ -20,6 +20,11 @@
 //! - `stats <rate Hz> [shift]` (no file): what raw `ci16_le` samples from standard input say
 //!   about the radio: level, DC offset, the match of I and Q, the bits in use, samples at the
 //!   rails, the spread of the level over 16 us windows at 20 Msample/s, and its jumps.
+//! - `cable <snr dB> [frames] [rate Mb/s] [ppm]` (no file): writes to standard output what a
+//!   radio at the other end of a cable would give for `tx`'s frames of 1000 octets, 200 us
+//!   apart: the frames at -20 dBFS, white noise at the SNR over the whole 20 MHz, the sender's
+//!   oscillator `ppm` (10 unless given) fast at 5.18 GHz. For `listen`: the prediction R1-02's
+//!   measurement is held against. It imitates no other fault of a radio.
 //! - `tx [frames] [rate Mb/s] [octets] [gap us]`: writes numbered test frames as the samples a
 //!   radio would send, 16 bits, `ci16_le` (100 frames of 1000 octets at 6 Mb/s, 1000 us apart,
 //!   unless given). It writes a file and sends nothing: what may go on the air, where and at
@@ -29,12 +34,13 @@ use radio_tools::intake::{Intake, BLOCK};
 use radio_tools::pipeline::{RxPacket, RxPipeline};
 use radio_tools::stats::{Stats, WINDOW};
 use std::collections::{BTreeSet, VecDeque};
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
 use radio_capture::sigmf::{Annotation, Datatype, Meta, Reader, Recording};
 use radio_mac::frame::{check, fcs, Header};
-use radio_phy::channel::{awgn, fractional_delay, frequency_offset, mean_power, Rng};
+use radio_phy::channel::{awgn, fractional_delay, frequency_offset, mean_power, resample, Rng};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
 use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
@@ -483,6 +489,47 @@ fn listen(rate: f64, carrier: Option<f64>, shift: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// `cable`'s frames: level, octets, the gap between them in samples, the carrier.
+const CABLE_DBFS: f64 = -20.0;
+const CABLE_OCTETS: usize = 1000;
+const CABLE_GAP: usize = 4_000;
+const CABLE_CARRIER: f64 = 5.18e9;
+
+fn cable(snr_db: f64, frames: u32, rate: Rate, ppm: f64) -> Result<(), String> {
+    let cfg = IfftConfig::tx_default();
+    // Every point its own noise, the same each time.
+    let mut rng = Rng::new(0xcab1_e000 ^ (snr_db.to_bits() >> 32) ^ u64::from(rate.mbps()));
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let power = f64::from(ADC_FULL_SCALE).powi(2) * 10f64.powf(CABLE_DBFS / 10.0);
+    let mut write = |x: &[(f64, f64)]| {
+        awgn(x, snr_db, power, &mut rng).iter().try_for_each(|s| {
+            let limit = f64::from(ADC_FULL_SCALE);
+            let q = |v: f64| (v.round().clamp(-limit, limit - 1.0) as i16).to_le_bytes();
+            out.write_all(&[q(s.0), q(s.1)].concat())
+        })
+    };
+    let gap = vec![(0.0, 0.0); CABLE_GAP];
+    write(&gap).map_err(|e| e.to_string())?;
+    for number in 0..frames {
+        let x = build_ppdu(&test_frame(CABLE_OCTETS, number), rate, 0x5d, &cfg)
+            .map_err(|e| e.to_string())?;
+        let x: Vec<(f64, f64)> = x.iter().map(|s| (s.re as f64, s.im as f64)).collect();
+        let g = (power / mean_power(&x)).sqrt();
+        let mut burst: Vec<_> = x.iter().map(|s| (s.0 * g, s.1 * g)).collect();
+        burst.extend_from_slice(&gap);
+        // The phase between two free oscillators at a frame is anything.
+        let phase = 2.399_963 * f64::from(number);
+        let burst = frequency_offset(
+            &resample(&burst, ppm),
+            ppm * 1e-6 * CABLE_CARRIER,
+            FS,
+            phase,
+        );
+        write(&burst).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// The level's jumps that `stats` lists, dB, and how many of them.
 const JUMP_DB: f64 = 6.0;
 const JUMPS: usize = 20;
@@ -625,7 +672,7 @@ fn receive(
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]\n       rcap listen <rate Hz> [carrier Hz] [shift] < samples\n       rcap stats <rate Hz> [shift] < samples");
+        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]\n       rcap listen <rate Hz> [carrier Hz] [shift] < samples\n       rcap stats <rate Hz> [shift] < samples\n       rcap cable <snr dB> [frames] [rate Mb/s] [ppm] > samples");
         return ExitCode::from(2);
     };
     let path = Path::new(file);
@@ -663,6 +710,12 @@ fn main() -> ExitCode {
             let carrier = arg(2, "carrier", 0.0, 0.0..=100e9)?;
             let shift = arg(3, "shift", 0.0, 0.0..=15.0)?;
             listen(rate, (carrier > 0.0).then_some(carrier), shift as u32)
+        })(),
+        "cable" => (|| {
+            let snr = arg(1, "snr", 0.0, -20.0..=60.0)?;
+            let frames = arg(2, "frames", 100.0, 1.0..=100_000.0)?;
+            let rate = arg(3, "rate", 6.0, 6.0..=54.0).and_then(rate_of)?;
+            cable(snr, frames as u32, rate, arg(4, "ppm", 10.0, -40.0..=40.0)?)
         })(),
         "stats" => (|| {
             let rate = arg(1, "rate", FS, 1e6..=100e6)?;
