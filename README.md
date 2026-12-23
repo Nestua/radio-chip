@@ -9,7 +9,7 @@ One OFDM/LDPC core, three profiles:
 - **Wi-Fi 4 → 6/6E → 7** for anyone who builds Wi-Fi into a product;
 - **HaLow (802.11ah)** for industrial IoT.
 
-Status: **R0 — golden model.** See [`ROADMAP.md`](ROADMAP.md) for stages and
+Status: **R1 — over the air on SDR**, with the rest of R0 (golden model) beside it. See [`ROADMAP.md`](ROADMAP.md) for stages and
 [`BACKLOG.md`](BACKLOG.md) for current work.
 
 ## How it is built
