@@ -16,6 +16,10 @@
 #![allow(clippy::unwrap_used)]
 
 use radio_capture::sha512::{hex, sha512};
+use radio_phy::channel::{
+    awgn, fractional_delay, frequency_offset, mean_power, resample, tgn_taps, Doppler, Multipath,
+    Rng, TgnModel,
+};
 use radio_phy::convolutional::{encode, CodeRate};
 use radio_phy::interleaver::{interleave, interleaved_index};
 use radio_phy::mapper::{map_bits, mean_energy};
@@ -24,9 +28,14 @@ use radio_phy::ofdm::{
     data_subcarriers, pilot_polarity, IfftConfig, PILOT_BASE, PILOT_SUBCARRIERS,
 };
 use radio_phy::ppdu::{build_ppdu, data_bits, signal_bits, Rate};
-use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
+use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent, RxDataFixed};
+use radio_phy::rx_front::RxConfig;
+use radio_phy::rx_front_fixed::{
+    to_adc, FixedRxConfig, HandoffConfig, RxHandoffFixed, SignalVerdict, ADC_FULL_SCALE,
+};
 use radio_phy::rx_octets::RxOctets;
 use radio_phy::rx_ofdm::{decode_ppdu, RxOfdmConfig};
+use radio_phy::rx_ofdm_fixed::{clock_ratio, FixedOfdmConfig};
 use radio_phy::scrambler::Scrambler;
 use std::collections::BTreeMap;
 
@@ -334,5 +343,109 @@ fn printed_waveform_decodes() {
         assert_eq!((d.signal.rate, d.signal.length), (Rate::R36, 100));
         assert_eq!(d.psdu, a.psdu, "back-off {backoff}");
         assert_eq!(d.scrambler_seed, 0x5d, "back-off {backoff}");
+    }
+}
+
+/// Sample rate and carrier of the simulated link, Hz.
+const FS: f64 = 20e6;
+const CARRIER_HZ: f64 = 5.5e9;
+
+/// The streaming fixed-point receiver from the ADC's samples to the PSDU: `RxHandoffFixed`
+/// (detection, timing, CFO, offset) and `RxDataFixed` (FFT to descrambler), told nothing of
+/// where the frame is. SIGNAL's verdict goes back to the front 50 samples after it is made.
+/// The octets and the scrambler's seed of every frame decoded to its end.
+fn receive(adc: &[(i16, i16)]) -> Vec<(Vec<u8>, u8)> {
+    let pace = HandoffConfig::default();
+    let mut front = RxHandoffFixed::new(RxConfig::new(FS), FixedRxConfig::default(), pace);
+    let mut data = RxDataFixed::new(
+        RxOfdmConfig::default(),
+        FixedOfdmConfig::default(),
+        pace,
+        clock_ratio(FS, CARRIER_HZ),
+    )
+    .unwrap();
+    let mut due: Option<(usize, u8, Option<SignalVerdict>)> = None;
+    let (mut octets, mut seed, mut frames) = (Vec::new(), 0, Vec::new());
+    for (n, &s) in adc.iter().enumerate() {
+        for e in front
+            .push(s, usize::MAX)
+            .beats
+            .into_iter()
+            .flat_map(|b| data.push(b))
+        {
+            match e {
+                RxDataEvent::Verdict {
+                    packet, verdict, ..
+                } => due = Some((n + 50, packet, verdict)),
+                RxDataEvent::Start { .. } => octets.clear(),
+                RxDataEvent::Octet { octet, first } => {
+                    seed = first.map_or(seed, |f| f.seed);
+                    octets.push(octet);
+                }
+                RxDataEvent::End(RxDataEnd::Decoded) => frames.push((octets.clone(), seed)),
+                RxDataEvent::End(_) => {}
+            }
+        }
+        if let Some((_, tag, verdict)) = due.filter(|d| d.0 == n) {
+            due = None;
+            front.signal(tag, verdict);
+        }
+    }
+    frames
+}
+
+/// The exit gate of stage R0 (`ROADMAP.md`): the standard's worked example comes back through
+/// a simulated channel. The printed waveform (its hashes checked, rounded to the printed
+/// digits) goes through a channel, the two oscillators' offset (one ppm for carrier and
+/// sample clock) and noise into a 12-bit ADC at −12 dBFS, and the streaming fixed-point
+/// receiver must return the annex's PSDU and scrambler seed.
+///
+/// None of the 180 frames of the first three rows is lost; the bounds leave the fading ones
+/// room for another machine's floating point. The PER curves are `rxper`'s, not this test's.
+#[test]
+fn printed_waveform_decodes_through_simulated_channels() {
+    let a = load();
+    let f: Vec<(f64, f64)> = printed_waveform(&a)
+        .iter()
+        .map(|v| (f3(v.0).parse().unwrap(), f3(v.1).parse().unwrap()))
+        .collect();
+    let p = mean_power(&f);
+    let mut rng = Rng::new(0x0a99_e111);
+    let frames = 60;
+    for (name, model, snr_db, bounds) in [
+        ("AWGN", None, 18.0, 0..=0),
+        ("TGn B", Some(TgnModel::B), 30.0, 0..=3),
+        ("TGn D", Some(TgnModel::D), 30.0, 0..=3),
+        // The control: far below what 36 Mb/s needs, the count must see every loss.
+        ("AWGN", None, 2.0, frames..=frames),
+    ] {
+        let (mut lost, mut wrong) = (0, 0);
+        for _ in 0..frames {
+            let mut x = vec![(0.0, 0.0); 400];
+            x.extend_from_slice(&f);
+            x.extend(vec![(0.0, 0.0); 400]);
+            let x = match model {
+                None => fractional_delay(&x, rng.uniform()),
+                Some(m) => {
+                    Multipath::new(tgn_taps(m, false), Doppler::Static, 1, FS, &mut rng).apply(&x)
+                }
+            };
+            let ppm = (rng.uniform() * 2.0 - 1.0) * 40.0;
+            let turn = std::f64::consts::TAU * rng.uniform();
+            let x = frequency_offset(&resample(&x, ppm), ppm * 1e-6 * CARRIER_HZ, FS, turn);
+            let x = awgn(&x, snr_db, p, &mut rng);
+            // The gain a settled AGC would give this frame: −12 dBFS over the frame.
+            let level = mean_power(&x[400..400 + f.len()]);
+            let gain = f64::from(ADC_FULL_SCALE) * (10f64.powf(-1.2) / level).sqrt();
+            let got = receive(&to_adc(&x, gain));
+            let right = |g: &(Vec<u8>, u8)| g.0 == a.psdu && g.1 == 0x5d;
+            lost += usize::from(!got.iter().any(right));
+            wrong += got.iter().filter(|g| !right(g)).count();
+        }
+        println!("{name} {snr_db} dB: {lost} of {frames} lost, {wrong} decoded wrong");
+        assert!(
+            bounds.contains(&lost),
+            "{name} {snr_db} dB: {lost} of {frames}"
+        );
     }
 }

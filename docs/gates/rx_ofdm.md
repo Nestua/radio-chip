@@ -2061,3 +2061,27 @@ the guard. What does F cost, and does the integer data path hold through it?
     F's 1 050 ns. The floor is a 20 MHz matter.
 
 **Closed:** `channel.md` open question 5. Nothing in the model or the RTL is changed.
+
+## 2026-12-23 · R0-09 · The exit gate of stage R0: the standard's example back through simulated channels
+
+`ROADMAP.md`'s gate for R0 asks that the model encodes the standard's worked example and decodes it back through a simulated
+channel. The annex's waveform had been decoded on a clean channel from a known start, and simulated frames through channels;
+never the annex's own frame through a channel.
+
+**Test** (`g1_annex_i1_hashes.rs`, `printed_waveform_decodes_through_simulated_channels`, in CI; commit de96081). The 881 samples of
+Annex I.1, held to the print by their hashes and rounded to its three decimals (36 Mb/s, 100 octets), go through a channel, an
+oscillator offset uniform in ±40 ppm (carrier at 5.5 GHz and sample clock together), noise, and a 12-bit ADC at −12 dBFS. The
+streaming fixed-point receiver (`RxHandoffFixed` → `RxDataFixed`, default words) is told nothing of where the frame is, and
+must give the annex's PSDU and scrambler seed.
+
+| Channel | SNR | Lost of 60 |
+|---|---|---|
+| AWGN, a random fraction of a sample late | 18 dB | 0 |
+| TGn B, static, a new draw a frame | 30 dB | 0 |
+| TGn D, the same | 30 dB | 0 |
+| AWGN, the control | 2 dB | 60 |
+
+- **Command:** `cargo test -p radio-phy --test g1_annex_i1_hashes simulated -- --nocapture`.
+- **Mutants:** 5, all refused: the stream handed on 20 samples late (60 lost), the CFO word zeroed (52), the timing tracker started
+  with a wrong rate (3), and in the test another PSDU and another seed expected (60 each).
+- **What it is not:** a sensitivity figure (`rxper`'s curves are), nor an AGC: the gain is set from the received frame's own level.
