@@ -25,7 +25,8 @@
 //
 // in_en, taken with the sample: 0 leaves its correlation out (ADR 0008: the arithmetic runs only
 // while a search is open). The window takes the sample and out_valid marks it all the same, but
-// the products and sums hold, and out_re/out_im keep the last correlation made. The first
+// the products and sums hold, and out_re/out_im keep the last correlation made (after one
+// abandoned or reset halfway, a part of it: a value without a meaning). The first
 // sample with in_en is right at once: the window has every sample. out_re/out_im are undefined
 // until the first correlation made after reset.
 
