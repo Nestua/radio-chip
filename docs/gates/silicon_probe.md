@@ -4456,3 +4456,35 @@ hardened blocks' pins in both:
 - The IR drop (`ir_drop.sh`) is twice `mk7`'s at less power. Not looked into.
 - Commands: `probe_run.sh paths mg1_rx_all final`, `corner.sh mg1 typ|fast|slow`, `ir_drop.sh mg1_rx_all`.
   The endpoints were counted with `corner.sh`'s set-up and `find_timing_paths -path_delay min`.
+
+## 2026-12-23 · R0-08d · Idle pipelines hold their registers: 2 969 more flip-flops behind clock gates
+
+**Why.** Of the 31 754 flip-flops of `mg1_rx_all` outside its hardened blocks 7 781 had no clock gate, and most of
+them did not change once in noise (recorded switching): pipeline registers written in every cycle, whose valid
+bits alone say whether the data mean anything. The synthesis can gate only what has an enable.
+
+**What changed.** No bit and no cycle of any output with its valid. Each stage's data registers take a new value only
+with that stage's valid, in `ltf_corr1.sv` (the decision's correlator), `fft64.sv` (input, twiddle, product and
+butterfly registers), `rx_hand_slice.sv` (the rotator; the control's `v0` to `v3` are new inputs) and `dc_estimate.sv`
+(products and sums, from `start` until the estimate is out). `fft64.sv`: stage 0's twiddle, 1 for every label, is no
+longer a register. Between valids these outputs now hold their last value.
+
+**The whole receiver without its hardened blocks,** `clock_gate/synth.sh` with groups of at least 8, `mk7`'s set-up:
+
+| RTL | Clock gates | Flip-flops behind them | On the free clock | Synthesised area |
+|---|---|---|---|---|
+| a1f90d2 (`mg1`'s) | 272 | 23 973 | 7 781 | 13.38 mm² |
+| this change | 289 | 26 942 | **4 812** | 13.29 mm² |
+
+**G3,** the golden vectors unchanged: `fft64`, `decide`, `decide_t1`, `front`, `dc_estimate`, `handoff`, `handoff_n`,
+`handoff_forced`, `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n`: 0 mismatches.
+
+**Mutants:** eleven, each with one enable taken from the stage before or after it (or without `start`). Ten are refused by the block's own
+gate. The eleventh, the FFT's twiddle register enabled a stage early, passes, and is no error: the twiddle
+depends only on label bits that stay the same from the first half of a group, which is not multiplied, into the second.
+
+**The gated netlist** of the whole (289 gates) with the three gated blocks of 2026-12-22 passes G3 without delays
+(`clock_gate/g3.sh rx_top`): 21 runs, 85 976 samples, 2 498 events, 0 mismatches. With its gates held open: 408 142.
+
+*Not measured yet:* the power and the timing of a layout. Left on the free clock: the
+channel's multiplier and `|Hs|²` pipelines, the detectors' (they work in every sample), the control.
