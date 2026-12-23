@@ -346,9 +346,14 @@ module rx_decide
     assign res_energy       = en;
 
     always_ff @(posedge clk) begin
+        // The registers under `busy` are the decision's own arithmetic, read only from its strobe to
+        // dec_valid: they hold outside it, so the clock gates the synthesis inserts
+        // (ADR 0004) stop them between decisions.
         // -- the memory's outputs, registered
-        rq_a <= rd_a;
-        rq_b <= rd_b;
+        if (busy) begin
+            rq_a <= rd_a;
+            rq_b <= rd_b;
+        end
         // -- into the multiplier
         if (d_co) begin
             na_re <= ea_re;
@@ -362,10 +367,12 @@ module rx_decide
             nb_im <= eb_im;
         end
         // v0·conj(v1)
-        pq_rr <= wn_rr;
-        pq_ii <= wn_ii;
-        pq_ir <= wn_ir;
-        pq_ri <= wn_ri;
+        if (busy) begin
+            pq_rr <= wn_rr;
+            pq_ii <= wn_ii;
+            pq_ir <= wn_ir;
+            pq_ri <= wn_ri;
+        end
         n_fine <= d_f1;
         p_fine <= n_fine;
         // -- the tail's registers
@@ -381,24 +388,26 @@ module rx_decide
             ts_re <= (C_W+1)'(c1_re[OW'(int'(oc) - W)]) + (C_W+1)'(c_re);
             ts_im <= (C_W+1)'(c1_im[OW'(int'(oc) - W)]) + (C_W+1)'(c_im);
         end
-        qa_re <= unsigned'(wa_re);
-        qa_im <= unsigned'(wa_im);
-        qb_re <= unsigned'(wb_re);
-        qb_im <= unsigned'(wb_im);
-        qs_re <= unsigned'(ws_re);
-        qs_im <= unsigned'(ws_im);
-        m_a <= (2*C_W+1)'(qa_re) + (2*C_W+1)'(qa_im);
-        m_b <= (2*C_W+1)'(qb_re) + (2*C_W+1)'(qb_im);
-        m_s <= (2*C_W+3)'(qs_re) + (2*C_W+3)'(qs_im);
-        ez_re <= unsigned'(wz_re);
-        ez_im <= unsigned'(wz_im);
-        rhs <= rhs_n;
-        // The rules in two stages (the schedule's two): the difference, its sign.
-        d_conf  <= $signed({3'b0, conf, 1'b0}) - $signed((M_W+4)'(rhs));
-        d_coh   <= $signed({3'b0, coh, 1'b0}) - $signed((M_W+4)'(rhs));
-        ok_conf <= !d_conf[M_W+3];
-        ok_coh  <= !d_coh[M_W+3];
-        en_pos  <= en != '0;
+        if (busy) begin
+            qa_re <= unsigned'(wa_re);
+            qa_im <= unsigned'(wa_im);
+            qb_re <= unsigned'(wb_re);
+            qb_im <= unsigned'(wb_im);
+            qs_re <= unsigned'(ws_re);
+            qs_im <= unsigned'(ws_im);
+            m_a <= (2*C_W+1)'(qa_re) + (2*C_W+1)'(qa_im);
+            m_b <= (2*C_W+1)'(qb_re) + (2*C_W+1)'(qb_im);
+            m_s <= (2*C_W+3)'(qs_re) + (2*C_W+3)'(qs_im);
+            ez_re <= unsigned'(wz_re);
+            ez_im <= unsigned'(wz_im);
+            rhs <= rhs_n;
+            // The rules in two stages (the schedule's two): the difference, its sign.
+            d_conf  <= $signed({3'b0, conf, 1'b0}) - $signed((M_W+4)'(rhs));
+            d_coh   <= $signed({3'b0, coh, 1'b0}) - $signed((M_W+4)'(rhs));
+            ok_conf <= !d_conf[M_W+3];
+            ok_coh  <= !d_coh[M_W+3];
+            en_pos  <= en != '0;
+        end
 
         if (!rst_n) begin
             busy <= 1'b0;

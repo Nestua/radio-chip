@@ -1,0 +1,20 @@
+# rxlink spuridle: noise at −30 dBFS and a CW tone anywhere, 400 runs of 100000 samples a row
+# frames acquired; runs still searching at the end, events: the waiver as shipped | only from an event with a rise
+
+## the tone from power-on
+    -3 dB     1  108    71929 |    0   95    10285
+    +0 dB     0  400  4071294 |    0   64    14558
+    +3 dB     0  400  4399921 |    0    3     1425
+   +10 dB     0  400  4400000 |    0    0        0
+
+## after an acquired frame
+    -3 dB   400  108    71837 |  400   95    10285
+    +0 dB   400  278  1774078 |  400   64    14558
+    +3 dB   400   43   249041 |  400    3     1425
+   +10 dB   400    0        0 |  400    0        0
+
+## after a frame, then a 10 µs burst
+    -3 dB   400  108    70456 |  400   95    10285
+    +0 dB   400  269  1632280 |  400   64    14558
+    +3 dB   400   78   647394 |  400    3     1425
+   +10 dB   400  348  3828000 |  400    0        0

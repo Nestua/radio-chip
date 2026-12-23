@@ -27,6 +27,7 @@ path = "src/bin/rcap.rs"
 [dependencies]
 radio-phy = { path = "../radio-phy" }
 radio-capture = { path = "../radio-capture" }
+radio-mac = { path = "../radio-mac" }
 
 [lints]
 workspace = true

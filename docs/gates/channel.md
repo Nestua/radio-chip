@@ -152,8 +152,9 @@ Mutation check (each restored with `cp` + `touch`):
 1. RNG has no bit-level external reference (xoshiro256**'s reference outputs are not run here);
    its quality rests on the statistical checks and on every downstream curve matching theory.
    Acceptable for a simulator; revisit if a capture replay ever needs a shared stream.
-2. Phase noise is Wiener only. For R3 hardware (AD9361) a PLL-shaped profile (flat inside the
-   loop bandwidth) is more realistic; add it when the receiver's CPE tracking is tuned.
+2. ~~Phase noise is Wiener only. For R3 hardware (AD9361) a PLL-shaped profile (flat inside the
+   loop bandwidth) is more realistic; add it when the receiver's CPE tracking is tuned.~~ Done
+   with R0-07f: `channel::PllPhaseNoise`, `g1_pll_phase.rs`, `rxper pll`.
 3. R0-07d: drone air-to-ground channel: G0 2026-12-14 (below); the elevation-dependent K has no
    free source with fitted constants yet.
 4. TGn models are SISO here; MIMO angles, the moving-vehicle spike of model F (§4.7.2) and the

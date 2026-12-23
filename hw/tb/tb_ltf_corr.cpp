@@ -9,7 +9,10 @@
 // schedule counts on it) and match the model. Between samples the data inputs carry other
 // values. The first segment is then replayed with every 97th sample followed by the next after
 // 7, 5 and 1 clocks instead of 8: the early sample abandons the correlation in hand (no output
-// for it) and its own output is the model's. Last, a reset 1 to 13 clocks after a sample with a
+// for it) and its own output is the model's. Every segment is then replayed with
+// in_en low at two samples in five (after the first output): such a sample's output comes at its time with the
+// last correlation made, and the next with in_en is the model's. in_en between samples is the opposite of the
+// sample's. Last, a reset 1 to 13 clocks after a sample with a
 // full window must leave no output behind (run with +verilator+rand+reset+2: flip-flops
 // without a reset start at random values). Exit code 0 = gate passed.
 
@@ -52,6 +55,7 @@ struct Gate {
     bool compare = true;  // outputs are checked against the model (else only counted)
     long stray = 0;       // outputs seen while not comparing
     long resets = 0;      // resets in flight tried
+    long left_out = 0;    // samples with in_en low whose output was due
     std::deque<long> due;  // the tick at which each pending output must appear
     std::deque<std::pair<long, long>>* want = nullptr;
     const std::string* label = nullptr;
@@ -125,6 +129,7 @@ struct Gate {
         const size_t last = 159;  // a sample with a full window
         for (size_t n = 0; n <= last && n < s.z.size(); ++n) {
             dut.in_valid = 1;
+            dut.in_en = 1;
             dut.in_re = static_cast<uint32_t>(s.z[n].first) & ((1u << kZBits) - 1);
             dut.in_im = static_cast<uint32_t>(s.z[n].second) & ((1u << kZBits) - 1);
             tick();
@@ -147,7 +152,28 @@ struct Gate {
         compare = true;
     }
 
-    void run(Segment s, int early = 0) {
+    void run(Segment s, int early = 0, bool gated = false) {
+        std::vector<bool> en(s.z.size(), true);
+        if (gated) {
+            uint32_t x = 0x2545f491u;
+            std::deque<std::pair<long, long>> held;
+            for (size_t n = 0; n < s.z.size(); ++n) {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                if (n < 128) {
+                    en[n] = n == 127 || x % 5 >= 2;   // the first output's sample is correlated
+                } else {
+                    en[n] = x % 5 >= 2;
+                }
+                if (!s.has[n]) continue;
+                held.push_back(en[n] ? s.want.front() : held.back());
+                left_out += !en[n];
+                s.want.pop_front();
+            }
+            s.want = held;
+            s.label += "_gated";
+        }
         if (early) {
             std::deque<std::pair<long, long>> kept;
             for (size_t n = 0; n < s.z.size(); ++n) {
@@ -173,10 +199,12 @@ struct Gate {
             dut.in_valid = 1;
             dut.in_re = static_cast<uint32_t>(s.z[n].first) & ((1u << kZBits) - 1);
             dut.in_im = static_cast<uint32_t>(s.z[n].second) & ((1u << kZBits) - 1);
+            dut.in_en = en[n];
             // This tick is edge ticks + 1: the one that takes the sample.
             if (s.has[n]) due.push_back(ticks + 1 + kLatency);
             tick();
             idle();
+            dut.in_en = !en[n];
             if (early && n % 97 == 96) {
                 for (int i = 1; i < early; ++i) tick();
                 continue;
@@ -239,15 +267,16 @@ int main(int argc, char** argv) {
     for (auto& s : segments) {
         samples += static_cast<long>(s.z.size());
         g.run(s);
+        g.run(s, 0, true);
     }
     if (!segments.empty()) {
         for (int early : {7, 5, 1}) g.run(segments.front(), early);
         for (int after = 1; after < kLatency; ++after) g.reset_in_flight(segments.front(), after);
     }
-    std::printf("ltf_corr G3: %zu segments, %ld samples, %ld outputs, %ld resets in flight, "
-                "%ld mismatches\n",
-                segments.size(), samples, g.outputs, g.resets, g.mismatches);
-    if (g.outputs == 0) {
+    std::printf("ltf_corr G3: %zu segments, %ld samples, %ld outputs (%ld left out by in_en), "
+                "%ld resets in flight, %ld mismatches\n",
+                segments.size(), samples, g.outputs, g.left_out, g.resets, g.mismatches);
+    if (g.outputs == 0 || g.left_out == 0) {
         std::cerr << "no outputs compared — refusing to pass an empty gate\n";
         return 1;
     }

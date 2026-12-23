@@ -25,5 +25,6 @@ name = "radio-tools"
 version = "0.0.1"
 dependencies = [
  "radio-capture",
+ "radio-mac",
  "radio-phy",
 ]

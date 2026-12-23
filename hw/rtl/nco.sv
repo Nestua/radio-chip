@@ -41,15 +41,21 @@ module nco
         else if (in_valid) phase <= phase + P'(in_step);
     end
 
+    // ---- the stages' valids. Each stage's data are taken with its valid only, so that the
+    // synthesis can stop their clock between samples (ADR 0004).
+    logic [3:0] v;
+
     // ---- stage 1: sample and table address of this sample's phase
     logic signed [Y_BITS-1:0] y1_re, y1_im;
     logic [1:0]               q1;
     logic [L-3:0]             r1;
     always_ff @(posedge clk) begin
-        y1_re <= in_re;
-        y1_im <= in_im;
-        q1    <= phase[P-1 -: 2];
-        r1    <= phase[P-3 -: L-2];
+        if (in_valid) begin
+            y1_re <= in_re;
+            y1_im <= in_im;
+            q1    <= phase[P-1 -: 2];
+            r1    <= phase[P-3 -: L-2];
+        end
     end
 
     // ---- stage 2: quarter-wave table, folded by quadrant
@@ -59,14 +65,16 @@ module nco
     assign tc = nco_cos(int'(r1));
     assign ts = nco_sin(int'(r1));
     always_ff @(posedge clk) begin
-        unique case (q1)
-            2'd0: begin c2 <= tc;  s2 <= ts;  end
-            2'd1: begin c2 <= -ts; s2 <= tc;  end
-            2'd2: begin c2 <= -tc; s2 <= -ts; end
-            default: begin c2 <= ts; s2 <= -tc; end
-        endcase
-        y2_re <= y1_re;
-        y2_im <= y1_im;
+        if (v[0]) begin
+            unique case (q1)
+                2'd0: begin c2 <= tc;  s2 <= ts;  end
+                2'd1: begin c2 <= -ts; s2 <= tc;  end
+                2'd2: begin c2 <= -tc; s2 <= -ts; end
+                default: begin c2 <= ts; s2 <= -tc; end
+            endcase
+            y2_re <= y1_re;
+            y2_im <= y1_im;
+        end
     end
 
     // ---- stage 3: complex product (exact). Each of the four products in a module of its
@@ -77,8 +85,10 @@ module nco
     smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_rs (.a(y2_re), .b(s2), .y(m_rs));
     smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_ic (.a(y2_im), .b(c2), .y(m_ic));
     always_ff @(posedge clk) begin
-        p3_re <= m_rc - m_is;
-        p3_im <= m_rs + m_ic;
+        if (v[1]) begin
+            p3_re <= m_rc - m_is;
+            p3_im <= m_rs + m_ic;
+        end
     end
 
     // ---- stage 4: narrow to Z bits
@@ -86,11 +96,12 @@ module nco
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Z_BITS)) u_rs_re (.in(p3_re), .out(n_re));
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Z_BITS)) u_rs_im (.in(p3_im), .out(n_im));
     always_ff @(posedge clk) begin
-        out_re <= n_re;
-        out_im <= n_im;
+        if (v[2]) begin
+            out_re <= n_re;
+            out_im <= n_im;
+        end
     end
 
-    logic [3:0] v;
     always_ff @(posedge clk) begin
         if (!rst_n) v <= '0;
         else        v <= {v[2:0], in_valid};

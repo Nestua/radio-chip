@@ -391,21 +391,29 @@ module rx_handoff_n
             {vm, v0, v1, v2, v3, v4} <= {fetch, vm, v0, v1, v2, v3};
         end
         fm    <= ft == '0;
-        phm   <= phase;
+        if (fetch) begin
+            phm   <= phase;
+        end
         f0    <= fm;
-        ph0   <= phm;
+        if (vm) begin
+            ph0   <= phm;
+        end
         // stage 1: the table address of its phase
         f1    <= f0;
-        q1    <= ph0[P-1 -: 2];
-        r1    <= ph0[P-3 -: L-2];
+        if (v0) begin
+            q1    <= ph0[P-1 -: 2];
+            r1    <= ph0[P-3 -: L-2];
+        end
         // stage 2: the quarter-wave table, folded by quadrant
         f2    <= f1;
-        unique case (q1)
-            2'd0: begin c2 <= tc;  s2 <= ts;  end
-            2'd1: begin c2 <= -ts; s2 <= tc;  end
-            2'd2: begin c2 <= -tc; s2 <= -ts; end
-            default: begin c2 <= ts; s2 <= -tc; end
-        endcase
+        if (v1) begin
+            unique case (q1)
+                2'd0: begin c2 <= tc;  s2 <= ts;  end
+                2'd1: begin c2 <= -ts; s2 <= tc;  end
+                2'd2: begin c2 <= -tc; s2 <= -ts; end
+                default: begin c2 <= ts; s2 <= -tc; end
+            endcase
+        end
         // stage 3: the product; stage 4: narrowed (in the slices)
         f3    <= f2;
         f4    <= f3;
@@ -416,7 +424,7 @@ module rx_handoff_n
         rx_hand_slice u_slice (
             .clk, .in_valid, .wr_cnt, .in_re(in_re[c]), .in_im(in_im[c]), .rd_en, .rd_ptr,
             .declare, .w_v, .w_second, .est_start, .cfo(cfo_q), .rst_n, .c2, .s2,
-            .v4, .wp, .rp, .out_re(out_re[c]), .out_im(out_im[c])
+            .v0, .v1, .v2, .v3, .v4, .wp, .rp, .out_re(out_re[c]), .out_im(out_im[c])
         );
     end
 

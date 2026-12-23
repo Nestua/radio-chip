@@ -1,9 +1,12 @@
-# front_stim.py <packets|noise|off> <stimulus>   for esim.cpp: the receiver front at 20 MS/s, a
+# front_stim.py <packets|noise|off|tone|toneidle> <stimulus>   for esim.cpp: the receiver front at 20 MS/s, a
 # sample every 8 clocks, inputs as in hw/tb/tb_front.cpp. packets: the first 1 700 samples of the
 # golden vectors' long_stream (hw/vectors/front.txt, W = 12): two packets, with noise around them;
 # the acquisitions are expected in their cycles, bit for bit, and in no other. noise: Gaussian,
 # 100 LSB a rail, no acquisition expected; off: the clock runs, no samples come.
-import os, random, sys
+# tone: the noise with a CW tone 10 dB over it, 0.9 MHz, which keeps the search on from power-on
+# (rx_front.md, 2026-12-23); toneidle: the same samples with detector A's search disabled, as the
+# front would idle under them.
+import math, os, random, sys
 mode, stim = sys.argv[1:3]
 WARM, LAT = 100, 3
 theta, theta_b, x, q = 185, 410, [], {}
@@ -18,7 +21,8 @@ if mode == "packets":
         x.append(list(map(int, f)))
     assert len(x) == 1700 and len(q) == 2
 else:
-    r = random.Random(1); x = [[max(-2048, min(2047, round(r.gauss(0, 100)))) for _ in "iq"] + [1, 1] for _ in range(1200)]
+    r = random.Random(1); a = 447 if mode.startswith("tone") else 0; sa = int(mode != "toneidle")
+    x = [[max(-2048, min(2047, round(r.gauss(0, 100) + a * math.cos(2 * math.pi * (0.045 * n - c / 4))))) for c in (0, 1)] + [sa, 1] for n in range(1200)]
 b = lambda v, n: [v >> i & 1 for i in range(n)]
 names = lambda p, n: [f"{p}[{i}]" for i in range(n)]
 rows = [[0, 0, 0, 0] + [0] * 24] * 20; due = {}

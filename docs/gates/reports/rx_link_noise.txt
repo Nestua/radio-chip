@@ -1,0 +1,7 @@
+# rxlink noise: events and acquisitions on 7.997e8 samples of ±8.3 MHz noise at −30 dBFS; the budget of A gives 20 events
+      A: 21 events (2.63e-8 a sample), 0 acquisitions
+    A,B: 32 events (4.00e-8 a sample), 0 acquisitions
+     2A: 16 events (2.00e-8 a sample), 0 acquisitions
+   2A,B: 27 events (3.38e-8 a sample), 0 acquisitions
+     4A: 18 events (2.25e-8 a sample), 0 acquisitions
+   4A,B: 29 events (3.63e-8 a sample), 0 acquisitions

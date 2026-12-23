@@ -2061,3 +2061,156 @@ the guard. What does F cost, and does the integer data path hold through it?
     F's 1 050 ns. The floor is a 20 MHz matter.
 
 **Closed:** `channel.md` open question 5. Nothing in the model or the RTL is changed.
+
+## 2026-12-23 · R0-09 · The exit gate of stage R0: the standard's example back through simulated channels
+
+`ROADMAP.md`'s gate for R0 asks that the model encodes the standard's worked example and decodes it back through a simulated
+channel. The annex's waveform had been decoded on a clean channel from a known start, and simulated frames through channels;
+never the annex's own frame through a channel.
+
+**Test** (`g1_annex_i1_hashes.rs`, `printed_waveform_decodes_through_simulated_channels`, in CI; commit de96081). The 881 samples of
+Annex I.1, held to the print by their hashes and rounded to its three decimals (36 Mb/s, 100 octets), go through a channel, an
+oscillator offset uniform in ±40 ppm (carrier at 5.5 GHz and sample clock together), noise, and a 12-bit ADC at −12 dBFS. The
+streaming fixed-point receiver (`RxHandoffFixed` → `RxDataFixed`, default words) is told nothing of where the frame is, and
+must give the annex's PSDU and scrambler seed.
+
+| Channel | SNR | Lost of 60 |
+|---|---|---|
+| AWGN, a random fraction of a sample late | 18 dB | 0 |
+| TGn B, static, a new draw a frame | 30 dB | 0 |
+| TGn D, the same | 30 dB | 0 |
+| AWGN, the control | 2 dB | 60 |
+
+- **Command:** `cargo test -p radio-phy --test g1_annex_i1_hashes simulated -- --nocapture`.
+- **Mutants:** 5, all refused: the stream handed on 20 samples late (60 lost), the CFO word zeroed (52), the timing tracker started
+  with a wrong rate (3), and in the test another PSDU and another seed expected (60 each).
+- **What it is not:** a sensitivity figure (`rxper`'s curves are), nor an AGC: the gain is set from the received frame's own level.
+
+## 2026-12-23 · R0-09 · How fast the model runs, and three to six times faster with the same bits
+
+Stage R1 wants "the same model running in real time on a PC". Nobody had measured how far it is. A 20 MHz channel is 20 Msample/s.
+
+**Measured** (new tool `rxspeed`: two million samples a row, frames of 1500 octets 16 µs apart, 28 dB; one thread of an Apple M5, best of
+three, other jobs on the machine; Msample/s; all frames decoded in every row):
+
+| Stream | `RxHandoffFixed` before | now | with `RxDataFixed` before | now |
+|---|---|---|---|---|
+| noise | 5.2 | 28.9 | 5.2 | 28.6 |
+| 6 Mb/s | 4.4 | 13.1 | 2.8 | 8.3 |
+| 24 Mb/s | 4.3 | 12.7 | 1.5 | 6.1 |
+| 54 Mb/s | 4.4 | 11.5 | 1.0 | 4.8 |
+
+**What changed; no output bit did:**
+- `viterbi.rs`: the add-compare-select step butterfly by butterfly, path metrics in 16 bits while the soft values stay within ±127
+  (64 bits from the first larger one on), survivors in one word, and the streaming decoder's walk back stops where it meets the walk before it.
+- `rx_front_fixed.rs`: the search correlator runs only while a search is open, as in the RTL (ADR 0008); a traced sample
+  (`push_traced`, what `rvec` uses) still has every value.
+
+**Evidence.**
+- The old step, state by state, is kept in the tests as the reference: 280 000 steps, seven kinds of soft values.
+- `the_untraced_front_decides_as_the_traced_one` (`g2_rx_front.rs`): 683 searches, 424 acquisitions, no difference.
+- Eleven simulations print the same on the old model and on this one, line for line: `rxper stream 120`, `fixedw 60`, `awgn 60`,
+  `tgn 30`; `rxlink masters 100`, `event 100`, `pair 100`, `spur 4`; `rxagc loop 40`, `release 40`, `per 40`.
+- **Mutants:** 14 refused, the review's below, 11 in the decoder and 2 in the front (the correlator never run, and started 150 samples after the first
+  position). Started 127 samples after it nothing is lost; 140 passes the test, for the 13 positions it drops hold no maximum there.
+- **An independent review** ran old and new in one program: 200 000 blocks through the decoders (16 kinds of soft values, all depths, clones
+  in mid-stream), 2 400 set-ups of the front (17.8 million samples, 5 263 acquisitions, 1 to 8 chains), 1 800 frames through the whole receiver:
+  the same decisions, bits and beats. It found one difference, now closed: with traced and untraced samples mixed on one front, the
+  trace's energy after a gap summed old values. It is `None` there now, until GI − B correlations have been made again; the test mixes them
+  too, and a mutant one position short is refused. Beyond 2^30 steps of the largest 32-bit soft values the 64-bit metrics would overflow (they saturated); a
+  PPDU has under 2^16.
+
+**What it means for R1.** A receiver in real time at 20 MHz does not fit in one thread of this model at full air time; listening does. At 54 Mb/s
+it is a factor of 4 short. Splitting the front, the symbols and the decoder over threads is the next thing to try; a channel of 5 MHz is
+within reach already but for the highest rate. Recording and decoding later needs none of it.
+
+## 2026-12-23 · R0-09 · The front 1.2 to 1.9 times faster again, bit for bit the same
+
+A profile of the receiver at 54 Mb/s showed the front alone at 11.8 Msample/s: threads would not have brought it to 20. About a quarter of its
+time went into allocating a list of beats for every sample, and some into checking the configuration again at each one.
+
+**Measured** (`rxspeed`, one thread of an Apple M5, best of three, old and new minutes apart; Msample/s; all frames decoded):
+
+| Stream | Front before | now | Receiver before | now |
+|---|---|---|---|---|
+| noise | 28.7 | 34.4 | 28.9 | 34.2 |
+| 6 Mb/s | 14.5 | 26.8 | 8.5 | 11.8 |
+| 24 Mb/s | 13.4 | 23.1 | 6.4 | 7.7 |
+| 54 Mb/s | 11.8 | 19.4 | 4.9 | 5.7 |
+
+**What changed** (`rx_front_fixed.rs`): the configuration is checked once, in `new`; `RxHandoffFixed::push_into` adds the beats to the caller's buffer
+(`push` and `push_link` are as before); detector B's 16 products run over samples lying in one piece, in 32 bits (13-bit samples, 3-bit taps).
+
+**Evidence.**
+- `make -C hw vectors`: no vector changed. `cargo test --release -p radio-phy -p radio-tools`: all pass.
+- Eight simulations print the same bytes on main (af055ac) and here: `rxper stream 40`; `rxagc per 20`, `edge 20`, `hold 20`, `loop 20`, `release 20`;
+  `rxfront slotbfix 200`, `g2 100`.
+- `push_into` gives `push`'s beats, holds and acquisitions, in a buffer that grows over the stream and with a second chain present (`g2_rx_handoff_link.rs`).
+- **Mutants:** 10, all refused. "Every configuration is valid" lived at first: the coefficients of an invalid one are zero, so it found nothing anyway.
+  The test now looks at the event and the DC blocker's output too.
+
+**What is left for R1:** at 54 Mb/s the front takes 51 ns a sample and the rest about 125. The front, the symbols and the decoder on threads of their own, and
+frames decoded side by side (no frame needs another's bits), would leave the front as the limit, at about the 20 Msample/s needed.
+
+## 2026-12-23 · R0-09 · The receiver over several threads
+
+After SIGNAL's verdict nothing of a packet reaches another packet or the front. So the caller's thread runs the front and each packet up to the
+verdict, and a worker takes the data path as it stands with the rest of the packet's beats: tracking, demapping, decoder and octets
+(`radio_tools::pipeline::RxPipeline`). `radio-phy` is not changed; no thread waits for an answer from another, so the result does not depend on timing.
+
+**Measured** (`rxspeed`, Apple M5 with 4 fast and 6 slow cores, two million samples a row, best of three; Msample/s; all frames decoded in every column):
+
+| Stream | Front alone | One thread | +1 worker | +2 | +3 | +4 |
+|---|---|---|---|---|---|---|
+| noise | 36.0 | 34.4 | 35.7 | 35.0 | 33.0 | 33.6 |
+| 6 Mb/s | 26.6 | 12.1 | 20.2 | 23.8 | 23.8 | 23.6 |
+| 24 Mb/s | 22.7 | 7.8 | 11.2 | 18.1 | 18.7 | 18.1 |
+| 54 Mb/s | 17.3 | 4.7 | 5.9 | 9.2 | 10.8 | 10.3 |
+
+**The estimate of the entry before was wrong:** 54 Mb/s was to end near 20 and ends at 11 to 12 (ten million samples: 11.7 with 4 workers, 12.3 with 8). The caller's
+thread spends about 90 % of its time in the front, so the front is the limit; but the front itself is slower while other cores work. Alone it does 18 to 19 on this
+stream; beside 1, 2, 3 and 5 threads that only multiply numbers, sharing nothing with it, 16 to 17, 15, 14 and 12. That is this laptop, not the split.
+
+**For R1:** 20 Msample/s is there for noise and 6 Mb/s without a pause between frames, nearly for 24 Mb/s, and not for 54 Mb/s, which needs a front some 1.7 times faster,
+or air that is empty part of the time: noise runs at 33.
+
+**Evidence** (`crates/radio-tools/tests/pipeline.rs`, against the plain loop over the model on one thread):
+- 150 scenes of 12 frames, some over one another, some near the noise, some cut by the end: the same acquisitions, packets and events in the same order with
+  0, 1 and 3 workers, and the same hold on the gain after every piece of 1, 97 or 4096 samples.
+- **Mutants:** 13; 10 refused. Nine lived at first: SIGNAL's verdict only moves the hold, which the pipeline did not show, and no scene
+  ended between a declaration and its first beat. `RxPipeline::hold` and such scenes were added. The three that live change nothing: two are in branches the hand-off does
+  not reach today (a packet without a mark; two declarations within the start delay of 20 samples), one splits at the verdict instead of the start, which come together.
+
+**Not this:** an answer within a SIFS. Packets are handed over whole, so a PC that must acknowledge needs another arrangement.
+
+## 2026-12-23 · R0-09 · 20 Msample/s at every rate on a laptop; the speeds of the entry before corrected
+
+**Correction.** The table of the entry before was measured minutes after an hour of full load, on a hot laptop. The same program measured cool, 40 minutes later:
+54 Mb/s with 3 workers 16.0 instead of 10.8 Msample/s, 24 Mb/s 20.3 instead of 18.7. Its statement that busy cores slow the front from 19 to 12 was
+the heat too: cool, the front on 54 Mb/s does 30 alone, 30, 28 to 29, 25 to 27 and 21 to 22 beside 1, 2, 3 and 5 threads busy with something else.
+
+**Measured now** (`rxspeed`, Apple M5, cool, two million samples a row, best of three, the second of two runs; Msample/s; every frame decoded in every column):
+
+| Stream | Front, one thread: entry before | now | Receiver, one thread | +2 workers | +4 | +6 | +8 |
+|---|---|---|---|---|---|---|---|
+| noise | 36.7 | 41.0 | 40.1 | 38.8 | 38.7 | 39.3 | 38.6 |
+| 6 Mb/s | 28.4 | 32.5 | 13.1 | 26.9 | 27.6 | 27.4 | 27.4 |
+| 24 Mb/s | 24.5 | 31.1 | 8.3 | 18.2 | 25.1 | 24.9 | 24.4 |
+| 54 Mb/s | 19.9 | 28.8 | 6.2 | 12.8 | 18.6 | 22.0 | 21.9 |
+
+**For R1:** a 20 MHz channel's 20 Msample/s is reached at every rate measured with frames 16 µs apart, with 6 workers on a cool laptop. The margin at 54 Mb/s is 10 %, and heat takes more
+than that; a real link's air is not full. Not shown: samples arriving from a radio, and what happens when the receiver falls behind it.
+
+**What changed; no output bit did:**
+- `fixed.rs`: `requantize` narrows in 64 bits instead of 128.
+- `rx_front_fixed.rs`: the search correlator's window lies in one piece, its two halves are added before the taps, and its sums are in 32 bits where Z + T ≤ 24
+  (12 and 8 as shipped; 64 bits beyond); detector B compares in 64 bits; the values for `push_traced` are only written when it asks.
+
+**Evidence.**
+- `requantize` against its first form in 128 bits, kept in the tests: all shifts from 90 fractional bits down, both overflow modes, the three roundings, ties and their neighbours,
+  the ends of 64 bits. The correlator against `ltf_corr` at five pairs of widths, on noise and at the largest sums.
+- `make -C hw vectors`: no vector changed.
+- Eight simulations print the same bytes on af055ac (before today's speed work) and here: `rxper stream 40`; `rxagc per 20`, `edge 20`, `hold 20`, `loop 20`,
+  `release 20`; `rxfront slotbfix 200`, `g2 100`.
+- **Mutants:** 12, 10 refused. "Old trace values left in place" lived at first: a sample refused for a missing chain would have told the one before; a test
+  was added. The two that live: 32 bits never used (slower, the same), and used up to Z + T = 25, where the bound is exceeded but the real taps' sum is not.

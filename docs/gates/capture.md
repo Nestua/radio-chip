@@ -131,7 +131,7 @@ reader and writer.
    SDR's clock) defined before it means anything; that is R1's.
 3. Recording from an SDR is not here: R1 chooses the SDR and its driver. This block is what
    every recorder will write and every analysis will read.
-4. `rcap replay` runs the front only. The decode of what it finds comes with R0-09.
+4. Closed 2026-12-23 (last entry): `rcap decode`. `rcap replay` runs the front only.
 5. Captures live outside git (`/captures/`); a journal entry names a capture by its
    `core:sha512`.
 
@@ -170,3 +170,65 @@ the specification is not (a multi-byte datatype without `_le`/`_be`): its "valid
 than the specification's.
 
 **Evidence:** `cargo test -p radio-capture` — 10 tests pass; this entry's pull request.
+
+## 2026-12-23 · R0-13 · `rcap decode`: a recording's frames read to their check sequence (open question 4)
+
+`rcap replay` listed where frames begin. `rcap decode <file> [shift]` runs the whole fixed-point receiver (`RxHandoffFixed`,
+`RxDataFixed`) over a capture and prints for every frame its place, CFO, level, SNR, rate and length, whether its FCS holds and, if so, type and
+addresses; then the counts. Recording a link and reading it later needs no real time from the model (R1).
+
+**New:** `radio-mac/src/frame.rs`, the CRC-32 of the FCS and the header's fields. `rcap synth` now writes data frames with a header
+and an FCS, at any of the eight rates.
+
+| Reference | Test |
+|---|---|
+| Annex I.1's PSDU ends with its own FCS, as the standard prints it; each of its 800 bits flipped is seen | `g1_frame.rs` |
+| `zlib.crc32` of CPython, 15 messages (`tools/ref/crc32_python.py`) | `g1_frame.rs` |
+| The header by hand from §9.2.4.1 and Table 9-1: 12 frame types, retry, protected, short frames | `g1_frame.rs` |
+| Known captures (`synth`, our simulator): 8 frames at each of 8 rates, 12 to 30 dB: place, CFO (five standard deviations), level (0.5 dB), SNR (2 dB), rate, length, FCS, addresses; a burst over a frame and a frame cut by the end have a bad FCS; 16-bit samples with a shift of 4; noise gives none | `g1_capture_replay.rs` |
+
+- **Mutants:** 17, 16 refused. The one that lives never gives SIGNAL's verdict back to the front: that verdict ends the stream early and frees the
+  gain, and a recording has no gain to hold. `rxper stream` and `rxagc` test it.
+- **The SNR** compares the two long training symbols; an ADC's DC offset counts as signal.
+- **Not shown:** a frame of a commercial radio. The captures here are our own simulator's, so this is not G5.
+
+## 2026-12-23 · R0-13 · `rcap tx`: numbered test frames for a radio to send, and their loss at the other end
+
+The other half of a recorded link for R1. `rcap tx <file> [frames] [rate] [octets] [gap µs]` writes numbered test frames as a `ci16_le` capture at
+20 Msample/s, mean level −14 dBFS (no value reached a rail in 200 frames of 1500 octets at 6 and at 54 Mb/s). `rcap decode` prints each one's
+number and, at the end, the loss between the first number that came and the last. Frames lost before the first or after the last
+are not in that figure: the recording does not say whether they were sent while it ran.
+
+- **The command writes a file and sends nothing.** Band, power and place are for whoever connects a radio.
+- **Test** (`g1_capture_replay.rs`, our transmitter to our receiver, so not G1): 9 frames of 200 octets at 24 Mb/s; the level, the gap and the length worked by
+  hand; received with frame 3 missing, 5 twice, 6 damaged and the last cut off: "6 of 8 came".
+- **Mutants:** 9, 8 refused. The one that lives lets `tx` ask for more than 4095 octets: the transmitter refuses them itself.
+
+## 2026-12-23 · R0-13 · `rcap decode` on several threads
+
+`decode` now runs `radio_tools::pipeline::RxPipeline` (`docs/gates/rx_ofdm.md`, same date) on all the computer's cores. Its output on three captures
+(5 frames at 6 and at 54 Mb/s, 200 test frames of 1500 octets) is byte for byte that of main (af055ac). A frame's level and SNR are measured when it is
+declared, so they do not depend on how fast the threads are. New in the test: frames each 3 dB weaker than the one before, whose levels must come out in
+that order. A packet that the end of the capture leaves unread now has a line of its own; it was only counted before.
+
+## 2026-12-23 · R0-13 · `rcap listen`: the receiver on samples as they come
+
+`rcap listen <rate Hz> [carrier Hz] [shift]` is `decode` over raw `ci16_le` samples from standard input, for a radio's program to pipe into.
+`radio_tools::intake` reads and scales them on a thread of its own, with room for a second of samples. Nothing is dropped there: when the room is
+full the input waits, a warning goes to standard error and the last line says how often. A radio's own program loses samples then.
+
+- **Test** (`g1_capture_replay.rs`): on `synth`'s capture through a pipe, in pieces that cut the samples, `listen` prints what `decode` prints, with
+  two carriers, with two bits dropped, and with the input ending inside a sample. `intake`'s own tests make it fall behind and keep up.
+- **Mutants:** 17, all refused by the final tests. Two lived at first: the carrier ignored and the samples beyond the ADC not counted.
+- **A minute at the pace of a radio,** 20 Msample/s from `rcap tx`'s frames repeated without noise (1500 octets, 100 µs apart), on the ten-core M5 laptop, one run each:
+
+| Rate | Whole frames that came | Furthest behind | Input had to wait |
+|---|---|---|---|
+| 54 Mb/s | 174 346 of 174 346 | 414 ms | never |
+| 6 Mb/s | 28 244 of 28 244 | 63 ms | never |
+
+  The first version, which scaled sample by sample on the receiver's thread, took 61.9 s for the minute at 54 Mb/s. Without a pace the 2.17 s of
+  54 Mb/s frames now take 1.77 s (24.5 Msample/s; 1.92 to 2.18 s before). **The margin at 54 Mb/s is small:** a laptop that is hot or has other work can fall behind.
+- **In exact silence the front sometimes declares a packet:** 23 times in that minute at 54 Mb/s, each within zeros after a frame, level −∞; SIGNAL refuses
+  each and no frame was lost by it. A radio's samples always have noise; not looked into.
+- **Not shown:** a radio. No sample here came from one.

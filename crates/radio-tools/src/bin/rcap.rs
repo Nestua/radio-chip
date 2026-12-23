@@ -3,22 +3,40 @@
 //! Usage: `cargo run -q --release -p radio-tools --bin rcap -- <command> <file.sigmf-meta> [args]`
 //! - `info`: the metadata, the number of samples and the duration.
 //! - `verify`: reads the dataset through and checks its length and SHA-512.
-//! - `synth [frames] [snr dB]`: writes a simulated capture (6 Mb/s frames through the channel
-//!   simulator into the 12-bit ADC, `ci16_le`), with an annotation at each frame: a known
-//!   capture for testing whatever reads captures.
+//! - `synth [frames] [snr dB] [rate Mb/s]`: writes a simulated capture (data frames with a MAC
+//!   header and an FCS, at 6 Mb/s unless given, through the channel simulator into the 12-bit
+//!   ADC, `ci16_le`), with an annotation at each frame: a known capture for testing whatever
+//!   reads captures.
 //! - `replay [shift]`: runs the fixed-point receiver front over a `ci16_le` capture and lists
 //!   its acquisitions. `shift` (default 0) drops that many low bits first: an SDR's 16-bit
 //!   samples to the model's 12-bit ADC is 4.
+//! - `decode [shift]`: the whole fixed-point receiver over the capture: every frame it finds
+//!   with its rate, length, CFO, level, SNR, whether its FCS holds, and what the MAC header
+//!   says; then the counts, and of `tx`'s frames how many of the numbers sent came.
+//! - `listen <rate Hz> [carrier Hz] [shift]` (no file): `decode` over raw `ci16_le` samples from
+//!   standard input as they come, for a radio's program to pipe into; the carrier, if given,
+//!   lets the receiver derive the sampling clock's error from the CFO (0: not known). It ends
+//!   with the input, and says how far it fell behind it.
+//! - `tx [frames] [rate Mb/s] [octets] [gap us]`: writes numbered test frames as the samples a
+//!   radio would send, 16 bits, `ci16_le` (100 frames of 1000 octets at 6 Mb/s, 1000 us apart,
+//!   unless given). It writes a file and sends nothing: what may go on the air, where and at
+//!   what power is for whoever connects a radio.
 
+use radio_tools::intake::{Intake, BLOCK};
+use radio_tools::pipeline::{RxPacket, RxPipeline};
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::process::ExitCode;
 
 use radio_capture::sigmf::{Annotation, Datatype, Meta, Reader, Recording};
+use radio_mac::frame::{check, fcs, Header};
 use radio_phy::channel::{awgn, fractional_delay, frequency_offset, mean_power, Rng};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
+use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
 use radio_phy::rx_front::RxConfig;
 use radio_phy::rx_front_fixed::{to_adc, FixedRxConfig, RxFrontFixed, ADC_FULL_SCALE};
+use radio_phy::rx_ofdm_fixed::clock_ratio;
 
 const FS: f64 = 20e6;
 
@@ -76,20 +94,110 @@ fn verify(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn synth(path: &Path, frames: usize, snr_db: f64) -> Result<(), String> {
+/// The rate of `mbps` megabits a second (at 20 MHz).
+fn rate_of(mbps: f64) -> Result<Rate, String> {
+    [
+        Rate::R6,
+        Rate::R9,
+        Rate::R12,
+        Rate::R18,
+        Rate::R24,
+        Rate::R36,
+        Rate::R48,
+        Rate::R54,
+    ]
+    .into_iter()
+    .find(|r| f64::from(r.mbps()) == mbps)
+    .ok_or(format!("no rate of {mbps} Mb/s"))
+}
+
+/// A data frame of `len` octets with its FCS, between locally administered addresses.
+fn data_frame(len: usize, number: usize) -> Vec<u8> {
+    let mut f = vec![0x08, 0x00, 0x00, 0x00];
+    f.extend([0x02, 0, 0, 0, 0, 0x01]);
+    f.extend([0x02, 0, 0, 0, 0, 0x02]);
+    f.extend([0x02, 0, 0, 0, 0, 0x03]);
+    f.extend(((number as u16) << 4).to_le_bytes());
+    f.extend((f.len()..len.saturating_sub(4)).map(|i| (i * 29 + number) as u8));
+    f.extend(fcs(&f));
+    f
+}
+
+/// The first octets of a test frame's body, before its number (four octets, low first).
+const TEST_MARK: [u8; 8] = *b"nestua-t";
+/// Octets of a test frame at the least: header, mark, number, FCS.
+const TEST_MIN: usize = 24 + 8 + 4 + 4;
+/// The level `tx` writes at: OFDM's peaks stand some 10 dB above its mean.
+const TX_DBFS: f64 = -14.0;
+
+/// Test frame `number`, of `len` octets with its FCS.
+fn test_frame(len: usize, number: u32) -> Vec<u8> {
+    let mut f = data_frame(len.max(TEST_MIN), number as usize);
+    let end = f.len() - 4;
+    f[24..32].copy_from_slice(&TEST_MARK);
+    f[32..36].copy_from_slice(&number.to_le_bytes());
+    let sum = fcs(&f[..end]);
+    f[end..].copy_from_slice(&sum);
+    f
+}
+
+/// The number of a test frame, from its octets without the FCS.
+fn test_number(body: &[u8]) -> Option<u32> {
+    let rest = body.get(24..)?.strip_prefix(&TEST_MARK)?;
+    rest.first_chunk::<4>().map(|n| u32::from_le_bytes(*n))
+}
+
+fn tx(path: &Path, frames: u32, rate: Rate, octets: usize, gap_us: usize) -> Result<(), String> {
+    let cfg = IfftConfig::tx_default();
+    let gap = gap_us * (FS / 1e6) as usize;
+    let mut meta = Meta::new(Datatype::Ci16Le, FS, None);
+    meta.description = Some(format!(
+        "rcap tx: {frames} numbered test frames of {octets} octets at {} Mb/s, {gap_us} us apart, mean level {TX_DBFS} dBFS, to be sent",
+        rate.mbps()
+    ));
+    let mut out: Vec<(i16, i16)> = vec![(0, 0); gap];
+    let (mut gain, mut held) = (None, 0usize);
+    for number in 0..frames {
+        let x =
+            build_ppdu(&test_frame(octets, number), rate, 0x5d, &cfg).map_err(|e| e.to_string())?;
+        let x: Vec<(f64, f64)> = x.iter().map(|s| (s.re as f64, s.im as f64)).collect();
+        // One gain for all: a receiver's level then says the path's.
+        let g = *gain
+            .get_or_insert_with(|| 32768.0 * (10f64.powf(TX_DBFS / 10.0) / mean_power(&x)).sqrt());
+        let mut q = |v: f64| {
+            let v = (v * g).round();
+            held += usize::from(!(-32768.0..=32767.0).contains(&v));
+            v.clamp(-32768.0, 32767.0) as i16
+        };
+        out.extend(x.iter().map(|s| (q(s.0), q(s.1))));
+        out.extend(std::iter::repeat_n((0, 0), gap));
+    }
+    let rec = Recording::from_i16(meta, &out);
+    rec.write(path).map_err(|e| e.to_string())?;
+    println!(
+        "{} samples ({:.3} s), {frames} test frames written to {}; {held} values held at the rails",
+        rec.len(),
+        rec.len() as f64 / FS,
+        path.display()
+    );
+    Ok(())
+}
+
+fn synth(path: &Path, frames: usize, snr_db: f64, rate: Rate) -> Result<(), String> {
+    let mbps = rate.mbps();
     let cfg = IfftConfig::tx_default();
     let scale = 1.0 / f64::from(1u32 << cfg.data.frac_bits());
     let mut rng = Rng::new(0xca97_0001);
     let mut x: Vec<(f64, f64)> = Vec::new();
     let mut meta = Meta::new(Datatype::Ci16Le, FS, Some(5.805e9));
     meta.description = Some(format!(
-        "rcap synth: {frames} simulated 6 Mb/s frames, SNR {snr_db} dB, packets at -15 dBFS of a 12-bit ADC"
+        "rcap synth: {frames} simulated {mbps} Mb/s frames, SNR {snr_db} dB, packets at -15 dBFS of a 12-bit ADC"
     ));
     meta.hw = Some("none (radio_phy channel simulator)".into());
     let mut power = 1.0;
     for k in 0..frames {
-        let psdu: Vec<u8> = (0..40 + 7 * k).map(|i| (i * 29 + k) as u8).collect();
-        let frame: Vec<(f64, f64)> = build_ppdu(&psdu, Rate::R6, 0x5d, &cfg)
+        let psdu = data_frame(40 + 7 * (k % 580), k);
+        let frame: Vec<(f64, f64)> = build_ppdu(&psdu, rate, 0x5d, &cfg)
             .map_err(|e| e.to_string())?
             .iter()
             .map(|s| (s.re as f64 * scale, s.im as f64 * scale))
@@ -104,7 +212,10 @@ fn synth(path: &Path, frames: usize, snr_db: f64) -> Result<(), String> {
             sample_start: (x.len() + lead) as u64,
             sample_count: Some(frame.len() as u64),
             label: Some("ppdu".into()),
-            comment: Some(format!("6 Mb/s, {} octets, CFO {cfo:.0} Hz", psdu.len())),
+            comment: Some(format!(
+                "{mbps} Mb/s, {} octets, CFO {cfo:.0} Hz",
+                psdu.len()
+            )),
             other: Vec::new(),
         });
         x.extend(frequency_offset(
@@ -128,55 +239,318 @@ fn synth(path: &Path, frames: usize, snr_db: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn replay(path: &Path, shift: u32) -> Result<(), String> {
-    let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
+/// A 16-bit sample without its `shift` low bits, held to the model's ADC, and whether it was
+/// beyond it.
+fn to_model((i, q): (f64, f64), shift: u32) -> ((i16, i16), bool) {
+    let limit = f64::from(ADC_FULL_SCALE);
+    let s = |v: f64| {
+        let v = (v / f64::from(1u32 << shift)).floor();
+        (
+            v.clamp(-limit, limit - 1.0) as i16,
+            v < -limit || v >= limit,
+        )
+    };
+    let ((i, ci), (q, cq)) = (s(i), s(q));
+    ((i, q), ci || cq)
+}
+
+/// Runs `each` over the samples of a `ci16_le` capture as the 12-bit ADC would give them:
+/// `shift` low bits dropped, held at the rails. Returns the samples and how many were beyond.
+fn for_each_chunk(
+    reader: &mut Reader,
+    shift: u32,
+    mut each: impl FnMut(&[(i16, i16)]),
+) -> Result<(usize, usize), String> {
     if reader.meta.datatype != Datatype::Ci16Le {
         return Err(format!(
-            "replay reads ci16_le, not {}",
+            "needs ci16_le, not {}",
             reader.meta.datatype.name()
         ));
     }
-    let fx = FixedRxConfig::default();
-    let rate = reader.meta.sample_rate_hz;
-    let mut rx = RxFrontFixed::new(RxConfig::new(rate), fx);
-    let limit = f64::from(ADC_FULL_SCALE);
-    let (mut n, mut found, mut clipped) = (0usize, 0usize, 0usize);
-    println!("# decided_at  fft_start  CFO Hz   (sample rate {rate} Hz, {shift} low bits dropped)");
+    let (mut n, mut clipped) = (0usize, 0usize);
     loop {
         let chunk = reader.next_chunk(1 << 16).map_err(|e| e.to_string())?;
         if chunk.is_empty() {
-            break;
+            return Ok((n, clipped));
         }
-        for (i, q) in chunk {
-            let s = |v: f64| {
-                let v = (v / f64::from(1u32 << shift)).floor();
-                (
-                    v.clamp(-limit, limit - 1.0) as i16,
-                    v < -limit || v >= limit,
-                )
-            };
-            let ((i, ci), (q, cq)) = (s(i), s(q));
-            clipped += usize::from(ci || cq);
-            if let Some(a) = rx.push((i, q)) {
-                found += 1;
-                println!(
-                    "{:>12} {:>10} {:>8.0}",
-                    a.decided_at,
-                    a.fft_start,
-                    a.cfo_hz(&fx, rate)
-                );
-            }
-            n += 1;
+        let chunk: Vec<_> = chunk
+            .into_iter()
+            .map(|v| {
+                let (s, clip) = to_model(v, shift);
+                clipped += usize::from(clip);
+                s
+            })
+            .collect();
+        n += chunk.len();
+        each(&chunk);
+    }
+}
+
+fn replay(path: &Path, shift: u32) -> Result<(), String> {
+    let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
+    let fx = FixedRxConfig::default();
+    let rate = reader.meta.sample_rate_hz;
+    let mut rx = RxFrontFixed::new(RxConfig::new(rate), fx);
+    let mut found = 0usize;
+    println!("# decided_at  fft_start  CFO Hz   (sample rate {rate} Hz, {shift} low bits dropped)");
+    let (n, clipped) = for_each_chunk(&mut reader, shift, |chunk| {
+        for a in chunk.iter().filter_map(|&s| rx.push(s)) {
+            found += 1;
+            println!(
+                "{:>12} {:>10} {:>8.0}",
+                a.decided_at,
+                a.fft_start,
+                a.cfo_hz(&fx, rate)
+            );
+        }
+    })?;
+    println!("# {n} samples, {found} acquisitions, {clipped} samples beyond the 12-bit ADC");
+    Ok(())
+}
+
+/// Samples `decode` keeps to measure a packet's training field when it is declared: a piece,
+/// and the front's history before it.
+const KEPT: usize = 2 * PIECE;
+/// Samples `decode` hands to the receiver at a time.
+const PIECE: usize = 4096;
+
+/// The level (dB of the ADC's full scale) and the SNR (dB) over the two long training symbols
+/// `t1` and `t2`: they are equal but for the CFO's turn and the noise, so with P their mean power
+/// and c their correlation, |c| is the signal's power and P − |c| the noise's. An ADC's DC offset
+/// counts as signal. No SNR when no noise is left to see.
+fn level_and_snr(t1: &[(i16, i16)], t2: &[(i16, i16)]) -> (f64, Option<f64>) {
+    let (mut p, mut re, mut im) = (0.0, 0.0, 0.0);
+    for (a, b) in t1.iter().zip(t2) {
+        let (ar, ai, br, bi) = (
+            f64::from(a.0),
+            f64::from(a.1),
+            f64::from(b.0),
+            f64::from(b.1),
+        );
+        p += (ar * ar + ai * ai + br * br + bi * bi) / 2.0;
+        re += ar * br + ai * bi;
+        im += ar * bi - ai * br;
+    }
+    let c = re.hypot(im);
+    let n = t1.len().max(1) as f64;
+    let full = f64::from(ADC_FULL_SCALE);
+    let level = 10.0 * (p / n / (full * full)).log10();
+    (
+        level,
+        (c > 0.0 && p > c).then(|| 10.0 * (c / (p - c)).log10()),
+    )
+}
+
+/// Counts of a capture.
+#[derive(Default)]
+struct Counts {
+    acquired: usize,
+    good: usize,
+    bad_fcs: usize,
+    no_signal: usize,
+    unfinished: usize,
+    /// The numbers of the test frames that came with a good FCS.
+    tests: BTreeSet<u32>,
+}
+
+/// One packet's line, and its place in the counts; `level` and `snr` as measured on its
+/// training field.
+fn report(p: &RxPacket, (level, snr): (f64, Option<f64>), rate: f64, counts: &mut Counts) {
+    let fx = FixedRxConfig::default();
+    counts.acquired += 1;
+    let (mut signal, mut octets) = (None, Vec::new());
+    for e in &p.events {
+        match e {
+            RxDataEvent::Start { signal: s, .. } => signal = Some(*s),
+            RxDataEvent::Octet { octet, .. } => octets.push(*octet),
+            _ => {}
         }
     }
-    println!("# {n} samples, {found} acquisitions, {clipped} samples beyond the 12-bit ADC");
+    let end = match p.events.last() {
+        Some(RxDataEvent::End(e)) => Some(*e),
+        _ => None,
+    };
+    let what = match (end, signal) {
+        (Some(RxDataEnd::Signal(_)), _) => {
+            counts.no_signal += 1;
+            "SIGNAL did not decode".into()
+        }
+        (_, None) => {
+            counts.unfinished += 1;
+            "not read to SIGNAL".into()
+        }
+        (Some(RxDataEnd::Decoded), Some(s)) => {
+            let body = check(&octets);
+            match body {
+                Some(_) => counts.good += 1,
+                None => counts.bad_fcs += 1,
+            }
+            let number = body.and_then(test_number);
+            counts.tests.extend(number);
+            // The rate's name is that of 20 MHz; the bits on the air go with the sample rate.
+            let mbps = f64::from(s.rate.mbps()) * rate / 20e6;
+            let mac = |a: [u8; 6]| a.map(|o| format!("{o:02x}")).join(":");
+            let head = body.and_then(Header::parse).map(|h| {
+                format!(
+                    "  {}{}  to {}{}",
+                    h.name(),
+                    if h.retry { " (retry)" } else { "" },
+                    mac(h.ra),
+                    h.ta.map(|a| format!(" from {}", mac(a)))
+                        .unwrap_or_default()
+                )
+            });
+            format!(
+                "{mbps:>4} Mb/s {:>4} octets  FCS {}{}{}",
+                s.length,
+                if body.is_some() { "good" } else { "bad " },
+                head.unwrap_or_default(),
+                number.map(|n| format!("  test {n}")).unwrap_or_default()
+            )
+        }
+        (end, Some(s)) => {
+            counts.unfinished += 1;
+            let why = end.map_or("the capture ends".into(), |e| format!("{e:?}"));
+            format!("{} octets not read to their end: {why}", s.length)
+        }
+    };
+    println!(
+        "{:>12} {:>8.0} {:>7.1} {:>6}  {what}",
+        p.acquired.fft_start,
+        p.acquired.cfo_hz(&fx, rate),
+        level,
+        snr.map_or("-".into(), |v| format!("{v:.1}")),
+    );
+}
+
+/// The whole receiver over a capture, on as many threads as the computer has cores
+/// (`radio_tools::pipeline`).
+fn decode(path: &Path, shift: u32) -> Result<(), String> {
+    let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
+    let rate = reader.meta.sample_rate_hz;
+    let carrier = reader.meta.captures.first().and_then(|c| c.frequency_hz);
+    receive(rate, carrier, shift, |push| {
+        for_each_chunk(&mut reader, shift, push)
+    })
+}
+
+/// `decode` over raw samples from standard input, with a second of them as room between the
+/// reading and the receiver.
+fn listen(rate: f64, carrier: Option<f64>, shift: u32) -> Result<(), String> {
+    let depth = (rate / BLOCK as f64).ceil() as usize;
+    // On the reading thread: the receiver's own has little time to spare at 20 Msample/s.
+    let convert = move |block: &[(i16, i16)]| {
+        let mut clipped = 0;
+        let samples: Vec<_> = block
+            .iter()
+            .map(|&(i, q)| {
+                let (s, clip) = to_model((f64::from(i), f64::from(q)), shift);
+                clipped += usize::from(clip);
+                s
+            })
+            .collect();
+        (samples, clipped)
+    };
+    let mut input =
+        Intake::new(std::io::stdin(), depth, convert).ok_or("the reader did not start")?;
+    let mut warned = false;
+    receive(rate, carrier, shift, |push| {
+        let (mut n, mut clipped) = (0, 0);
+        while let Some(block) = input.next_block() {
+            let (samples, clips) = block?;
+            clipped += clips;
+            n += samples.len();
+            push(&samples);
+            if input.held() > 0 && !warned {
+                eprintln!("rcap listen: a second behind, the input has to wait: a radio loses samples now");
+                warned = true;
+            }
+        }
+        Ok((n, clipped))
+    })?;
+    println!(
+        "# behind the input by at most {:.1} ms; it had to wait {} times",
+        input.most_waiting() as f64 / rate * 1e3,
+        input.held()
+    );
+    if input.odd_bytes() > 0 {
+        println!("# the input ended inside a sample");
+    }
+    Ok(())
+}
+
+/// The whole receiver over the samples `source` pushes, on all the computer's cores; `source`
+/// returns how many there were and how many were beyond the ADC.
+fn receive(
+    rate: f64,
+    carrier: Option<f64>,
+    shift: u32,
+    source: impl FnOnce(&mut dyn FnMut(&[(i16, i16)])) -> Result<(usize, usize), String>,
+) -> Result<(), String> {
+    let workers = std::thread::available_parallelism().map_or(0, |n| n.get() - 1);
+    let ratio = carrier.and_then(|c| clock_ratio(rate, c));
+    let mut rx = RxPipeline::new(rate, ratio, workers).ok_or("the receiver did not start")?;
+    println!(
+        "#  T1 at sample   CFO Hz    dBFS SNR dB   (sample rate {rate} Hz, {shift} low bits dropped)"
+    );
+    let mut counts = Counts::default();
+    let mut kept = vec![(0i16, 0i16); KEPT];
+    let mut n = 0usize;
+    let mut piece = Vec::with_capacity(PIECE);
+    let mut levels = VecDeque::new();
+    let mut show = |p: &RxPacket, level: Option<(f64, Option<f64>)>| {
+        report(p, level.unwrap_or((f64::NAN, None)), rate, &mut counts);
+    };
+    let mut push = |mut samples: &[(i16, i16)]| {
+        while !samples.is_empty() {
+            let (now, rest) = samples.split_at(samples.len().min(PIECE - piece.len()));
+            piece.extend_from_slice(now);
+            samples = rest;
+            if piece.len() < PIECE {
+                return;
+            }
+            kept[n % KEPT..][..PIECE].copy_from_slice(&piece);
+            n += PIECE;
+            for a in rx.push(&piece) {
+                let at = |from: usize| -> Vec<(i16, i16)> {
+                    (from..from + 64).map(|k| kept[k % KEPT]).collect()
+                };
+                levels.push_back(level_and_snr(&at(a.fft_start), &at(a.fft_start + 64)));
+            }
+            piece.clear();
+            while let Some(p) = rx.poll() {
+                show(&p, levels.pop_front());
+            }
+        }
+    };
+    let (samples, clipped) = source(&mut push)?;
+    // What is still in the receiver comes out behind silence; a frame the capture cuts short
+    // ends in it, with a bad FCS.
+    // (Two pieces of it: what is left in the last one is silence alone.)
+    push(&[(0, 0); 2 * PIECE]);
+    for p in rx.finish().ok_or("a thread of the receiver was lost")? {
+        show(&p, levels.pop_front());
+    }
+    println!(
+        "# {samples} samples ({:.6} s), {} acquisitions: {} frames with a good FCS, {} with a bad one, {} without SIGNAL, {} not finished; {clipped} samples beyond the 12-bit ADC",
+        samples as f64 / rate, counts.acquired, counts.good, counts.bad_fcs, counts.no_signal, counts.unfinished
+    );
+    // The frames before the first one that came and after the last are not known to be sent
+    // within the recording, so the loss is between the two.
+    if let (Some(first), Some(last)) = (counts.tests.first(), counts.tests.last()) {
+        let (sent, came) = (u64::from(last - first) + 1, counts.tests.len() as u64);
+        println!(
+            "# test frames {first} to {last}: {came} of {sent} came, loss {:.4}",
+            1.0 - came as f64 / sent as f64
+        );
+    }
     Ok(())
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: rcap info|verify|synth|replay <file.sigmf-meta> [args]");
+        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]\n       rcap listen <rate Hz> [carrier Hz] [shift] < samples");
         return ExitCode::from(2);
     };
     let path = Path::new(file);
@@ -195,9 +569,26 @@ fn main() -> ExitCode {
         "info" => info(path),
         "verify" => verify(path),
         "synth" => arg(2, "frames", 3.0, 1.0..=10_000.0).and_then(|frames| {
-            arg(3, "snr", 20.0, -20.0..=100.0).and_then(|snr| synth(path, frames as usize, snr))
+            arg(3, "snr", 20.0, -20.0..=100.0).and_then(|snr| {
+                let rate = arg(4, "rate", 6.0, 6.0..=54.0).and_then(rate_of)?;
+                synth(path, frames as usize, snr, rate)
+            })
         }),
         "replay" => arg(2, "shift", 0.0, 0.0..=15.0).and_then(|shift| replay(path, shift as u32)),
+        "tx" => (|| {
+            let frames = arg(2, "frames", 100.0, 1.0..=100_000.0)?;
+            let rate = arg(3, "rate", 6.0, 6.0..=54.0).and_then(rate_of)?;
+            let octets = arg(4, "octets", 1000.0, TEST_MIN as f64..=4095.0)?;
+            let gap = arg(5, "gap", 1000.0, 20.0..=100_000.0)?;
+            tx(path, frames as u32, rate, octets as usize, gap as usize)
+        })(),
+        "decode" => arg(2, "shift", 0.0, 0.0..=15.0).and_then(|shift| decode(path, shift as u32)),
+        "listen" => (|| {
+            let rate = arg(1, "rate", FS, 1e6..=100e6)?;
+            let carrier = arg(2, "carrier", 0.0, 0.0..=100e9)?;
+            let shift = arg(3, "shift", 0.0, 0.0..=15.0)?;
+            listen(rate, (carrier > 0.0).then_some(carrier), shift as u32)
+        })(),
         _ => Err("unknown command".into()),
     };
     match result {
