@@ -191,3 +191,15 @@ and an FCS, at any of the eight rates.
   gain, and a recording has no gain to hold. `rxper stream` and `rxagc` test it.
 - **The SNR** compares the two long training symbols; an ADC's DC offset counts as signal.
 - **Not shown:** a frame of a commercial radio. The captures here are our own simulator's, so this is not G5.
+
+## 2026-12-23 · R0-13 · `rcap tx`: numbered test frames for a radio to send, and their loss at the other end
+
+The other half of a recorded link for R1. `rcap tx <file> [frames] [rate] [octets] [gap µs]` writes numbered test frames as a `ci16_le` capture at
+20 Msample/s, mean level −14 dBFS (no value reached a rail in 200 frames of 1500 octets at 6 and at 54 Mb/s). `rcap decode` prints each one's
+number and, at the end, the loss between the first number that came and the last. Frames lost before the first or after the last
+are not in that figure: the recording does not say whether they were sent while it ran.
+
+- **The command writes a file and sends nothing.** Band, power and place are for whoever connects a radio.
+- **Test** (`g1_capture_replay.rs`, our transmitter to our receiver, so not G1): 9 frames of 200 octets at 24 Mb/s; the level, the gap and the length worked by
+  hand; received with frame 3 missing, 5 twice, 6 damaged and the last cut off: "6 of 8 came".
+- **Mutants:** 9, 8 refused. The one that lives lets `tx` ask for more than 4095 octets: the transmitter refuses them itself.
