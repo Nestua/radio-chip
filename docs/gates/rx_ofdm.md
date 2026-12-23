@@ -2151,3 +2151,34 @@ time went into allocating a list of beats for every sample, and some into checki
 
 **What is left for R1:** at 54 Mb/s the front takes 51 ns a sample and the rest about 125. The front, the symbols and the decoder on threads of their own, and
 frames decoded side by side (no frame needs another's bits), would leave the front as the limit, at about the 20 Msample/s needed.
+
+## 2026-12-23 · R0-09 · The receiver over several threads
+
+After SIGNAL's verdict nothing of a packet reaches another packet or the front. So the caller's thread runs the front and each packet up to the
+verdict, and a worker takes the data path as it stands with the rest of the packet's beats: tracking, demapping, decoder and octets
+(`radio_tools::pipeline::RxPipeline`). `radio-phy` is not changed; no thread waits for an answer from another, so the result does not depend on timing.
+
+**Measured** (`rxspeed`, Apple M5 with 4 fast and 6 slow cores, two million samples a row, best of three; Msample/s; all frames decoded in every column):
+
+| Stream | Front alone | One thread | +1 worker | +2 | +3 | +4 |
+|---|---|---|---|---|---|---|
+| noise | 36.0 | 34.4 | 35.7 | 35.0 | 33.0 | 33.6 |
+| 6 Mb/s | 26.6 | 12.1 | 20.2 | 23.8 | 23.8 | 23.6 |
+| 24 Mb/s | 22.7 | 7.8 | 11.2 | 18.1 | 18.7 | 18.1 |
+| 54 Mb/s | 17.3 | 4.7 | 5.9 | 9.2 | 10.8 | 10.3 |
+
+**The estimate of the entry before was wrong:** 54 Mb/s was to end near 20 and ends at 11 to 12 (ten million samples: 11.7 with 4 workers, 12.3 with 8). The caller's
+thread spends about 90 % of its time in the front, so the front is the limit; but the front itself is slower while other cores work. Alone it does 18 to 19 on this
+stream; beside 1, 2, 3 and 5 threads that only multiply numbers, sharing nothing with it, 16 to 17, 15, 14 and 12. That is this laptop, not the split.
+
+**For R1:** 20 Msample/s is there for noise and 6 Mb/s without a pause between frames, nearly for 24 Mb/s, and not for 54 Mb/s, which needs a front some 1.7 times faster,
+or air that is empty part of the time: noise runs at 33.
+
+**Evidence** (`crates/radio-tools/tests/pipeline.rs`, against the plain loop over the model on one thread):
+- 150 scenes of 12 frames, some over one another, some near the noise, some cut by the end: the same acquisitions, packets and events in the same order with
+  0, 1 and 3 workers, and the same hold on the gain after every piece of 1, 97 or 4096 samples.
+- **Mutants:** 13; 10 refused. Nine lived at first: SIGNAL's verdict only moves the hold, which the pipeline did not show, and no scene
+  ended between a declaration and its first beat. `RxPipeline::hold` and such scenes were added. The three that live change nothing: two are in branches the hand-off does
+  not reach today (a packet without a mark; two declarations within the start delay of 20 samples), one splits at the verdict instead of the start, which come together.
+
+**Not this:** an answer within a SIFS. Packets are handed over whole, so a PC that must acknowledge needs another arrangement.

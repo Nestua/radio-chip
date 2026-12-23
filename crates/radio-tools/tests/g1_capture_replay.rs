@@ -247,6 +247,16 @@ fn decode_reads_the_annotated_frames() {
         let sign = |bit: u32| if state >> bit & 1 == 1 { 9000 } else { -9000 };
         *s = (sign(31), sign(30));
     }
+    // Each frame that came half a bit weaker than the one before it.
+    for (k, frame) in seen.chunks_mut(step).enumerate() {
+        let gain = 2f64.powf(-0.5 * k as f64);
+        for s in frame {
+            *s = (
+                (f64::from(s.0) * gain) as i16,
+                (f64::from(s.1) * gain) as i16,
+            );
+        }
+    }
     seen.extend(vec![(0, 0); 2000]);
     write(&seen);
     let text = run(&["decode", p, "4"]).unwrap();
@@ -255,6 +265,10 @@ fn decode_reads_the_annotated_frames() {
         .map(|g| g.join(" ").split("test ").nth(1).unwrap_or("-").to_string())
         .collect();
     assert_eq!(numbers, ["0", "1", "2", "4", "5", "5", "-", "7"]);
+    for (k, g) in frames(&text).iter().enumerate() {
+        let level: f64 = g[2].parse().unwrap();
+        assert!((level + 14.0 + 3.01 * k as f64).abs() < 0.6, "{g:?}");
+    }
     assert_eq!(
         summary(&text),
         "# test frames 0 to 7: 6 of 8 came, loss 0.2500"
