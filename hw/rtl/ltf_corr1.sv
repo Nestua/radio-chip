@@ -75,16 +75,19 @@ module ltf_corr1
         end
     end
 
+    // Every stage's data registers take a new value only with their valid, so the clock gates the
+    // synthesis inserts from these enables (ADR 0004) stop the pipeline between correlations.
+
     // ---- stage 1: the window entries of this clock's slots. Slot k = 8·ph + s: entries k and
     // m = 64 − k, or 0 and 32 in slot 0.
     logic signed [Z_BITS-1:0] a_re [SLOTS], a_im [SLOTS];   // x(k)
     logic signed [Z_BITS-1:0] c_re [SLOTS], c_im [SLOTS];   // x(m)
     logic [1:0] ph1;
-    logic       v1, last1;
+    logic       v1, last1, v2;
     for (genvar s = 0; s < SLOTS; s++) begin : g_sel
         always_ff @(posedge clk) begin
             for (int p = 0; p < F; p++) begin
-                if (ph == 2'(p)) begin
+                if (run && ph == 2'(p)) begin
                     automatic logic [5:0] k = 6'(SLOTS * p + s);
                     automatic logic [5:0] m = (k == '0) ? 6'(N / 2) : 6'(N - SLOTS * p - s);
                     a_re[s] <= win_re[k];
@@ -100,12 +103,14 @@ module ltf_corr1
     logic signed [S_W-1:0]      xr_a [SLOTS], xr_b [SLOTS];
     logic signed [S_W-1:0]      xi_a [SLOTS], xi_b [SLOTS];
     logic signed [TAP_BITS-1:0] t_a [SLOTS], t_b [SLOTS];
-    logic                       v2, first2, last2;
+    logic                       first2, last2;
     for (genvar s = 0; s < SLOTS; s++) begin : g_fold
         logic [4:0] k;
         assign k = {ph1, 3'(s)};
         always_ff @(posedge clk) begin
-            if (k == 5'd0) begin
+            if (!v1) begin
+                // idle: nothing to fold
+            end else if (k == 5'd0) begin
                 // t(0)·x(0) + t(32)·x(32): both taps real.
                 xr_a[s] <= S_W'(a_re[s]);
                 xr_b[s] <= S_W'(c_re[s]);
@@ -137,7 +142,7 @@ module ltf_corr1
         smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ia (.a(xi_a[gs]), .b(t_a[gs]), .y(wi_a[gs]));
         smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ib (.a(xi_b[gs]), .b(t_b[gs]), .y(wi_b[gs]));
     end
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk) if (v2) begin
         for (int s = 0; s < SLOTS; s++) begin
             pr_a[s] <= wr_a[s];
             pr_b[s] <= wr_b[s];
@@ -149,7 +154,7 @@ module ltf_corr1
     // ---- stage 4: each slot's two products
     logic signed [Q_W-1:0] q_re [SLOTS], q_im [SLOTS];
     logic                  v4, first4, last4;
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk) if (v3) begin
         for (int s = 0; s < SLOTS; s++) begin
             q_re[s] <= Q_W'(pr_a[s]) + Q_W'(pr_b[s]);
             q_im[s] <= Q_W'(pi_a[s]) + Q_W'(pi_b[s]);
@@ -159,7 +164,7 @@ module ltf_corr1
     // ---- stage 5: the clock's eight slots
     logic signed [G_W-1:0] g_re, g_im;
     logic                  v5, first5, last5;
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk) if (v4) begin
         g_re <= ((G_W'(q_re[0]) + G_W'(q_re[1])) + (G_W'(q_re[2]) + G_W'(q_re[3])))
               + ((G_W'(q_re[4]) + G_W'(q_re[5])) + (G_W'(q_re[6]) + G_W'(q_re[7])));
         g_im <= ((G_W'(q_im[0]) + G_W'(q_im[1])) + (G_W'(q_im[2]) + G_W'(q_im[3])))

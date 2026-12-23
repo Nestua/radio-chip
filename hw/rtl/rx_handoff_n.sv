@@ -416,7 +416,7 @@ module rx_handoff_n
         rx_hand_slice u_slice (
             .clk, .in_valid, .wr_cnt, .in_re(in_re[c]), .in_im(in_im[c]), .rd_en, .rd_ptr,
             .declare, .w_v, .w_second, .est_start, .cfo(cfo_q), .rst_n, .c2, .s2,
-            .v4, .wp, .rp, .out_re(out_re[c]), .out_im(out_im[c])
+            .v0, .v1, .v2, .v3, .v4, .wp, .rp, .out_re(out_re[c]), .out_im(out_im[c])
         );
     end
 

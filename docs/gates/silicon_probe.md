@@ -4509,3 +4509,42 @@ modes nothing may come out. `mk7_rx_all`, the same receiver without clock gates 
 - Command, on the build server, `R` its root: `HARD="rx_track_n=<mt4's results> viterbi=<mv3's>
   rx_symbol_n=<ms3's>" HARD_LIBS=$R/asic-mg1_rx_all/macros MACROS=<the SRAMs' views> power.sh
   $R/asic-mg1_rx_all-keep/results rx_all rx_all_stim.py rate7 rate0 noise off`; about 25 minutes.
+
+## 2026-12-23 · R0-08d · Idle pipelines hold their registers: 3 726 more flip-flops behind clock gates
+
+**Why.** Of the 31 754 flip-flops of `mg1_rx_all` outside its hardened blocks 7 781 had no clock gate, and most of
+them did not change once in noise (recorded switching): pipeline registers written in every cycle, whose valid
+bits alone say whether the data mean anything. The synthesis can gate only what has an enable.
+
+**What changed.** No bit and no cycle of any output with its valid. Each stage's data registers take a new value only
+with that stage's valid, in `ltf_corr1.sv` (the decision's correlator), `fft64.sv` (input, twiddle, product and
+butterfly registers), `rx_hand_slice.sv` (the rotator; the control's `v0` to `v3` are new inputs) and `dc_estimate.sv`
+(products and sums, from `start` until the estimate is out). `rx_decide.sv`: the decision's own arithmetic holds while no decision is
+in hand (`busy`). `fft64.sv`: stage 0's twiddle, 1 for every label, is no
+longer a register. Between valids these outputs now hold their last value.
+
+**The whole receiver without its hardened blocks,** `clock_gate/synth.sh` with groups of at least 8, `mk7`'s set-up:
+
+| RTL | Clock gates | Flip-flops behind them | On the free clock | Synthesised area |
+|---|---|---|---|---|
+| a1f90d2 (`mg1`'s) | 272 | 23 973 | 7 781 | 13.38 mm² |
+| the pipelines | 289 | 26 942 | 4 812 | 13.29 mm² |
+| and `rx_decide`'s own registers | 290 | 27 699 | **4 055** | 13.32 mm² |
+
+**G3,** the golden vectors unchanged: `fft64`, `decide`, `decide_t1`, `front`, `dc_estimate`, `handoff`, `handoff_n`,
+`handoff_forced`, `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n`: 0 mismatches.
+
+**Mutants:** fourteen, each with one enable taken from the stage before or after it, without `start`, or (three, in `rx_decide`) from
+a signal that covers only part of the decision. Thirteen are refused by the block's own
+gate. The fourteenth, the FFT's twiddle register enabled a stage early, passes, and is no error: the twiddle
+depends only on label bits that stay the same from the first half of a group, which is not multiplied, into the second.
+
+**The gated netlist** of the whole (290 gates) with the three gated blocks of 2026-12-22 passes G3 without delays
+(`clock_gate/g3.sh rx_top`): 21 runs, 85 976 samples, 2 498 events, 0 mismatches. With its gates held open: 408 142.
+
+**An independent review** ran the old and the new modules side by side on random stimulus (gaps, drops, resets, restarts;
+6 seeds of 3 million cycles): no difference in any valid output. It was before `rx_decide`'s change, which has the gates and mutants above only.
+
+*Not measured yet:* the power and the timing of a layout. The latest enable is `dc_estimate`'s, from the hand-off's
+`est_start` (an 8-bit compare): the first clock gate to look at. Left on the free clock, among others:
+the detectors 974, the search's correlator `ltf_corr` 923 (all of these work in every sample), the channel 411, the two oscillators 334, the front's CORDIC 138; the rest is control.

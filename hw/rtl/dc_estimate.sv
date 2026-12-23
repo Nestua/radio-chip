@@ -97,8 +97,8 @@ module dc_estimate
         skip <= {d2, 8'b0} < (2*Q+10)'(AMP * AMP);
     end
 
-    // S = A·Σ₂ − e·Σ₁ and the numerator S·d*: registers that follow their inputs; the
-    // dividers take the numerator when it has settled.
+    // S = A·Σ₂ − e·Σ₁ and the numerator S·d*: registers that follow their inputs from start
+    // until the estimate is out; the dividers take the numerator when it has settled.
     //
     // Every product here is made in two halves of its wider operand (the low half as a
     // number without a sign, the high half with the operand's), each half a module the
@@ -181,7 +181,9 @@ module dc_estimate
         (.a({N_W'(m_ir_h) << H2, N_W'(m_ir_l)}),
          .b({N_W'(m_ri_h) << H2, N_W'(m_ri_l)}), .y(num_im_n));
 
-    always_ff @(posedge clk) begin
+    // They move from start until the estimate is out and hold in between, so the clock gates the
+    // synthesis inserts (ADR 0004) stop them; e and d above follow the CFO word, before start.
+    always_ff @(posedge clk) if (start || cnt != '0) begin
         pa_re  <= signed'(pa_re_n);
         pa_im  <= signed'(pa_im_n);
         e_rr_l <= e_rr_lw;  e_rr_h <= e_rr_hw;
