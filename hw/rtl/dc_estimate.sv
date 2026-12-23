@@ -97,8 +97,8 @@ module dc_estimate
         skip <= {d2, 8'b0} < (2*Q+10)'(AMP * AMP);
     end
 
-    // S = A·Σ₂ − e·Σ₁ and the numerator S·d*: registers that follow their inputs; the
-    // dividers take the numerator when it has settled.
+    // S = A·Σ₂ − e·Σ₁ and the numerator S·d*: registers that follow their inputs from start
+    // until the estimate is out; the dividers take the numerator when it has settled.
     //
     // Every product here is made in two halves of its wider operand (the low half as a
     // number without a sign, the high half with the operand's), each half a module the

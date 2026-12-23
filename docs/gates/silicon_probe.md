@@ -4486,5 +4486,10 @@ depends only on label bits that stay the same from the first half of a group, wh
 **The gated netlist** of the whole (289 gates) with the three gated blocks of 2026-12-22 passes G3 without delays
 (`clock_gate/g3.sh rx_top`): 21 runs, 85 976 samples, 2 498 events, 0 mismatches. With its gates held open: 408 142.
 
-*Not measured yet:* the power and the timing of a layout. Left on the free clock: the
-channel's multiplier and `|Hs|²` pipelines, the detectors' (they work in every sample), the control.
+**An independent review** ran the old and the new modules side by side on random stimulus (gaps, drops, resets, restarts;
+6 seeds of 3 million cycles): no difference in any valid output.
+
+*Not measured yet:* the power and the timing of a layout. The latest enable is `dc_estimate`'s, from the hand-off's
+`est_start` (an 8-bit compare): the first clock gate to look at. Of the 4 812 left on the free clock:
+the detectors 974, the search's correlator `ltf_corr` 923 (all of these work in every sample), `rx_decide`'s own registers (squares
+and rules) 832, the channel 411, the two oscillators 334, the front's CORDIC 138; the rest is control.

@@ -28,7 +28,7 @@
 // delay lines left as they are (their contents reach no bin of a later window: G0's test).
 //
 // Pipeline: an input register, then per stage a twiddle register (the product) and a
-// butterfly register. Each stage's twiddle is looked up one register ahead, from the label its
+// butterfly register. Each stage's twiddle (stage 0's is 1) is looked up one register ahead, from the label its
 // token will carry, and travels with the token (tw_r, tw_i): the ROM is off the product's path
 // (the founder's choice of 2026-11-25, docs/gates/silicon_probe.md: the lookup and the product
 // in one cycle were the data path's worst path). Stages 0 and 1 multiply by 1 and −j only (shifts); stages 2 and 3 by
@@ -145,7 +145,7 @@ module fft64
     end
 
     tok_t t_in;
-    // tw_r[s], tw_i[s]: stage s's twiddle for the token in st[s], registered with it.
+    // tw_r[s], tw_i[s]: stage s's twiddle for the token in st[s], registered with it from stage 1 on.
     // (Each element is driven by one register, through an assign: one process per element.)
     logic signed [T_BITS-1:0] tw_r[6], tw_i[6];
     assign tw_r[0] = tw_re(0);   // stage 0's is 1 for every label
