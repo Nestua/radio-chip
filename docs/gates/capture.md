@@ -295,3 +295,16 @@ samples at the rails of 12 bits, gain and angle between the I and Q branches wit
   higher. **A measured point more than 0.3 dB lower** means a mistake in the measurement or in the simulator, not a good radio.
 - **Tests** (`crates/radio-tools/tests/cable.rs`, 4): the SNR as the level of the frames over the gaps, the offset, the sample clock, fresh noise at each point. **Mutants:** 9, 8 refused, two of them only after the tests were
   completed; the one that lives sets every frame's starting phase to 0, which the receiver does not notice.
+
+## 2026-12-23 · R1-04 · `rcap` names the packets it cannot read: 802.11n, ac and ax
+
+Beside an ordinary network most packets are not 802.11a. `rcap listen` and `decode` printed an 802.11n packet as "not read to its end" and its inside as one or two acquisitions more, "SIGNAL did not decode": at the
+boards that would look like a fault. `radio_tools::format` now reads the format from the two symbols after L-SIG, as the standard means receivers to tell them apart (IEEE 802.11-2024 §19.3.9.4.3, §21.3.8.3.3,
+§27.3.11.6, Equation (27-11)). Such a packet has one line, with its format and the time its L-SIG claims; acquisitions inside that time are counted, not listed. A frame with a good FCS is always listed.
+
+- **G1, built packets** (`crates/radio-tools/tests/g1_format.rs`, 4 tests, written first): seven kinds from the clauses, 50 each at 8, 15 and 30 dB with an echo, ±200 kHz and 1 kHz of error in the known offset: all told apart.
+- **Outside reference,** the OpenOFDM recordings: 29 packets are named 802.11n. The strong ones are 5, 5, 5 and 4 in the four files, **the 19 counted before from bursts of power**; the other ten are a weaker station's.
+  The 61 good frames there and the 130 of the seven 802.11a files are the same lines as before, and none of those files shows another format.
+- **802.11ac and ax have been told only on built packets.** The recordings hold none; step 6 of `docs/r1-bringup.md` will.
+- **Mutants:** 17, all refused by the final tests; five lived at first and showed missing tests. The recordings showed a fault that the first tests did not: a false start inside a packet was itself named 802.11n, of 5 040 µs.
+- The golden receiver is unchanged: it still restarts inside such packets.

@@ -51,6 +51,7 @@ file and output of these steps outside git, in `captures/`.
    sensitivity with a real radio. **The prediction to hold it against:** 10 % of 1000-octet frames lost at 3.6, 4.5, 6.7, 8.7, 11.4, 14.5, 18.6 and 19.9 dB for 6 to 54 Mb/s (`docs/gates/capture.md`); a real
    radio should need the same or more. Then `live` at 10 Msample/s for ten minutes, with the loss from the frame numbers.
 6. **Listening to real Wi-Fi, still sending nothing.** An antenna on B only, `setup` on an ordinary network's channel, `record`, `rcap listen`. *Good:* its beacons (6 Mb/s) with a good FCS.
+   Packets of 802.11n, ac and ax are named and not read; that is no fault. Keep a block with some 802.11ax in it: its L-SIG is an outside check of our HE durations (R0-18).
    Afterwards the other way round, an ordinary Wi-Fi card hearing our frames, first by cable.
 7. **On the air:** not before the founder has agreed channel, power and place.
 

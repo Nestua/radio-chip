@@ -13,6 +13,7 @@
 //! - `decode [shift]`: the whole fixed-point receiver over the capture: every frame it finds
 //!   with its rate, length, CFO, level, SNR, whether its FCS holds, and what the MAC header
 //!   says; then the counts, and of `tx`'s frames how many of the numbers sent came.
+//!   Packets of 802.11n, ac and ax are named, not read.
 //! - `listen <rate Hz> [carrier Hz] [shift]` (no file): `decode` over raw `ci16_le` samples from
 //!   standard input as they come, for a radio's program to pipe into; the carrier, if given,
 //!   lets the receiver derive the sampling clock's error from the CFO (0: not known). It ends
@@ -30,10 +31,11 @@
 //!   unless given). It writes a file and sends nothing: what may go on the air, where and at
 //!   what power is for whoever connects a radio.
 
+use radio_tools::format::{classify, duration, Format, NEEDED};
 use radio_tools::intake::{Intake, BLOCK};
 use radio_tools::pipeline::{RxPacket, RxPipeline};
 use radio_tools::stats::{Stats, WINDOW};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
@@ -318,9 +320,9 @@ fn replay(path: &Path, shift: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Samples `decode` keeps to measure a packet's training field when it is declared: a piece,
-/// and the front's history before it.
-const KEPT: usize = 2 * PIECE;
+/// Samples `decode` keeps: a piece, the front's history before it, and a piece more, since a
+/// packet's format is read from samples that can be in the piece after its declaration.
+const KEPT: usize = 3 * PIECE;
 /// Samples `decode` hands to the receiver at a time.
 const PIECE: usize = 4096;
 
@@ -359,15 +361,24 @@ struct Counts {
     bad_fcs: usize,
     no_signal: usize,
     unfinished: usize,
+    /// Packets of formats this receiver does not read, by name.
+    others: BTreeMap<&'static str, usize>,
+    /// Acquisitions inside such packets, and the sample where the last such packet ends.
+    inside: usize,
+    busy: usize,
     /// The numbers of the test frames that came with a good FCS.
     tests: BTreeSet<u32>,
 }
 
 /// One packet's line, and its place in the counts; `level` and `snr` as measured on its
 /// training field.
-fn report(p: &RxPacket, (level, snr): (f64, Option<f64>), rate: f64, counts: &mut Counts) {
+fn report(p: &RxPacket, head: &[(i16, i16)], rate: f64, counts: &mut Counts) {
     let fx = FixedRxConfig::default();
     counts.acquired += 1;
+    let (level, snr) = match head.get(..128) {
+        Some(pair) => level_and_snr(&pair[..64], &pair[64..]),
+        None => (f64::NAN, None),
+    };
     let (mut signal, mut octets) = (None, Vec::new());
     for e in &p.events {
         match e {
@@ -380,7 +391,29 @@ fn report(p: &RxPacket, (level, snr): (f64, Option<f64>), rate: f64, counts: &mu
         Some(RxDataEvent::End(e)) => Some(*e),
         _ => None,
     };
+    // The formats after 802.11a say 6 Mb/s in L-SIG; what this receiver reads behind it, or
+    // finds in the rest of such a packet, is not a frame.
+    let good = end == Some(RxDataEnd::Decoded) && check(&octets).is_some();
+    let start = p.acquired.fft_start;
+    if !good && start < counts.busy {
+        counts.inside += 1;
+        return;
+    }
+    let other = signal
+        .filter(|s| !good && s.rate == Rate::R6)
+        .and_then(|s| {
+            let format = classify(head, p.acquired.cfo_hz(&fx, rate) / rate, s.length)?;
+            (format != Format::NonHt).then_some((format, s.length))
+        });
     let what = match (end, signal) {
+        _ if other.is_some() => {
+            let (format, length) = other.unwrap_or((Format::NonHt, 0));
+            counts.busy = start + duration(length);
+            *counts.others.entry(format.name()).or_default() += 1;
+            // T1 is 9.6 us into a packet at 20 Msample/s.
+            let us = (duration(length) + 192) as f64 / rate * 1e6;
+            format!("{}, {us:.0} us: not for this receiver", format.name())
+        }
         (Some(RxDataEnd::Signal(_)), _) => {
             counts.no_signal += 1;
             "SIGNAL did not decode".into()
@@ -619,10 +652,11 @@ fn receive(
     let mut kept = vec![(0i16, 0i16); KEPT];
     let mut n = 0usize;
     let mut piece = Vec::with_capacity(PIECE);
-    let mut levels = VecDeque::new();
-    let mut show = |p: &RxPacket, level: Option<(f64, Option<f64>)>| {
-        report(p, level.unwrap_or((f64::NAN, None)), rate, &mut counts);
-    };
+    // Acquisitions in order, with their samples from T1 on as soon as there are enough; and
+    // packets that wait for theirs.
+    let mut starts: VecDeque<usize> = VecDeque::new();
+    let mut heads: VecDeque<Vec<(i16, i16)>> = VecDeque::new();
+    let mut packets: VecDeque<RxPacket> = VecDeque::new();
     let mut push = |mut samples: &[(i16, i16)]| {
         while !samples.is_empty() {
             let (now, rest) = samples.split_at(samples.len().min(PIECE - piece.len()));
@@ -634,14 +668,20 @@ fn receive(
             kept[n % KEPT..][..PIECE].copy_from_slice(&piece);
             n += PIECE;
             for a in rx.push(&piece) {
-                let at = |from: usize| -> Vec<(i16, i16)> {
-                    (from..from + 64).map(|k| kept[k % KEPT]).collect()
-                };
-                levels.push_back(level_and_snr(&at(a.fft_start), &at(a.fft_start + 64)));
+                starts.push_back(a.fft_start);
+            }
+            while let Some(&from) = starts.front().filter(|&&from| from + NEEDED <= n) {
+                starts.pop_front();
+                heads.push_back((from..from + NEEDED).map(|k| kept[k % KEPT]).collect());
             }
             piece.clear();
             while let Some(p) = rx.poll() {
-                show(&p, levels.pop_front());
+                packets.push_back(p);
+            }
+            while !packets.is_empty() && !heads.is_empty() {
+                if let (Some(p), Some(head)) = (packets.pop_front(), heads.pop_front()) {
+                    report(&p, &head, rate, &mut counts);
+                }
             }
         }
     };
@@ -650,13 +690,31 @@ fn receive(
     // ends in it, with a bad FCS.
     // (Two pieces of it: what is left in the last one is silence alone.)
     push(&[(0, 0); 2 * PIECE]);
-    for p in rx.finish().ok_or("a thread of the receiver was lost")? {
-        show(&p, levels.pop_front());
+    packets.extend(rx.finish().ok_or("a thread of the receiver was lost")?);
+    for p in packets {
+        report(
+            &p,
+            &heads.pop_front().unwrap_or_default(),
+            rate,
+            &mut counts,
+        );
     }
     println!(
         "# {samples} samples ({:.6} s), {} acquisitions: {} frames with a good FCS, {} with a bad one, {} without SIGNAL, {} not finished; {clipped} samples beyond the 12-bit ADC",
         samples as f64 / rate, counts.acquired, counts.good, counts.bad_fcs, counts.no_signal, counts.unfinished
     );
+    if !counts.others.is_empty() {
+        let list: Vec<String> = counts
+            .others
+            .iter()
+            .map(|(f, n)| format!("{n} {f}"))
+            .collect();
+        println!(
+            "# other formats: {}; {} acquisitions inside them not listed",
+            list.join(", "),
+            counts.inside
+        );
+    }
     // The frames before the first one that came and after the last are not known to be sent
     // within the recording, so the loss is between the two.
     if let (Some(first), Some(last)) = (counts.tests.first(), counts.tests.last()) {
