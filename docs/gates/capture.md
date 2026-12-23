@@ -203,3 +203,10 @@ are not in that figure: the recording does not say whether they were sent while 
 - **Test** (`g1_capture_replay.rs`, our transmitter to our receiver, so not G1): 9 frames of 200 octets at 24 Mb/s; the level, the gap and the length worked by
   hand; received with frame 3 missing, 5 twice, 6 damaged and the last cut off: "6 of 8 came".
 - **Mutants:** 9, 8 refused. The one that lives lets `tx` ask for more than 4095 octets: the transmitter refuses them itself.
+
+## 2026-12-23 · R0-13 · `rcap decode` on several threads
+
+`decode` now runs `radio_tools::pipeline::RxPipeline` (`docs/gates/rx_ofdm.md`, same date) on all the computer's cores. Its output on three captures
+(5 frames at 6 and at 54 Mb/s, 200 test frames of 1500 octets) is byte for byte that of main (af055ac). A frame's level and SNR are measured when it is
+declared, so they do not depend on how fast the threads are. New in the test: frames each 3 dB weaker than the one before, whose levels must come out in
+that order. A packet that the end of the capture leaves unread now has a line of its own; it was only counted before.

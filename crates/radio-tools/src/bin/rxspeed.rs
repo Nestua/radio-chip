@@ -1,10 +1,11 @@
 //! `rxspeed`: how fast the golden model's streaming receiver runs on this computer, in samples
-//! a second on one thread, against the 20 Msample/s of a 20 MHz channel (stage R1 of
+//! a second, against the 20 Msample/s of a 20 MHz channel (stage R1 of
 //! `ROADMAP.md`: the model in real time on a PC).
 //!
 //! Two million samples a row: noise alone, then frames of 1500 octets back to back (16 µs
 //! between them) at 28 dB, 12-bit ADC. `front` is `RxHandoffFixed` alone, `receiver` with
-//! `RxDataFixed` behind it. Build with `--release`.
+//! `RxDataFixed` behind it, `+N` the same receiver with N worker threads
+//! (`radio_tools::pipeline`). Build with `--release`.
 
 use radio_phy::channel::{awgn, mean_power, Rng, Sample};
 use radio_phy::ofdm::IfftConfig;
@@ -16,6 +17,7 @@ use radio_phy::rx_front_fixed::{
 };
 use radio_phy::rx_ofdm::RxOfdmConfig;
 use radio_phy::rx_ofdm_fixed::{clock_ratio, FixedOfdmConfig};
+use radio_tools::pipeline::RxPipeline;
 use std::time::Instant;
 
 const FS: f64 = 20e6;
@@ -83,8 +85,22 @@ fn run(adc: &[(i16, i16)], with_data: bool) -> Option<(f64, usize)> {
     Some((t.elapsed().as_secs_f64(), decoded))
 }
 
+/// [`run`] with `workers` threads beside this one, the samples in pieces of a millisecond.
+fn run_threads(adc: &[(i16, i16)], workers: usize) -> Option<(f64, usize)> {
+    let mut rx = RxPipeline::new(FS, clock_ratio(FS, CARRIER_HZ), workers)?;
+    let t = Instant::now();
+    for piece in adc.chunks(20_000) {
+        rx.push(piece);
+    }
+    let packets = rx.finish()?;
+    let seconds = t.elapsed().as_secs_f64();
+    let end = Some(&RxDataEvent::End(RxDataEnd::Decoded));
+    let decoded = packets.iter().filter(|p| p.events.last() == end);
+    Some((seconds, decoded.count()))
+}
+
 fn main() {
-    println!("# Msample/s on one thread, best of 3 | front | receiver | frames decoded");
+    println!("# Msample/s, best of 3 | front | receiver | +1 | +2 | +3 | +4 | frames decoded");
     let mut rng = Rng::new(7);
     for (name, rate) in [
         ("noise", None),
@@ -93,18 +109,21 @@ fn main() {
         ("54 Mb/s", Some(Rate::R54)),
     ] {
         let (adc, frames) = stream(rate, &mut rng);
-        let best = |with_data| {
+        let best = |f: &dyn Fn() -> Option<(f64, usize)>| {
             (0..3)
-                .filter_map(|_| run(&adc, with_data))
-                .fold((f64::MAX, 0), |a, b| (a.0.min(b.0), b.1))
+                .filter_map(|_| f())
+                .fold((f64::MAX, usize::MAX), |a, b| (a.0.min(b.0), a.1.min(b.1)))
         };
-        let (front, all) = (best(false), best(true));
         let speed = |s: f64| adc.len() as f64 / s / 1e6;
-        println!(
-            "{name:<8} | {:6.2} | {:6.2} | {} of {frames}",
-            speed(front.0),
-            speed(all.0),
-            all.1
-        );
+        print!("{name:<8} | {:6.2}", speed(best(&|| run(&adc, false)).0));
+        let one = best(&|| run(&adc, true));
+        print!(" | {:6.2}", speed(one.0));
+        let mut decoded = one.1;
+        for workers in 1..=4 {
+            let r = best(&|| run_threads(&adc, workers));
+            decoded = decoded.min(r.1);
+            print!(" | {:6.2}", speed(r.0));
+        }
+        println!(" | {decoded} of {frames}");
     }
 }

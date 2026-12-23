@@ -18,7 +18,8 @@
 //!   unless given). It writes a file and sends nothing: what may go on the air, where and at
 //!   what power is for whoever connects a radio.
 
-use std::collections::BTreeSet;
+use radio_tools::pipeline::{RxPacket, RxPipeline};
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -27,14 +28,10 @@ use radio_mac::frame::{check, fcs, Header};
 use radio_phy::channel::{awgn, fractional_delay, frequency_offset, mean_power, Rng};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
-use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent, RxDataFixed};
+use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
 use radio_phy::rx_front::RxConfig;
-use radio_phy::rx_front_fixed::{
-    to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, RxFrontFixed,
-    RxHandoffFixed, ADC_FULL_SCALE,
-};
-use radio_phy::rx_ofdm::{RxOfdmConfig, Signal};
-use radio_phy::rx_ofdm_fixed::{clock_ratio, FixedOfdmConfig};
+use radio_phy::rx_front_fixed::{to_adc, FixedRxConfig, RxFrontFixed, ADC_FULL_SCALE};
+use radio_phy::rx_ofdm_fixed::clock_ratio;
 
 const FS: f64 = 20e6;
 
@@ -295,11 +292,11 @@ fn replay(path: &Path, shift: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Samples `decode` keeps to measure a frame's training field when it is declared.
-const KEPT: usize = 4096;
-/// Samples from the beat that completes SIGNAL's window to the verdict reaching the front, as
-/// `rxper stream` has it (ADR 0008, decision 3 allows 75).
-const VERDICT_LATENCY: usize = 50;
+/// Samples `decode` keeps to measure a packet's training field when it is declared: a piece,
+/// and the front's history before it.
+const KEPT: usize = 2 * PIECE;
+/// Samples `decode` hands to the receiver at a time.
+const PIECE: usize = 4096;
 
 /// The level (dB of the ADC's full scale) and the SNR (dB) over the two long training symbols
 /// `t1` and `t2`: they are equal but for the CFO's turn and the noise, so with P their mean power
@@ -328,15 +325,6 @@ fn level_and_snr(t1: &[(i16, i16)], t2: &[(i16, i16)]) -> (f64, Option<f64>) {
     )
 }
 
-/// What `decode` knows of the packet being read.
-struct Packet {
-    acquired: FixedAcquisition,
-    level: f64,
-    snr: Option<f64>,
-    signal: Option<Signal>,
-    octets: Vec<u8>,
-}
-
 /// Counts of a capture.
 #[derive(Default)]
 struct Counts {
@@ -349,16 +337,34 @@ struct Counts {
     tests: BTreeSet<u32>,
 }
 
-/// One packet's line, and its place in the counts.
-fn report(p: &Packet, end: RxDataEnd, rate: f64, counts: &mut Counts) {
+/// One packet's line, and its place in the counts; `level` and `snr` as measured on its
+/// training field.
+fn report(p: &RxPacket, (level, snr): (f64, Option<f64>), rate: f64, counts: &mut Counts) {
     let fx = FixedRxConfig::default();
-    let what = match (end, p.signal) {
-        (RxDataEnd::Signal(_), _) | (_, None) => {
+    counts.acquired += 1;
+    let (mut signal, mut octets) = (None, Vec::new());
+    for e in &p.events {
+        match e {
+            RxDataEvent::Start { signal: s, .. } => signal = Some(*s),
+            RxDataEvent::Octet { octet, .. } => octets.push(*octet),
+            _ => {}
+        }
+    }
+    let end = match p.events.last() {
+        Some(RxDataEvent::End(e)) => Some(*e),
+        _ => None,
+    };
+    let what = match (end, signal) {
+        (Some(RxDataEnd::Signal(_)), _) => {
             counts.no_signal += 1;
             "SIGNAL did not decode".into()
         }
-        (RxDataEnd::Decoded, Some(s)) => {
-            let body = check(&p.octets);
+        (_, None) => {
+            counts.unfinished += 1;
+            "not read to SIGNAL".into()
+        }
+        (Some(RxDataEnd::Decoded), Some(s)) => {
+            let body = check(&octets);
             match body {
                 Some(_) => counts.good += 1,
                 None => counts.bad_fcs += 1,
@@ -386,103 +392,67 @@ fn report(p: &Packet, end: RxDataEnd, rate: f64, counts: &mut Counts) {
                 number.map(|n| format!("  test {n}")).unwrap_or_default()
             )
         }
-        (_, Some(s)) => {
+        (end, Some(s)) => {
             counts.unfinished += 1;
-            format!("{} octets not read to their end: {end:?}", s.length)
+            let why = end.map_or("the capture ends".into(), |e| format!("{e:?}"));
+            format!("{} octets not read to their end: {why}", s.length)
         }
     };
     println!(
         "{:>12} {:>8.0} {:>7.1} {:>6}  {what}",
         p.acquired.fft_start,
         p.acquired.cfo_hz(&fx, rate),
-        p.level,
-        p.snr.map_or("-".into(), |v| format!("{v:.1}")),
+        level,
+        snr.map_or("-".into(), |v| format!("{v:.1}")),
     );
 }
 
-/// The whole receiver over a capture: `RxHandoffFixed` and `RxDataFixed`, as `rxper stream`
-/// joins them.
+/// The whole receiver over a capture, on as many threads as the computer has cores
+/// (`radio_tools::pipeline`).
 fn decode(path: &Path, shift: u32) -> Result<(), String> {
     let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
     let rate = reader.meta.sample_rate_hz;
     let carrier = reader.meta.captures.first().and_then(|c| c.frequency_hz);
-    let pace = HandoffConfig::default();
-    let mut front = RxHandoffFixed::new(RxConfig::new(rate), FixedRxConfig::default(), pace);
-    let mut data = RxDataFixed::new(
-        RxOfdmConfig::default(),
-        FixedOfdmConfig::default(),
-        pace,
-        carrier.and_then(|c| clock_ratio(rate, c)),
-    )
-    .ok_or("the receiver's configuration is not valid")?;
+    let workers = std::thread::available_parallelism().map_or(0, |n| n.get() - 1);
+    let ratio = carrier.and_then(|c| clock_ratio(rate, c));
+    let mut rx = RxPipeline::new(rate, ratio, workers).ok_or("the receiver did not start")?;
     println!(
         "#  T1 at sample   CFO Hz    dBFS SNR dB   (sample rate {rate} Hz, {shift} low bits dropped)"
     );
     let mut counts = Counts::default();
     let mut kept = vec![(0i16, 0i16); KEPT];
-    // The packet declared last waits here until its first beat: the one being read ends first.
-    let (mut declared, mut reading): (Option<Packet>, Option<Packet>) = (None, None);
-    let mut due = None;
     let mut n = 0usize;
+    let mut piece = Vec::with_capacity(PIECE);
+    let mut levels = VecDeque::new();
+    let mut show = |p: &RxPacket, level: Option<(f64, Option<f64>)>| {
+        report(p, level.unwrap_or((f64::NAN, None)), rate, &mut counts);
+    };
     let mut push = |s: (i16, i16)| {
         kept[n % KEPT] = s;
-        let step = front.push(s, usize::MAX);
-        if let Some(a) = step.acquired {
-            counts.acquired += 1;
-            // A declaration before the last one's first beat takes its place.
-            counts.unfinished += usize::from(declared.is_some());
+        n += 1;
+        piece.push(s);
+        if piece.len() < PIECE {
+            return;
+        }
+        for a in rx.push(&piece) {
             let at = |from: usize| -> Vec<(i16, i16)> {
                 (from..from + 64).map(|k| kept[k % KEPT]).collect()
             };
-            let (level, snr) = level_and_snr(&at(a.fft_start), &at(a.fft_start + 64));
-            declared = Some(Packet {
-                acquired: a,
-                level,
-                snr,
-                signal: None,
-                octets: Vec::new(),
-            });
+            levels.push_back(level_and_snr(&at(a.fft_start), &at(a.fft_start + 64)));
         }
-        for beat in step.beats {
-            let opens = matches!(&beat, HandoffBeat::Sample { first: Some(_), .. });
-            if opens {
-                reading = declared.take();
-            }
-            for e in data.push(beat) {
-                match e {
-                    RxDataEvent::Verdict {
-                        packet, verdict, ..
-                    } => due = Some((n + VERDICT_LATENCY, packet, verdict)),
-                    RxDataEvent::Start { signal, .. } => {
-                        if let Some(p) = reading.as_mut() {
-                            p.signal = Some(signal);
-                        }
-                    }
-                    RxDataEvent::Octet { octet, .. } => {
-                        if let Some(p) = reading.as_mut() {
-                            p.octets.push(octet);
-                        }
-                    }
-                    RxDataEvent::End(end) => {
-                        if let Some(p) = reading.take() {
-                            report(&p, end, rate, &mut counts);
-                        }
-                    }
-                }
-            }
+        piece.clear();
+        while let Some(p) = rx.poll() {
+            show(&p, levels.pop_front());
         }
-        if let Some((_, tag, verdict)) = due.filter(|d| d.0 == n) {
-            due = None;
-            front.signal(tag, verdict);
-        }
-        n += 1;
     };
     let (samples, clipped) = for_each_sample(&mut reader, shift, &mut push)?;
     // What is still in the receiver comes out behind silence; a frame the capture cuts short
     // ends in it, with a bad FCS.
-    (0..KEPT).for_each(|_| push((0, 0)));
-    let left = usize::from(reading.is_some()) + usize::from(declared.is_some());
-    counts.unfinished += left;
+    // (Two pieces of it: what is left in the last one is silence alone.)
+    (0..2 * PIECE).for_each(|_| push((0, 0)));
+    for p in rx.finish().ok_or("a thread of the receiver was lost")? {
+        show(&p, levels.pop_front());
+    }
     println!(
         "# {samples} samples ({:.6} s), {} acquisitions: {} frames with a good FCS, {} with a bad one, {} without SIGNAL, {} not finished; {clipped} samples beyond the 12-bit ADC",
         samples as f64 / rate, counts.acquired, counts.good, counts.bad_fcs, counts.no_signal, counts.unfinished
