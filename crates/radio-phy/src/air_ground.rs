@@ -250,6 +250,81 @@ pub fn two_ray(
     }
 }
 
+/// The Earth's radius for radio paths in the standard atmosphere, 4/3 of 6371 km, whose bending of
+/// the rays it stands for (ITU-R P.834).
+pub const EARTH_4_3_M: f64 = 4.0 / 3.0 * 6.371e6;
+
+/// The direct path between two heights an arc `phi` (radians) apart over a sphere of radius `a`;
+/// written so that the radius never cancels.
+fn chord(a: f64, h1: f64, h2: f64, phi: f64) -> f64 {
+    ((h2 - h1).powi(2) + 4.0 * (a + h1) * (a + h2) * (phi / 2.0).sin().powi(2)).sqrt()
+}
+
+/// [`two_ray`] over a sphere of radius `radius_m` ([`EARTH_4_3_M`]), the heights above it and
+/// `d_2d_m` along it. The reflection point is where the two rays meet the ground at the same
+/// angle. The convex ground also spreads the reflected ray: its amplitude carries the divergence
+/// factor of a convex spherical mirror, 1/√((1 + q/sin ψ)(1 + q·sin ψ)), q = 2·r₁·r₂/(a(r₁ + r₂)).
+/// Refuses heights, a distance or a radius that are not positive and finite, and a drone beyond
+/// the horizon, where no ray is reflected. Preconditions on the rest as for [`two_ray`].
+pub fn two_ray_curved(
+    h_g_m: f64,
+    h_d_m: f64,
+    d_2d_m: f64,
+    fc_hz: f64,
+    g: Ground,
+    p: Polarisation,
+    radius_m: f64,
+) -> Result<TwoRay, OutOfRange> {
+    for (what, value) in [
+        ("ground antenna height", h_g_m),
+        ("drone height", h_d_m),
+        ("horizontal distance", d_2d_m),
+        ("Earth radius", radius_m),
+    ] {
+        if !(value.is_finite() && value > 0.0) {
+            return Err(OutOfRange { what, value });
+        }
+    }
+    let a = radius_m;
+    let phi = d_2d_m / a;
+    // A leg from height h to the ground an arc x away: its length, and the sine of its angle there.
+    let leg = |h: f64, x: f64| {
+        let r = chord(a, h, 0.0, x);
+        (r, (h - 2.0 * (a + h) * (x / 2.0).sin().powi(2)) / r)
+    };
+    // The angle falls along a leg, so the two legs' angles cross once.
+    let (mut lo, mut hi) = (0.0, phi);
+    for _ in 0..80 {
+        let mid = 0.5 * (lo + hi);
+        if leg(h_g_m, mid).1 > leg(h_d_m, phi - mid).1 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let x = 0.5 * (lo + hi);
+    let ((r1, sin_psi), (r2, _)) = (leg(h_g_m, x), leg(h_d_m, phi - x));
+    if sin_psi <= 0.0 {
+        return Err(OutOfRange {
+            what: "distance beyond the horizon",
+            value: d_2d_m,
+        });
+    }
+    let direct = chord(a, h_g_m, h_d_m, phi);
+    let r = r1 + r2;
+    let excess_delay_s = (r - direct) / C_MPS;
+    let q = 2.0 * r1 * r2 / (a * r);
+    let divergence = 1.0 / ((1.0 + q / sin_psi) * (1.0 + q * sin_psi)).sqrt();
+    let gamma = reflection_coefficient(g, p, fc_hz, sin_psi.asin());
+    let ph = -2.0 * PI * fc_hz * excess_delay_s;
+    let rot = cmul(gamma, (ph.cos(), ph.sin()));
+    let k = divergence * direct / r;
+    Ok(TwoRay {
+        excess_delay_s,
+        reflected: (k * rot.0, k * rot.1),
+    })
+}
+
 /// A straight flight at constant velocity, relative to the ground antenna: at t = 0 the drone
 /// is `d_2d_m` away horizontally at height `h_d_m`, and moves `v_radial_mps` away from the
 /// antenna (negative: towards it) and `v_vertical_mps` up.
@@ -273,7 +348,9 @@ pub struct Flight {
 /// Doppler shift of the velocity on the line of sight. For [`crate::channel::Multipath::with_los`].
 /// Refuses a carrier, sample rate or ground antenna height that is not positive and finite,
 /// and a flight whose horizontal distance or height leaves (0, ∞) or whose height falls under
-/// the ground antenna's during the `len` samples.
+/// the ground antenna's during the `len` samples. With `earth_m` the ground is a sphere of that
+/// radius ([`two_ray_curved`], refusals included); `None` is the flat Earth, good within 1 km.
+#[allow(clippy::too_many_arguments)] // the link's geometry, its carrier, its ground, the sampling
 pub fn flight_los_gains(
     f: Flight,
     h_g_m: f64,
@@ -282,6 +359,7 @@ pub fn flight_los_gains(
     p: Polarisation,
     len: usize,
     fs_hz: f64,
+    earth_m: Option<f64>,
 ) -> Result<Vec<Sample>, OutOfRange> {
     for (what, v) in [
         ("carrier", fc_hz),
@@ -306,9 +384,12 @@ pub fn flight_los_gains(
             });
         }
     }
-    let direct = |d: f64, h: f64| (d * d + (h - h_g_m).powi(2)).sqrt();
+    let direct = |d: f64, h: f64| match earth_m {
+        Some(a) => chord(a, h_g_m, h, d / a),
+        None => (d * d + (h - h_g_m).powi(2)).sqrt(),
+    };
     let r0 = direct(f.d_2d_m, f.h_d_m);
-    Ok((0..len)
+    (0..len)
         .map(|n| {
             let t = n as f64 / fs_hz;
             let (d, h) = (
@@ -316,12 +397,15 @@ pub fn flight_los_gains(
                 f.h_d_m + f.v_vertical_mps * t,
             );
             let r = direct(d, h);
-            let rho = two_ray(h_g_m, h, d, fc_hz, g, p).reflected;
+            let rho = match earth_m {
+                Some(a) => two_ray_curved(h_g_m, h, d, fc_hz, g, p, a)?.reflected,
+                None => two_ray(h_g_m, h, d, fc_hz, g, p).reflected,
+            };
             let ph = -2.0 * PI * fc_hz * (r - r0) / C_MPS;
             let a = r0 / r;
-            cmul((a * ph.cos(), a * ph.sin()), (1.0 + rho.0, rho.1))
+            Ok(cmul((a * ph.cos(), a * ph.sin()), (1.0 + rho.0, rho.1)))
         })
-        .collect())
+        .collect()
 }
 
 /// Power of the two rays together relative to the direct ray alone, in dB: |1 + reflected|².
