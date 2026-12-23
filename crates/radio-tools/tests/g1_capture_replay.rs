@@ -302,3 +302,95 @@ fn decode_reads_the_annotated_frames() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// `listen` says of samples from a pipe, in pieces that cut them, what `decode` says of the file:
+/// with a known carrier, with bits dropped, and with the input ending inside a sample.
+#[test]
+fn listen_says_what_decode_says() {
+    use std::io::Write;
+    let dir = std::env::temp_dir().join(format!("rcap-listen-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("known.sigmf-meta");
+    let p = path.to_str().unwrap();
+    let rcap = env!("CARGO_BIN_EXE_rcap");
+    let text = |out: std::process::Output| {
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    text(
+        Command::new(rcap)
+            .args(["synth", p, "12", "20", "54"])
+            .output()
+            .unwrap(),
+    );
+    // A carrier far too low for the simulated CFO makes the receiver correct a clock error that
+    // is not there: wrong, and so visible when it is left out.
+    let meta = std::fs::read_to_string(&path).unwrap();
+    let with = meta.replace("5805000000", "400000000");
+    assert_ne!(meta, with);
+    let data = std::fs::read(path.with_extension("sigmf-data")).unwrap();
+    let mut lines = Vec::new();
+    for (meta, carrier, shift) in [
+        (&meta, "5805000000", "0"),
+        (&with, "400000000", "0"),
+        (&with, "400000000", "2"),
+    ] {
+        std::fs::write(&path, meta).unwrap();
+        let file = text(
+            Command::new(rcap)
+                .args(["decode", p, shift])
+                .output()
+                .unwrap(),
+        );
+        for cut in [0, 3] {
+            let mut child = Command::new(rcap)
+                .args(["listen", "20000000", carrier, shift])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut pipe = child.stdin.take().unwrap();
+            let mut sent = data.clone();
+            sent.extend(vec![1u8; cut]);
+            let writer = std::thread::spawn(move || {
+                sent.chunks(10_007).for_each(|c| pipe.write_all(c).unwrap());
+            });
+            let live = text(child.wait_with_output().unwrap());
+            writer.join().unwrap();
+            let rest = live
+                .strip_prefix(&file)
+                .unwrap_or_else(|| panic!("{live}{file}"));
+            assert!(rest.starts_with("# behind the input by at most "), "{rest}");
+            assert_eq!(rest.contains("ended inside a sample"), cut > 0, "{rest}");
+        }
+        lines.push(file);
+    }
+    assert!(
+        lines[0].contains("12 frames with a good FCS"),
+        "{}",
+        lines[0]
+    );
+    assert_ne!(lines[0], lines[1]);
+    assert_ne!(lines[1], lines[2]);
+    // The 12-bit ADC holds -2048 to 2047: two of these four samples are beyond it.
+    let four: Vec<u8> = [2047i16, -2048, 2048, 0, 0, -2049, 5, 5]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    std::fs::write(&path, four).unwrap();
+    let out = Command::new(rcap)
+        .args(["listen", "20000000"])
+        .stdin(std::fs::File::open(&path).unwrap())
+        .output()
+        .unwrap();
+    let out = text(out);
+    assert!(
+        out.contains("# 4 samples") && out.contains("; 2 samples beyond"),
+        "{out}"
+    );
+    let bad = Command::new(rcap).args(["listen", "x"]).output().unwrap();
+    assert!(!bad.status.success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
