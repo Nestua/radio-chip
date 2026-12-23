@@ -484,3 +484,47 @@ fn refusals() {
     let t = he_su_time(5_000, &p).unwrap();
     assert!(t.l_length <= 4095 && t.txtime_ns <= 5_484_000, "{t:?}");
 }
+
+/// N_SYM from a table we did not write: the "known" durations of ns-3's test of its Wi-Fi model
+/// (ns-3.44, src/wifi/test/tx-duration-test.cc, HE SU at 20 MHz and 5 GHz; the numbers only, no
+/// code). Each duration less ns-3's 44 µs before the data is a whole number of symbols. ns-3
+/// models neither the LDPC extra symbol segment nor the pre-FEC padding factor.
+#[test]
+fn n_sym_is_the_one_in_ns3s_known_durations() {
+    // Octets, HE-MCS, duration in ns with a guard of 0.8, 1.6 and 3.2 µs.
+    const KNOWN: [(usize, u8, [u64; 3]); 6] = [
+        (1536, 0, [1_485_600, 1_570_400, 1_740_000]),
+        (76, 0, [125_600, 130_400, 140_000]),
+        (14, 0, [71_200, 72_800, 76_000]),
+        (1536, 11, [139_200, 144_800, 156_000]),
+        (76, 11, [57_600, 58_400, 60_000]),
+        (14, 11, [57_600, 58_400, 60_000]),
+    ];
+    let forms = [
+        (HeGi::Gi0_8, HeLtf::X2, 13_600),
+        (HeGi::Gi1_6, HeLtf::X2, 14_400),
+        (HeGi::Gi3_2, HeLtf::X4, 16_000),
+    ];
+    for (octets, mcs, durations) in KNOWN {
+        for ((gi, ltf, t_sym), known) in forms.into_iter().zip(durations) {
+            assert_eq!((known - 44_000) % t_sym, 0);
+            let p = HeSuParams {
+                mcs,
+                gi,
+                ltf,
+                clock: Clock::Full,
+                padding: NominalPadding::Us0,
+                midamble: Midamble::None,
+                signal_extension_ns: 0,
+            };
+            let got = he_su_time(octets, &p).unwrap();
+            assert_eq!(
+                got.n_sym,
+                (known - 44_000) / t_sym,
+                "{octets} octets, HE-MCS {mcs}, {gi:?}: a {}, extra {}",
+                got.a,
+                got.ldpc_extra
+            );
+        }
+    }
+}
