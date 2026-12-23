@@ -17,6 +17,9 @@
 //!   standard input as they come, for a radio's program to pipe into; the carrier, if given,
 //!   lets the receiver derive the sampling clock's error from the CFO (0: not known). It ends
 //!   with the input, and says how far it fell behind it.
+//! - `stats <rate Hz> [shift]` (no file): what raw `ci16_le` samples from standard input say
+//!   about the radio: level, DC offset, the match of I and Q, the bits in use, samples at the
+//!   rails, the spread of the level over 16 us windows at 20 Msample/s, and its jumps.
 //! - `tx [frames] [rate Mb/s] [octets] [gap us]`: writes numbered test frames as the samples a
 //!   radio would send, 16 bits, `ci16_le` (100 frames of 1000 octets at 6 Mb/s, 1000 us apart,
 //!   unless given). It writes a file and sends nothing: what may go on the air, where and at
@@ -24,6 +27,7 @@
 
 use radio_tools::intake::{Intake, BLOCK};
 use radio_tools::pipeline::{RxPacket, RxPipeline};
+use radio_tools::stats::{Stats, WINDOW};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::process::ExitCode;
@@ -479,6 +483,77 @@ fn listen(rate: f64, carrier: Option<f64>, shift: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// The level's jumps that `stats` lists, dB, and how many of them.
+const JUMP_DB: f64 = 6.0;
+const JUMPS: usize = 20;
+
+fn stats(rate: f64, shift: u32) -> Result<(), String> {
+    let mut input =
+        Intake::new(std::io::stdin(), 64, <[_]>::to_vec).ok_or("the reader did not start")?;
+    let mut s = Stats::default();
+    while let Some(block) = input.next_block() {
+        s.push(&block?);
+    }
+    if s.is_empty() {
+        return Err("no samples".into());
+    }
+    let ms = |n: usize| n as f64 / rate * 1e3;
+    println!("samples {}, {:.3} ms", s.len(), ms(s.len()));
+    if input.odd_bytes() > 0 {
+        println!("the input ended inside a sample");
+    }
+    match s.idle_low_bits() {
+        None => println!("every sample is 0"),
+        Some(0) => println!("no bit unused"),
+        Some(b) => println!("low bits unused: {b}"),
+    }
+    let (i, q) = s.dc();
+    println!(
+        "level {:.2} dBFS without the DC offset, {shift} low bits dropped",
+        s.level_dbfs(shift)
+    );
+    println!("DC offset I {i:.2}, Q {q:.2} (raw units)");
+    println!("at the rails of 12 bits: {} samples", s.at_rails(shift));
+    println!(
+        "I over Q {:.3} dB, off the right angle {:.3} deg, image {:.1} dB down (white noise alone reads about {:.0})",
+        s.gain_db(),
+        s.phase_rad().to_degrees(),
+        s.image_rejection_db(),
+        s.image_floor_db()
+    );
+    let mut levels: Vec<f64> = s.windows().iter().map(|w| w.level_dbfs(shift)).collect();
+    levels.sort_by(f64::total_cmp);
+    if let (Some(low), Some(high)) = (levels.first(), levels.last()) {
+        println!(
+            "windows of {WINDOW} samples: level {low:.2} to {high:.2} dBFS, median {:.2}",
+            levels[levels.len() / 2]
+        );
+        let tenth = s.windows().len().div_ceil(10);
+        for (name, part) in [
+            ("first", &s.windows()[..tenth]),
+            ("last", &s.windows()[s.windows().len() - tenth..]),
+        ] {
+            let mean = |f: fn((f64, f64)) -> f64| {
+                part.iter().map(|w| f(w.dc())).sum::<f64>() / part.len() as f64
+            };
+            println!(
+                "DC offset, {name} tenth: I {:.2}, Q {:.2}",
+                mean(|d| d.0),
+                mean(|d| d.1)
+            );
+        }
+    }
+    let steps = s.steps(JUMP_DB);
+    println!(
+        "jumps of {JUMP_DB} dB or more between windows: {}",
+        steps.len()
+    );
+    for (at, change) in steps.iter().take(JUMPS) {
+        println!("  sample {at}, {:.3} ms: {change:+.1} dB", ms(*at));
+    }
+    Ok(())
+}
+
 /// The whole receiver over the samples `source` pushes, on all the computer's cores; `source`
 /// returns how many there were and how many were beyond the ADC.
 fn receive(
@@ -550,7 +625,7 @@ fn receive(
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]\n       rcap listen <rate Hz> [carrier Hz] [shift] < samples");
+        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]\n       rcap listen <rate Hz> [carrier Hz] [shift] < samples\n       rcap stats <rate Hz> [shift] < samples");
         return ExitCode::from(2);
     };
     let path = Path::new(file);
@@ -588,6 +663,10 @@ fn main() -> ExitCode {
             let carrier = arg(2, "carrier", 0.0, 0.0..=100e9)?;
             let shift = arg(3, "shift", 0.0, 0.0..=15.0)?;
             listen(rate, (carrier > 0.0).then_some(carrier), shift as u32)
+        })(),
+        "stats" => (|| {
+            let rate = arg(1, "rate", FS, 1e6..=100e6)?;
+            stats(rate, arg(2, "shift", 0.0, 0.0..=4.0)? as u32)
         })(),
         _ => Err("unknown command".into()),
     };
