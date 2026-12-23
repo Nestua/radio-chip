@@ -916,3 +916,32 @@ in AWGN near 10 % PER, against no phase noise.
 **Bit-identical elsewhere.** Without phase noise `received` draws nothing new, so every other
 `rxper` report is unchanged. The "none" row equals the 4-bit column of `rxper awgn` at the
 same frames per point.
+
+## 2026-12-23 · model and G1 · R0-07d: the two rays over the curved Earth
+
+What the note of 2026-12-14 left open. `two_ray_curved` takes a sphere's radius (`EARTH_4_3_M`, 4/3 of 6371 km) and adds the divergence factor;
+`flight_los_gains` takes `Some(radius)` for it, `None` stays the flat Earth, unchanged. A drone beyond the horizon is refused by name.
+
+**References, both in the test and by another method than the model's:**
+- **The excess path** by Fermat's principle (the test of 2026-12-14): seven places from 1 to 25 km agree within 14 µm, 0.1° at 5.8 GHz. The model balances the two grazing angles.
+- **The divergence factor** by tracing a tube of rays off the sphere in three dimensions: within 2·10⁻⁴. The model has a convex mirror's closed form.
+- A sphere of 10¹³ m gives the flat Earth's two rays; the horizon is √(2a)(√h_G + √h_D), 29.7 km for 3 and 30 m.
+- Along a flight at 10 km: the direct ray's phase to 1 mrad and the two rays' sum to 3·10⁻³ at nine instants.
+
+**Mutants:** 13, all refused. Three lived at first: two terms that are lost in the tolerance on the Earth (now tried on a sphere of 20 km), and the radius itself, which the
+test took from the model.
+
+**What it changes for the link.** Ground antenna 3 m; the last deep fade outwards, where the excess path is one wavelength:
+
+| Carrier | Drone | Flat Earth | Curved |
+|---|---|---|---|
+| 5.8 GHz | 100 m | 11.60 km | 10.82 km |
+| 5.2 GHz | 100 m | 10.40 km | 9.83 km |
+| 5.2 GHz | 50 m | 5.20 km | 5.05 km |
+| 2.44 GHz | 100 m | 4.88 km | 4.81 km |
+
+- At the 10 km of ROADMAP R3 with the drone at 100 m, 5.2 GHz is in the neighbourhood of its last fade and 2.4 GHz is not. Two bands at once (ADR 0009) help against it;
+  so does another height of either antenna.
+- The reflected ray is weakened little by the curvature: 0.963 at 10 km with the drone at 30 m, 0.996 at 100 m.
+
+**Not modelled:** rough ground, vegetation and buildings, which weaken the reflection; and weather that bends the rays otherwise than 4/3.
