@@ -4548,7 +4548,8 @@ depends only on label bits that stay the same from the first half of a group, wh
 
 *Not measured yet:* the power and the timing of a layout. The latest enable is `dc_estimate`'s, from the hand-off's
 `est_start` (an 8-bit compare): the first clock gate to look at. Left on the free clock, among others:
-the detectors 974, the search's correlator `ltf_corr` 923 (all of these work in every sample), the channel 411, the two oscillators 334, the front's CORDIC 138; the rest is control.
+the detectors 974, the search's correlator `ltf_corr` 923 (working in every sample; but a sample comes every 8 clocks, so the
+detectors' stages stand still in seven of them: see "Registers held between samples"), the channel 411, the two oscillators 334, the front's CORDIC 138; the rest is control.
 
 ## 2026-12-23 · R0-08d · A second seed of the gated whole meets hold at three corners (`mg2`); the symbol block with clock gates; the IR drop was the default activity's
 
@@ -4592,3 +4593,40 @@ fillers belong to two adders of detector A (`u_a_im1` 44, `u_a_re1` 6). By the a
   (tested: `mg1`'s own file leaves 139 of 1 394 510 and passes, `mk7`'s leaves 382 051 and is refused).
 - Commands: `probe_run.sh status mg2_rx_all`; `corner.sh mg2 typ|fast|slow`, `corner.sh ms4 typ|fast|slow rx_symbol_n`;
   the endpoints counted as for `mg1`; `ir_drop.sh mg2_rx_all`; `SAIF=<power.sh's rate7.saif> ir_drop.sh mg1_rx_all`.
+
+## 2026-12-23 · R0-08d · Registers held between samples: 1 787 more flip-flops behind clock gates
+
+**Why.** After the idle pipelines 4 055 flip-flops of the whole (without its hardened blocks) were on the free clock. The largest
+groups after the search's correlator were stages that work for one clock a sample, and a sample comes every 8 clocks at the fewest.
+
+**What changed.** As before: data registers take a new value only with their stage's valid; no bit and no cycle of an output
+with its valid. `det_a.sv` and `det_b.sv` (stages 1 to 4), `nco.sv`, `cordic_arb.sv` (each requester's operands with its
+request), `rx_chan_slice.sv` (the controller's valids `s0_v` to `s3_v` are new inputs), `rx_channel_n.sv` (the multiplier, from
+`QUOT`'s first clock until the constants are made), `rx_handoff_n.sv` (the rotator's phase and table).
+`tb_det_ge.cpp` writes stage 2's registers itself, so it now writes their valid too; it failed until it did.
+
+**The whole receiver without its hardened blocks,** `clock_gate/synth.sh`, groups of at least 8, `mk7`'s set-up:
+
+| RTL | Clock gates | Flip-flops behind them | On the free clock | Synthesised area |
+|---|---|---|---|---|
+| a1f90d2 (`mg1`'s) | 272 | 23 973 | 7 781 | 13.38 mm² |
+| 0abf083 (the idle pipelines, `is1`'s) | 290 | 27 699 | 4 055 | 13.32 mm² |
+| **this change** | 308 | 29 507 | **2 268** | 13.31 mm² |
+
+**G3,** the golden vectors unchanged, 0 mismatches: `nco`, `cordic_arb`, `det`, `det_y`, `det_b`, `det_ge`, `latch`, `search`, `front`,
+`handoff`, `handoff_n`, `handoff_forced`, `rx_channel`, `rx_channel_n`, `rx_data_n`, `rx_top`, `rx_top_n`.
+
+**Mutants:** 24, each with one enable taken from another stage, the other requester or a shorter span: all refused by the block's own
+gate. Two more in `rx_decide` (its last stage held one clock too long at either of its last two strobes) are refused by `decide`.
+
+**The gated netlist** of the whole with the three gated blocks of 2026-12-22 passes G3 without delays (`clock_gate/g3.sh rx_top`):
+21 runs, 85 976 samples, 2 498 events, 0 mismatches. With its gates held open: 408 142.
+
+**An independent review** ran the old and the new RTL side by side with random data in every cycle without a valid, `rx_decide` included this
+time: each block alone (5 to 20 million cycles), `rx_front` over 30 million cycles with 2 237 acquisitions, `rx_top_n` over 12 million: no
+difference in any valid output. Not run: several chains on one transmitter in `rx_channel_n`, detection runs of 3 and 5, a window advance of 4 and 8
+(the last three are in `search`'s and `front`'s own gates).
+
+*Not measured yet:* power and timing of a layout; `is1` (in the flow) has the RTL before this. Left on the free clock: `ltf_corr` 923 (it
+works in all 8 clocks), the hand-off 220 and more, and registers with both a reset and an enable (detector A's running sums, the
+oscillators' phases), which the tool leaves without a gate.
