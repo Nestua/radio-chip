@@ -131,7 +131,7 @@ reader and writer.
    SDR's clock) defined before it means anything; that is R1's.
 3. Recording from an SDR is not here: R1 chooses the SDR and its driver. This block is what
    every recorder will write and every analysis will read.
-4. `rcap replay` runs the front only. The decode of what it finds comes with R0-09.
+4. Closed 2026-12-23 (last entry): `rcap decode`. `rcap replay` runs the front only.
 5. Captures live outside git (`/captures/`); a journal entry names a capture by its
    `core:sha512`.
 
@@ -170,3 +170,24 @@ the specification is not (a multi-byte datatype without `_le`/`_be`): its "valid
 than the specification's.
 
 **Evidence:** `cargo test -p radio-capture` — 10 tests pass; this entry's pull request.
+
+## 2026-12-23 · R0-13 · `rcap decode`: a recording's frames read to their check sequence (open question 4)
+
+`rcap replay` listed where frames begin. `rcap decode <file> [shift]` runs the whole fixed-point receiver (`RxHandoffFixed`,
+`RxDataFixed`) over a capture and prints for every frame its place, CFO, level, SNR, rate and length, whether its FCS holds and, if so, type and
+addresses; then the counts. Recording a link and reading it later needs no real time from the model (R1).
+
+**New:** `radio-mac/src/frame.rs`, the CRC-32 of the FCS and the header's fields. `rcap synth` now writes data frames with a header
+and an FCS, at any of the eight rates.
+
+| Reference | Test |
+|---|---|
+| Annex I.1's PSDU ends with its own FCS, as the standard prints it; each of its 800 bits flipped is seen | `g1_frame.rs` |
+| `zlib.crc32` of CPython, 15 messages (`tools/ref/crc32_python.py`) | `g1_frame.rs` |
+| The header by hand from §9.2.4.1 and Table 9-1: 12 frame types, retry, protected, short frames | `g1_frame.rs` |
+| Known captures (`synth`, our simulator): 8 frames at each of 8 rates, 12 to 30 dB: place, CFO (five standard deviations), level (0.5 dB), SNR (2 dB), rate, length, FCS, addresses; a burst over a frame and a frame cut by the end have a bad FCS; 16-bit samples with a shift of 4; noise gives none | `g1_capture_replay.rs` |
+
+- **Mutants:** 17, 16 refused. The one that lives never gives SIGNAL's verdict back to the front: that verdict ends the stream early and frees the
+  gain, and a recording has no gain to hold. `rxper stream` and `rxagc` test it.
+- **The SNR** compares the two long training symbols; an ADC's DC offset counts as signal.
+- **Not shown:** a frame of a commercial radio. The captures here are our own simulator's, so this is not G5.
