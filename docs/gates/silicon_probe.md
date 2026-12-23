@@ -4789,3 +4789,31 @@ samples), without the three hardened blocks; `tools/syn/ihp_sg13g2/clock_tree/le
 - **Probable cause, not shown yet:** the clock-tree step's latency balancing (`CTS-0033`) holds the whole tree back to the blocks' inner delay and the gates' subtrees.
 - **The test:** `co2_rx_all`, `co1` with `-no_insertion_delay` in `CTS_ARGS`, is in the flow. What it may cost is timing at the blocks' pins. The most the delay buffers can give is their 19 mW;
   a shorter tree may also help the slow corner.
+
+### 2026-12-23, later · Without the blocks' inner delay the layout does not close (`co2`); the deep trees are under a few large gates
+
+**The cause above is shown, the remedy is not one.** `-no_insertion_delay` removes all 663 delay buffers, but `co2_rx_all` was at −1.83 ns after the repair that follows global routing (tns −34.2,
+78 endpoints), where `co1` was at −0.03 (−0.2). It was stopped there. After the clock tree step alone it had looked better than `co1` (−0.82 against −1.54): **that step does not foretell the end.**
+
+**What the delay buffers did** can be read on `co2`'s worst path, `sigma_q` to `in_ready` in the data path. Before repair the launching flip-flop, behind a clock gate and six more levels of
+buffers, gets its edge at 4.61 ns, the capturing one, on the free clock, at 3.63. The delay buffers held the free clock back by that 1 ns.
+
+**Why the trees under gates are deep:** of the 316 clock nets, 269 have up to 64 pins and 28 up to 256, but 19 have 257 to 3 072 each (18 behind gates, one the free clock).
+
+**The clock tree step alone,** repeated from `co2`'s placement (`ctsx/sweep` on the build server), ns; after its setup repair. The clock's power is the tool's estimate at its default activity:
+good between rows, not to be set beside the recorded figures.
+
+| Variant | Setup before repair | After (tns) | Hold after, inputs included | Clock buffers | of them delay | Clock, mW |
+|---|---|---|---|---|---|---|
+| as `co1` | −3.79 | −1.54 (−8.7) | −2.91 | 8 662 | 663 | 71 |
+| as `co2` | −3.77 | −0.82 (−13.3) | −2.14 | 7 686 | 0 | 38 |
+| `co1`, leaf clusters to 20 pins, 100 µm | −3.70 | −1.55 (−19.5) | −2.91 | 8 898 | 638 | 82 |
+| `co1`, leaf clusters to 30 pins, 200 µm | −3.62 | −1.47 (−18.5) | −2.91 | 8 732 | 646 | 74 |
+| `co1`, gates split at 64 | −4.02 | −1.48 (−16.7) | −2.72 | 9 664 | 693 | 85 |
+| **`co2`, gates split at 64** | −3.73 | −1.04 (−12.2) | −1.21 | 8 445 | 0 | **47** |
+| `co2`, gates split at 32 | −3.93 | −1.04 (−14.7) | −1.77 | 8 476 | 0 | 50 |
+
+- `-delay_buffer_derate` at 0.5 and 0.25 leaves the same 663 delay buffers; `-buf_list` with `buf_8` added leaves the same tree.
+- **Splitting** (`clock_tree/split_gates.tcl`): before the tree is built, a gate with more than N flip-flops is cloned, one clone per group of neighbours, on the same clock and enable. At 64: 46 gates
+  split, 358 clones. The path to `in_ready` then has the 0.3 ns margin asked for; the worst endpoint is a gate's enable.
+- **Next:** `co3_rx_all`, `co2` with the gates split at 64, through the whole flow.
