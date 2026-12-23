@@ -21,9 +21,13 @@
 // A sample taken sooner than 8 clocks after the one before abandons that one's correlation (no
 // out_valid for it). out_valid marks the correlation of the window ending at a valid sample,
 // from the 128th sample after reset on, registered LATENCY = 14 clocks after the clock edge
-// that takes the sample. The window advances only on in_valid; the pipeline every clock.
-// out_re/out_im are undefined until the first out_valid after reset and keep the last
-// correlation between two.
+// that takes the sample. The window advances only on in_valid.
+//
+// in_en, taken with the sample: 0 leaves its correlation out (ADR 0008: the arithmetic runs only
+// while a search is open). The window takes the sample and out_valid marks it all the same, but
+// the products and sums hold, and out_re/out_im keep the last correlation made. The first
+// sample with in_en is right at once: the window has every sample. out_re/out_im are undefined
+// until the first correlation made after reset.
 
 `default_nettype none
 
@@ -33,6 +37,7 @@ module ltf_corr
     input  wire logic                        clk,
     input  wire logic                        rst_n,     // synchronous, active low
     input  wire logic                        in_valid,
+    input  wire logic                        in_en,     // with the sample: make its correlation
     input  wire logic signed [Z_BITS-1:0]    in_re,
     input  wire logic signed [Z_BITS-1:0]    in_im,
     output logic                             out_valid,
@@ -70,6 +75,7 @@ module ltf_corr
     logic [7:0] filled;   // valid samples since reset, saturating at N
     logic       full;     // the window of the sample in hand holds N samples
     logic       run;
+    logic       act;      // the sample in hand is to be correlated (in_en)
     logic [2:0] ph;
 
     always_ff @(posedge clk) begin
@@ -77,11 +83,13 @@ module ltf_corr
             filled <= '0;
             full   <= 1'b0;
             run    <= 1'b0;
+            act    <= 1'b0;
             ph     <= '0;
         end else if (in_valid) begin
             full <= filled >= 8'(N - 1);
             if (filled != 8'(N)) filled <= filled + 8'd1;
             run  <= 1'b1;
+            act  <= in_en;
             ph   <= '0;
         end else if (run) begin
             ph <= ph + 3'd1;
@@ -97,22 +105,25 @@ module ltf_corr
     logic signed [Z_BITS-1:0] c_re [SLOTS], c_im [SLOTS];   // z(m)
     logic signed [Z_BITS-1:0] d_re [SLOTS], d_im [SLOTS];   // z(m + 64)
     logic [2:0] ph1;
-    logic       v1, last1;
+    logic       last1;
+    logic [5:1] w;          // stage 1 … 5 holds a clock of a sample to be correlated
 
     for (genvar s = 0; s < SLOTS; s++) begin : g_sel
         always_ff @(posedge clk) begin
-            for (int p = 0; p < R; p++) begin
-                if (ph == 3'(p)) begin
-                    automatic int k = SLOTS * p + s;
-                    automatic int m = (k == 0) ? HALF / 2 : HALF - k;
-                    a_re[s] <= win_re[k];
-                    a_im[s] <= win_im[k];
-                    b_re[s] <= win_re[k+HALF];
-                    b_im[s] <= win_im[k+HALF];
-                    c_re[s] <= win_re[m];
-                    c_im[s] <= win_im[m];
-                    d_re[s] <= win_re[m+HALF];
-                    d_im[s] <= win_im[m+HALF];
+            if (run && act) begin
+                for (int p = 0; p < R; p++) begin
+                    if (ph == 3'(p)) begin
+                        automatic int k = SLOTS * p + s;
+                        automatic int m = (k == 0) ? HALF / 2 : HALF - k;
+                        a_re[s] <= win_re[k];
+                        a_im[s] <= win_im[k];
+                        b_re[s] <= win_re[k+HALF];
+                        b_im[s] <= win_im[k+HALF];
+                        c_re[s] <= win_re[m];
+                        c_im[s] <= win_im[m];
+                        d_re[s] <= win_re[m+HALF];
+                        d_im[s] <= win_im[m+HALF];
+                    end
                 end
             end
         end
@@ -122,7 +133,7 @@ module ltf_corr
     logic signed [S_W-1:0]      xr_a [SLOTS], xr_b [SLOTS];   // multiplicands of the real part
     logic signed [S_W-1:0]      xi_a [SLOTS], xi_b [SLOTS];   // … of the imaginary part
     logic signed [TAP_BITS-1:0] t_a [SLOTS], t_b [SLOTS];
-    logic                       v2, first2, last2;
+    logic                       first2, last2;
 
     for (genvar s = 0; s < SLOTS; s++) begin : g_fold
         logic signed [U_W-1:0] ur_k, ui_k, ur_m, ui_m;
@@ -137,21 +148,23 @@ module ltf_corr
             real_taps = k == 5'd0;
         end
         always_ff @(posedge clk) begin
-            if (real_taps) begin
-                // t(0)·u(0) + t(32)·u(32): both taps real.
-                xr_a[s] <= S_W'(ur_k);
-                xr_b[s] <= S_W'(ur_m);
-                xi_a[s] <= S_W'(ui_k);
-                xi_b[s] <= S_W'(ui_m);
-                t_a[s]  <= ltf_tap_re(0);
-                t_b[s]  <= ltf_tap_re(HALF / 2);
-            end else begin
-                xr_a[s] <= S_W'(ur_k) + S_W'(ur_m);   // × a
-                xr_b[s] <= S_W'(ui_k) - S_W'(ui_m);   // × b
-                xi_a[s] <= S_W'(ui_k) + S_W'(ui_m);   // × a
-                xi_b[s] <= S_W'(ur_m) - S_W'(ur_k);   // × b
-                t_a[s]  <= ltf_tap_re(int'(k));
-                t_b[s]  <= ltf_tap_im(int'(k));
+            if (w[1]) begin
+                if (real_taps) begin
+                    // t(0)·u(0) + t(32)·u(32): both taps real.
+                    xr_a[s] <= S_W'(ur_k);
+                    xr_b[s] <= S_W'(ur_m);
+                    xi_a[s] <= S_W'(ui_k);
+                    xi_b[s] <= S_W'(ui_m);
+                    t_a[s]  <= ltf_tap_re(0);
+                    t_b[s]  <= ltf_tap_re(HALF / 2);
+                end else begin
+                    xr_a[s] <= S_W'(ur_k) + S_W'(ur_m);   // × a
+                    xr_b[s] <= S_W'(ui_k) - S_W'(ui_m);   // × b
+                    xi_a[s] <= S_W'(ui_k) + S_W'(ui_m);   // × a
+                    xi_b[s] <= S_W'(ur_m) - S_W'(ur_k);   // × b
+                    t_a[s]  <= ltf_tap_re(int'(k));
+                    t_b[s]  <= ltf_tap_im(int'(k));
+                end
             end
         end
     end
@@ -159,7 +172,7 @@ module ltf_corr
     // ---- stage 3: the 16 products ----------------------------------------------------------
     logic signed [P_W-1:0] pr_a [SLOTS], pr_b [SLOTS];
     logic signed [P_W-1:0] pi_a [SLOTS], pi_b [SLOTS];
-    logic                  v3, first3, last3;
+    logic                  first3, last3;
 
     // Each product in a module of its own (lib/smul_alone.sv, ADR 0011), exact in P_W bits.
     logic signed [P_W-1:0] wr_a [SLOTS], wr_b [SLOTS];
@@ -171,32 +184,38 @@ module ltf_corr
         smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ib (.a(xi_b[gs]), .b(t_b[gs]), .y(wi_b[gs]));
     end
     always_ff @(posedge clk) begin
-        for (int s = 0; s < SLOTS; s++) begin
-            pr_a[s] <= wr_a[s];
-            pr_b[s] <= wr_b[s];
-            pi_a[s] <= wi_a[s];
-            pi_b[s] <= wi_b[s];
+        if (w[2]) begin
+            for (int s = 0; s < SLOTS; s++) begin
+                pr_a[s] <= wr_a[s];
+                pr_b[s] <= wr_b[s];
+                pi_a[s] <= wi_a[s];
+                pi_b[s] <= wi_b[s];
+            end
         end
     end
 
     // ---- stage 4: each slot's two products -------------------------------------------------
     logic signed [Q_W-1:0] q_re [SLOTS], q_im [SLOTS];
-    logic                  v4, first4, last4;
+    logic                  first4, last4;
 
     always_ff @(posedge clk) begin
-        for (int s = 0; s < SLOTS; s++) begin
-            q_re[s] <= Q_W'(pr_a[s]) + Q_W'(pr_b[s]);
-            q_im[s] <= Q_W'(pi_a[s]) + Q_W'(pi_b[s]);
+        if (w[3]) begin
+            for (int s = 0; s < SLOTS; s++) begin
+                q_re[s] <= Q_W'(pr_a[s]) + Q_W'(pr_b[s]);
+                q_im[s] <= Q_W'(pi_a[s]) + Q_W'(pi_b[s]);
+            end
         end
     end
 
     // ---- stage 5: the clock's four slots ----------------------------------------------------
     logic signed [G_W-1:0] g_re, g_im;
-    logic                  v5, first5, last5;
+    logic                  first5, last5;
 
     always_ff @(posedge clk) begin
-        g_re <= (G_W'(q_re[0]) + G_W'(q_re[1])) + (G_W'(q_re[2]) + G_W'(q_re[3]));
-        g_im <= (G_W'(q_im[0]) + G_W'(q_im[1])) + (G_W'(q_im[2]) + G_W'(q_im[3]));
+        if (w[4]) begin
+            g_re <= (G_W'(q_re[0]) + G_W'(q_re[1])) + (G_W'(q_re[2]) + G_W'(q_re[3]));
+            g_im <= (G_W'(q_im[0]) + G_W'(q_im[1])) + (G_W'(q_im[2]) + G_W'(q_im[3]));
+        end
     end
 
     // ---- stage 6: the sample's sum over its 8 clocks ----------------------------------------
@@ -204,7 +223,7 @@ module ltf_corr
     logic                   last6;
 
     always_ff @(posedge clk) begin
-        if (v5) begin
+        if (w[5]) begin
             acc_re <= first5 ? FULL'(g_re) : acc_re + FULL'(g_re);
             acc_im <= first5 ? FULL'(g_im) : acc_im + FULL'(g_im);
         end
@@ -228,18 +247,19 @@ module ltf_corr
     end
 
     // ---- the marks that travel with the data -----------------------------------------------
-    // v: a clock of a sample; first: its clock 0; last: its clock 7, of a full window. A sample
-    // taken early restarts the phase: the one before never reaches its clock 7.
+    // w: a clock of a sample to be correlated; first: its clock 0; last: clock 7 of any sample
+    // with a full window. A sample taken early restarts the phase: the one before never
+    // reaches its clock 7.
     always_ff @(posedge clk) begin
         if (!rst_n) begin
-            {v1, v2, v3, v4, v5}               <= '0;
-            {first2, first3, first4, first5}   <= '0;
+            w <= '0;
+            {first2, first3, first4, first5} <= '0;
             {last1, last2, last3, last4, last5, last6, out_valid} <= '0;
             ph1 <= '0;
         end else begin
             ph1 <= ph;
-            {v1, v2, v3, v4, v5}             <= {run, v1, v2, v3, v4};
-            {first2, first3, first4, first5} <= {v1 && ph1 == 3'd0, first2, first3, first4};
+            w <= {w[4:1], run && act};
+            {first2, first3, first4, first5} <= {w[1] && ph1 == 3'd0, first2, first3, first4};
             last1 <= run && ph == 3'(R - 1) && full;
             {last2, last3, last4, last5, last6, out_valid} <=
                 {last1, last2, last3, last4, last5, last6};

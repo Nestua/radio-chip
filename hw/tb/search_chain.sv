@@ -88,8 +88,11 @@ module search_chain
         .clk, .rst_n, .in_valid(l_valid), .in_re(n_re), .in_im(n_im), .in_step(l_step),
         .out_valid(z_valid), .out_re(z_re), .out_im(z_im)
     );
+    // The correlation is made only while a search is open (ADR 0008). `searching` follows a
+    // sample's event a few samples late; the search uses no energy of the first 150 after its
+    // opening, and an energy covers the last W correlations.
     ltf_corr u_corr (
-        .clk, .rst_n, .in_valid(z_valid), .in_re(z_re), .in_im(z_im),
+        .clk, .rst_n, .in_valid(z_valid), .in_en(searching), .in_re(z_re), .in_im(z_im),
         .out_valid(c_valid), .out_re(c_re), .out_im(c_im)
     );
     rx_search #(.W(W)) u_search (
