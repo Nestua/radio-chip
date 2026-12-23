@@ -8118,7 +8118,7 @@ extracted, 160 MHz, seed 1:
 
 - **Hold is positive at the typical, fast and slow corners:** what ADR 0004's amendment asks of a
   gated layout. `fg1` missed the slow one by 0.06 ns.
-- Setup is met at the typical corner only, as in every run at 160 MHz. The worst path is an input
+- Setup fails at the slow corner, as in every run at 160 MHz. The worst path is an input
   path (`in_re` to `u_dc.m_re`).
 - Two things changed at once, so the run does not say which of them moved the hold.
 - 4 slew and 3 load violations are left; `fg1`, with the margins, had 0 and 2. They are not looked into.
@@ -8128,7 +8128,7 @@ extracted, 160 MHz, seed 1:
 - Commands: `corner.sh fg2 typ|fast|slow rx_front`; `MACROS=<the SRAMs' views> switching/power.sh
   <fg2's results> rx_front switching/front_stim.py packets noise off`.
 
-## 2026-12-23 · R0-08c · What a search kept on by a tone costs: 17 mW of the front's 0.20 W (Q34)
+## 2026-12-23 · R0-08c · What a search kept on by a tone costs: 17 mW of the front's 0.22 W (Q34)
 
 The entry above on open question 4 leaves open what the idle LTF search costs. On `fg2`'s routed
 netlist, recorded switching, typical corner, 160 MHz (`switching/front_stim.py`, modes `tone` and
@@ -8162,12 +8162,12 @@ extracted, 160 MHz, seed 1. `corner.sh` now also prints the worst hold path betw
 - **Inside the block the margin does its work:** the worst hold path between flip-flops has 0.25 ns
   or more at every corner, where `fg1` missed by 0.06 at the slow one.
 - **The −0.10 ns is at an input** (`theta[8]` to `u_det.th3[8]`). The constraint gives an input's delay
-  as a fixed 1.25 ns, while the clock reaches the flip-flop at 3.34 ns at the slow corner. In the
-  whole that input comes from a flip-flop on the same slow clock. So a block's hold at an input
+  as a fixed 1.25 ns, while the clock reaches the flip-flop at 3.34 ns at the slow corner. In a
+  chip that input would come from a flip-flop on the same slow clock (in the probe's whole it is still a pin). So a block's hold at an input
   at the slow corner says nothing about the block; `fg1`'s violation, between `u_latch` and
   `u_cordic`, was a real one.
 - The margin costs 3 845 repair buffers, 0.063 mm² (1.2 %) and 2 mW against `fg1`.
-- **Which to use:** `fg2` meets hold everywhere by 0.07 ns; the margin buys 0.18 to 0.48 ns more
+- **Which to use:** `fg2` meets hold everywhere by 0.07 ns; the margin buys 0.16 to 0.48 ns more
   inside the block. One seed each. For the front as a macro the margin is the safer choice.
 - IR drop 3.30 % (`ir_drop.sh`). 673 antenna cells, 6 287 clock buffers, as `fg1`'s tree.
 - Commands: `corner.sh fg3 typ|fast|slow rx_front`, `ir_drop.sh fg3_rx_front`, `switching/power.sh`

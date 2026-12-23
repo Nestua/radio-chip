@@ -4448,8 +4448,8 @@ hardened blocks' pins in both:
   left 0.55 ns there. `mg1` had 0.3. `mg3_rx_all`, `mg1` with 0.5, is in the flow.
 - The slow corner's worst hold over all paths, −0.83 ns, is at an input (`search_b_en`): the
   constraint's clock latency for the pins is a fixed 2 ns, the tree's is 5.7 there.
-- Setup: +0.15 ns is one seed. The worst path is the tracker's request into the CORDIC, as before. At
-  the clock tree's stage the −1.05 ns was at the output pins only.
+- Setup: +0.15 ns is one seed. The worst path is the tracker's request into the CORDIC, as in `mh1` and `mh2`
+  (in `mk7` the symbol block's). One antenna violation is left, as in `mk7`. At the clock tree's stage the −1.05 ns was at the output pins only.
 - The default activity is too high (2.6 times the recorded one in the front), and the gates save
   most where little moves, so 0.869 against 0.668 W is not the saving. The whole's power from
   recorded switching is not measured.
