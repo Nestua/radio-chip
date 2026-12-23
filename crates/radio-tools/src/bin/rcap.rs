@@ -13,11 +13,16 @@
 //! - `decode [shift]`: the whole fixed-point receiver over the capture: every frame it finds
 //!   with its rate, length, CFO, level, SNR, whether its FCS holds, and what the MAC header
 //!   says; then the counts, and of `tx`'s frames how many of the numbers sent came.
+//! - `listen <rate Hz> [carrier Hz] [shift]` (no file): `decode` over raw `ci16_le` samples from
+//!   standard input as they come, for a radio's program to pipe into; the carrier, if given,
+//!   lets the receiver derive the sampling clock's error from the CFO (0: not known). It ends
+//!   with the input, and says how far it fell behind it.
 //! - `tx [frames] [rate Mb/s] [octets] [gap us]`: writes numbered test frames as the samples a
 //!   radio would send, 16 bits, `ci16_le` (100 frames of 1000 octets at 6 Mb/s, 1000 us apart,
 //!   unless given). It writes a file and sends nothing: what may go on the air, where and at
 //!   what power is for whoever connects a radio.
 
+use radio_tools::intake::{Intake, BLOCK};
 use radio_tools::pipeline::{RxPacket, RxPipeline};
 use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
@@ -234,12 +239,27 @@ fn synth(path: &Path, frames: usize, snr_db: f64, rate: Rate) -> Result<(), Stri
     Ok(())
 }
 
+/// A 16-bit sample without its `shift` low bits, held to the model's ADC, and whether it was
+/// beyond it.
+fn to_model((i, q): (f64, f64), shift: u32) -> ((i16, i16), bool) {
+    let limit = f64::from(ADC_FULL_SCALE);
+    let s = |v: f64| {
+        let v = (v / f64::from(1u32 << shift)).floor();
+        (
+            v.clamp(-limit, limit - 1.0) as i16,
+            v < -limit || v >= limit,
+        )
+    };
+    let ((i, ci), (q, cq)) = (s(i), s(q));
+    ((i, q), ci || cq)
+}
+
 /// Runs `each` over the samples of a `ci16_le` capture as the 12-bit ADC would give them:
 /// `shift` low bits dropped, held at the rails. Returns the samples and how many were beyond.
-fn for_each_sample(
+fn for_each_chunk(
     reader: &mut Reader,
     shift: u32,
-    mut each: impl FnMut((i16, i16)),
+    mut each: impl FnMut(&[(i16, i16)]),
 ) -> Result<(usize, usize), String> {
     if reader.meta.datatype != Datatype::Ci16Le {
         return Err(format!(
@@ -247,26 +267,22 @@ fn for_each_sample(
             reader.meta.datatype.name()
         ));
     }
-    let limit = f64::from(ADC_FULL_SCALE);
     let (mut n, mut clipped) = (0usize, 0usize);
     loop {
         let chunk = reader.next_chunk(1 << 16).map_err(|e| e.to_string())?;
         if chunk.is_empty() {
             return Ok((n, clipped));
         }
-        for (i, q) in chunk {
-            let s = |v: f64| {
-                let v = (v / f64::from(1u32 << shift)).floor();
-                (
-                    v.clamp(-limit, limit - 1.0) as i16,
-                    v < -limit || v >= limit,
-                )
-            };
-            let ((i, ci), (q, cq)) = (s(i), s(q));
-            clipped += usize::from(ci || cq);
-            each((i, q));
-            n += 1;
-        }
+        let chunk: Vec<_> = chunk
+            .into_iter()
+            .map(|v| {
+                let (s, clip) = to_model(v, shift);
+                clipped += usize::from(clip);
+                s
+            })
+            .collect();
+        n += chunk.len();
+        each(&chunk);
     }
 }
 
@@ -277,8 +293,8 @@ fn replay(path: &Path, shift: u32) -> Result<(), String> {
     let mut rx = RxFrontFixed::new(RxConfig::new(rate), fx);
     let mut found = 0usize;
     println!("# decided_at  fft_start  CFO Hz   (sample rate {rate} Hz, {shift} low bits dropped)");
-    let (n, clipped) = for_each_sample(&mut reader, shift, |s| {
-        if let Some(a) = rx.push(s) {
+    let (n, clipped) = for_each_chunk(&mut reader, shift, |chunk| {
+        for a in chunk.iter().filter_map(|&s| rx.push(s)) {
             found += 1;
             println!(
                 "{:>12} {:>10} {:>8.0}",
@@ -413,6 +429,64 @@ fn decode(path: &Path, shift: u32) -> Result<(), String> {
     let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
     let rate = reader.meta.sample_rate_hz;
     let carrier = reader.meta.captures.first().and_then(|c| c.frequency_hz);
+    receive(rate, carrier, shift, |push| {
+        for_each_chunk(&mut reader, shift, push)
+    })
+}
+
+/// `decode` over raw samples from standard input, with a second of them as room between the
+/// reading and the receiver.
+fn listen(rate: f64, carrier: Option<f64>, shift: u32) -> Result<(), String> {
+    let depth = (rate / BLOCK as f64).ceil() as usize;
+    // On the reading thread: the receiver's own has little time to spare at 20 Msample/s.
+    let convert = move |block: &[(i16, i16)]| {
+        let mut clipped = 0;
+        let samples: Vec<_> = block
+            .iter()
+            .map(|&(i, q)| {
+                let (s, clip) = to_model((f64::from(i), f64::from(q)), shift);
+                clipped += usize::from(clip);
+                s
+            })
+            .collect();
+        (samples, clipped)
+    };
+    let mut input =
+        Intake::new(std::io::stdin(), depth, convert).ok_or("the reader did not start")?;
+    let mut warned = false;
+    receive(rate, carrier, shift, |push| {
+        let (mut n, mut clipped) = (0, 0);
+        while let Some(block) = input.next_block() {
+            let (samples, clips) = block?;
+            clipped += clips;
+            n += samples.len();
+            push(&samples);
+            if input.held() > 0 && !warned {
+                eprintln!("rcap listen: a second behind, the input has to wait: a radio loses samples now");
+                warned = true;
+            }
+        }
+        Ok((n, clipped))
+    })?;
+    println!(
+        "# behind the input by at most {:.1} ms; it had to wait {} times",
+        input.most_waiting() as f64 / rate * 1e3,
+        input.held()
+    );
+    if input.odd_bytes() > 0 {
+        println!("# the input ended inside a sample");
+    }
+    Ok(())
+}
+
+/// The whole receiver over the samples `source` pushes, on all the computer's cores; `source`
+/// returns how many there were and how many were beyond the ADC.
+fn receive(
+    rate: f64,
+    carrier: Option<f64>,
+    shift: u32,
+    source: impl FnOnce(&mut dyn FnMut(&[(i16, i16)])) -> Result<(usize, usize), String>,
+) -> Result<(), String> {
     let workers = std::thread::available_parallelism().map_or(0, |n| n.get() - 1);
     let ratio = carrier.and_then(|c| clock_ratio(rate, c));
     let mut rx = RxPipeline::new(rate, ratio, workers).ok_or("the receiver did not start")?;
@@ -427,29 +501,33 @@ fn decode(path: &Path, shift: u32) -> Result<(), String> {
     let mut show = |p: &RxPacket, level: Option<(f64, Option<f64>)>| {
         report(p, level.unwrap_or((f64::NAN, None)), rate, &mut counts);
     };
-    let mut push = |s: (i16, i16)| {
-        kept[n % KEPT] = s;
-        n += 1;
-        piece.push(s);
-        if piece.len() < PIECE {
-            return;
-        }
-        for a in rx.push(&piece) {
-            let at = |from: usize| -> Vec<(i16, i16)> {
-                (from..from + 64).map(|k| kept[k % KEPT]).collect()
-            };
-            levels.push_back(level_and_snr(&at(a.fft_start), &at(a.fft_start + 64)));
-        }
-        piece.clear();
-        while let Some(p) = rx.poll() {
-            show(&p, levels.pop_front());
+    let mut push = |mut samples: &[(i16, i16)]| {
+        while !samples.is_empty() {
+            let (now, rest) = samples.split_at(samples.len().min(PIECE - piece.len()));
+            piece.extend_from_slice(now);
+            samples = rest;
+            if piece.len() < PIECE {
+                return;
+            }
+            kept[n % KEPT..][..PIECE].copy_from_slice(&piece);
+            n += PIECE;
+            for a in rx.push(&piece) {
+                let at = |from: usize| -> Vec<(i16, i16)> {
+                    (from..from + 64).map(|k| kept[k % KEPT]).collect()
+                };
+                levels.push_back(level_and_snr(&at(a.fft_start), &at(a.fft_start + 64)));
+            }
+            piece.clear();
+            while let Some(p) = rx.poll() {
+                show(&p, levels.pop_front());
+            }
         }
     };
-    let (samples, clipped) = for_each_sample(&mut reader, shift, &mut push)?;
+    let (samples, clipped) = source(&mut push)?;
     // What is still in the receiver comes out behind silence; a frame the capture cuts short
     // ends in it, with a bad FCS.
     // (Two pieces of it: what is left in the last one is silence alone.)
-    (0..2 * PIECE).for_each(|_| push((0, 0)));
+    push(&[(0, 0); 2 * PIECE]);
     for p in rx.finish().ok_or("a thread of the receiver was lost")? {
         show(&p, levels.pop_front());
     }
@@ -472,7 +550,7 @@ fn decode(path: &Path, shift: u32) -> Result<(), String> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]");
+        eprintln!("usage: rcap info|verify|synth|replay|decode|tx <file.sigmf-meta> [args]\n       rcap listen <rate Hz> [carrier Hz] [shift] < samples");
         return ExitCode::from(2);
     };
     let path = Path::new(file);
@@ -505,6 +583,12 @@ fn main() -> ExitCode {
             tx(path, frames as u32, rate, octets as usize, gap as usize)
         })(),
         "decode" => arg(2, "shift", 0.0, 0.0..=15.0).and_then(|shift| decode(path, shift as u32)),
+        "listen" => (|| {
+            let rate = arg(1, "rate", FS, 1e6..=100e6)?;
+            let carrier = arg(2, "carrier", 0.0, 0.0..=100e9)?;
+            let shift = arg(3, "shift", 0.0, 0.0..=15.0)?;
+            listen(rate, (carrier > 0.0).then_some(carrier), shift as u32)
+        })(),
         _ => Err("unknown command".into()),
     };
     match result {

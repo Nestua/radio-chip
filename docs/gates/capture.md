@@ -210,3 +210,25 @@ are not in that figure: the recording does not say whether they were sent while 
 (5 frames at 6 and at 54 Mb/s, 200 test frames of 1500 octets) is byte for byte that of main (af055ac). A frame's level and SNR are measured when it is
 declared, so they do not depend on how fast the threads are. New in the test: frames each 3 dB weaker than the one before, whose levels must come out in
 that order. A packet that the end of the capture leaves unread now has a line of its own; it was only counted before.
+
+## 2026-12-23 · R0-13 · `rcap listen`: the receiver on samples as they come
+
+`rcap listen <rate Hz> [carrier Hz] [shift]` is `decode` over raw `ci16_le` samples from standard input, for a radio's program to pipe into.
+`radio_tools::intake` reads and scales them on a thread of its own, with room for a second of samples. Nothing is dropped there: when the room is
+full the input waits, a warning goes to standard error and the last line says how often. A radio's own program loses samples then.
+
+- **Test** (`g1_capture_replay.rs`): on `synth`'s capture through a pipe, in pieces that cut the samples, `listen` prints what `decode` prints, with
+  two carriers, with two bits dropped, and with the input ending inside a sample. `intake`'s own tests make it fall behind and keep up.
+- **Mutants:** 17, all refused by the final tests. Two lived at first: the carrier ignored and the samples beyond the ADC not counted.
+- **A minute at the pace of a radio,** 20 Msample/s from `rcap tx`'s frames repeated without noise (1500 octets, 100 µs apart), on the ten-core M5 laptop, one run each:
+
+| Rate | Whole frames that came | Furthest behind | Input had to wait |
+|---|---|---|---|
+| 54 Mb/s | 174 346 of 174 346 | 414 ms | never |
+| 6 Mb/s | 28 244 of 28 244 | 63 ms | never |
+
+  The first version, which scaled sample by sample on the receiver's thread, took 61.9 s for the minute at 54 Mb/s. Without a pace the 2.17 s of
+  54 Mb/s frames now take 1.77 s (24.5 Msample/s; 1.92 to 2.18 s before). **The margin at 54 Mb/s is small:** a laptop that is hot or has other work can fall behind.
+- **In exact silence the front sometimes declares a packet:** 23 times in that minute at 54 Mb/s, each within zeros after a frame, level −∞; SIGNAL refuses
+  each and no frame was lost by it. A radio's samples always have noise; not looked into.
+- **Not shown:** a radio. No sample here came from one.
