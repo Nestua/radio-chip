@@ -8127,3 +8127,23 @@ extracted, 160 MHz, seed 1:
   doubt: `silicon_probe.md`, 2026-12-22). 818 antenna cells.
 - Commands: `corner.sh fg2 typ|fast|slow rx_front`; `MACROS=<the SRAMs' views> switching/power.sh
   <fg2's results> rx_front switching/front_stim.py packets noise off`.
+
+## 2026-12-23 · R0-08c · What a search kept on by a tone costs: 17 mW of the front's 0.20 W (Q34)
+
+The entry above on open question 4 leaves open what the idle LTF search costs. On `fg2`'s routed
+netlist, recorded switching, typical corner, 160 MHz (`switching/front_stim.py`, modes `tone` and
+`toneidle`; noise at 100 LSB a rail and a tone 10 dB over it, 1 200 samples):
+
+| Input | Power |
+|---|---|
+| noise | 0.205 W |
+| noise and tone, the search on from power-on (as shipped) | 0.220 W |
+| the same samples, detector A's search disabled: how the front idles with `waiver_needs_rise` | 0.203 W |
+
+- 0 wrong of 9 611 output values in each. The front with packets gives 0.207 W, as in the entry of `fg2`.
+- **So the rule of Q34 saves 0.017 W, 8 % of the front, and only while a tone holds the search on.** It is
+  worth making with the next change to `det_a`, not worth a change of its own.
+- One tone (0.9 MHz) and one level. The decision engine and the hand-off outside the front are not in it.
+- Command: `MACROS=<the SRAMs' views> switching/power.sh <fg2's results> rx_front
+  switching/front_stim.py packets noise tone toneidle`. The modes that were there before give the
+  same stimulus files byte for byte.
