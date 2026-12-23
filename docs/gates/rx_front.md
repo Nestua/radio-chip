@@ -8011,3 +8011,26 @@ No acquisition from noise in any. The summed θ and ρ, set on the float model, 
 chains searches over two of them and takes the stronger as the master at the event", in place of
 the sum over four; one and two chains keep Q12. Eight chains were not run. What carries it: static TGn D, 6 Mb/s, 60 octets, equal noise on the chains. The crossings at 10 %
 are straight lines between points 2 dB apart, good to about 0.2 dB.
+
+## 2026-12-23 · R0-08d · The gated front meets hold at all three corners once the margins are gone and the SRAMs are placed by hand (`fg2`)
+
+`fg2_rx_front` is `fg1`'s gated netlist (entry of 2026-12-22) without the 20 % slew and load margins
+and with the SRAMs fixed where `fg1` had them (`clock_gate/front_macros.tcl`). Routed, wires
+extracted, 160 MHz, seed 1:
+
+| Run | Setup typ | Hold typ | Hold fast | Setup / hold slow | DRC | Slew / cap / fanout | Clock buffers | Area | Power, packets / noise / off |
+|---|---|---|---|---|---|---|---|---|---|
+| `fg1` | +0.22 | +0.03 | +0.04 | −3.42 / **−0.06** | 0 | 0 / 2 / 64 | 6 287 | 5.15 mm² | 0.211 / 0.208 / 0.121 W |
+| **`fg2`** | +0.08 | +0.11 | +0.09 | −3.42 / **+0.07** | 0 | 4 / 3 / 72 | 6 378 | 5.15 mm² | **0.207 / 0.205 / 0.119 W** |
+
+- **Hold is positive at the typical, fast and slow corners:** what ADR 0004's amendment asks of a
+  gated layout. `fg1` missed the slow one by 0.06 ns.
+- Setup is met at the typical corner only, as in every run at 160 MHz. The worst path is an input
+  path (`in_re` to `u_dc.m_re`).
+- Two things changed at once, so the run does not say which of them moved the hold.
+- 4 slew and 3 load violations are left; `fg1`, with the margins, had 0 and 2. They are not looked into.
+- Power is from recorded switching; the netlist gave 0 wrong of 13 779 output values with packets, 9 611
+  each on noise and with the input off. IR drop 3.26 % (the flow's report, whose grid model is in
+  doubt: `silicon_probe.md`, 2026-12-22). 818 antenna cells.
+- Commands: `corner.sh fg2 typ|fast|slow rx_front`; `MACROS=<the SRAMs' views> switching/power.sh
+  <fg2's results> rx_front switching/front_stim.py packets noise off`.
