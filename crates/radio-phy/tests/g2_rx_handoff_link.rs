@@ -14,10 +14,11 @@
 use radio_phy::channel::{awgn, frequency_offset, mean_power, resample, Rng};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
-use radio_phy::rx_front::RxConfig;
+use radio_phy::rx_front::{RxConfig, RISE_WAIVER};
 use radio_phy::rx_front_fixed::{
-    handoff_fixed, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig,
-    HandoffLinkBeat, HandoffStart, RxHandoffFixed, SignalVerdict, ADC_FULL_SCALE, IQ,
+    dc_block_fixed, handoff_fixed, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat,
+    HandoffConfig, HandoffLinkBeat, HandoffStart, RxFrontFixed, RxHandoffFixed, SignalVerdict,
+    ADC_FULL_SCALE, IQ,
 };
 
 use radio_phy::rx_data::{DataTiming, RxDataSchedule};
@@ -519,5 +520,440 @@ fn over_a_link_the_closed_loop_decodes_at_least_chain_0s_frames() {
         if snr == 0.0 {
             assert!(r[2].0 >= r[0].0 + 20, "{snr} dB: {r:?}");
         }
+    }
+}
+
+/// The search summed over `chains` chains (Q26, the founder 2026-12-21): θ and ρ of
+/// `rxfront chains`' phase 1 at 2 and 4 chains (2's at 3, for the test only), θ² to the nearest 2^-10 at or above it and
+/// ρ 1 dB as 1289/2^10.
+fn summed(chains: usize) -> FixedRxConfig {
+    FixedRxConfig {
+        search_chains: chains,
+        theta_num: if chains >= 4 { 50 } else { 126 },
+        rho_num: 1289,
+        ..FixedRxConfig::default()
+    }
+}
+
+/// The events of detector A summed over the chains, from its definition: every sum taken anew
+/// at every sample over the blocker's outputs, the run and the rise's waiver after an event
+/// counted from them and ended by an acquisition (`acquired`, the front's own).
+fn summed_events(
+    adc: &[Vec<(i16, i16)>],
+    cfg: &RxConfig,
+    fx: &FixedRxConfig,
+    acquired: &[bool],
+) -> Vec<usize> {
+    let ys: Vec<Vec<IQ>> = adc.iter().map(|x| dc_block_fixed(x, cfg, fx)).collect();
+    let ys = &ys[..fx.search_chains];
+    let e = |v: IQ| i128::from(v.0 * v.0 + v.1 * v.1);
+    let (mut run, mut waive_until, mut events) = (0, 0, Vec::new());
+    for (n, &acquired) in acquired.iter().enumerate() {
+        let (mut re, mut im, mut p1, mut p2) = (0i128, 0i128, 0i128, 0i128);
+        let (mut short, mut long) = (0i128, 0i128);
+        for y in ys {
+            // 48 products of lag 16, the last with sample n; the rise's 64 samples, a gap of
+            // 16 and 128 more, zeros before the first.
+            if n >= 16 + 47 {
+                for k in n - 16 - 47..=n - 16 {
+                    let (a, b) = (y[k], y[k + 16]);
+                    re += i128::from(a.0 * b.0 + a.1 * b.1);
+                    im += i128::from(a.1 * b.0 - a.0 * b.1);
+                    p1 += e(a);
+                    p2 += e(b);
+                }
+            }
+            short += (n.saturating_sub(63)..=n).map(|k| e(y[k])).sum::<i128>();
+            if n >= 80 {
+                long += (n.saturating_sub(207)..=n - 80)
+                    .map(|k| e(y[k]))
+                    .sum::<i128>();
+            }
+        }
+        let fire =
+            p1 > 0 && p2 > 0 && (re * re + im * im) * 1024 >= i128::from(fx.theta_num) * p1 * p2;
+        let rise = short * 128 * 1024 >= i128::from(fx.rho_num) * long * 64;
+        run = if fire && (rise || n < waive_until) {
+            run + 1
+        } else {
+            0
+        };
+        if run == cfg.run {
+            events.push(n);
+            run = 0;
+            waive_until = n + RISE_WAIVER;
+        }
+        if acquired {
+            run = 0;
+            waive_until = 0;
+        }
+    }
+    events
+}
+
+/// The front's events with detector B off, and the samples at which it acquired.
+fn front_events(
+    adc: &[Vec<(i16, i16)>],
+    cfg: &RxConfig,
+    fx: &FixedRxConfig,
+) -> (Vec<usize>, Vec<bool>) {
+    let mut front = RxFrontFixed::new(cfg.clone(), *fx);
+    front.set_search_b(false);
+    let (mut events, mut acquired) = (Vec::new(), Vec::new());
+    for n in 0..adc[0].len() {
+        let rest: Vec<(i16, i16)> = adc[1..].iter().map(|c| c[n]).collect();
+        let (a, t) = front.push_link_traced(adc[0][n], &rest);
+        acquired.push(a.is_some());
+        if t.event {
+            events.push(n);
+        }
+    }
+    (events, acquired)
+}
+
+#[test]
+fn the_summed_searchs_events_are_its_definitions() {
+    let cfg = RxConfig::new(FS);
+    let (mut found, mut moved, mut acquisitions) = (0, 0, 0);
+    for seed in 0..24 {
+        let snr = [-6.0, -3.0, 0.0, 6.0][seed as usize % 4];
+        let frames = [(Rate::R6, 30), (Rate::R6, 20)];
+        let adc = scene(4, snr, &frames, 500, 300, 8.0, 0xa100 + seed);
+        let mut of = |fx: &FixedRxConfig| {
+            let (events, acquired) = front_events(&adc, &cfg, fx);
+            assert_eq!(
+                events,
+                summed_events(&adc, &cfg, fx, &acquired),
+                "seed {seed} {fx:?}"
+            );
+            acquisitions += acquired.iter().filter(|a| **a).count();
+            events
+        };
+        let one = of(&FixedRxConfig::default());
+        let (two, three, four) = (of(&summed(2)), of(&summed(3)), of(&summed(4)));
+        found += usize::from(!four.is_empty());
+        moved += usize::from(four != one && four != two && three != two);
+    }
+    assert!(
+        found >= 18 && moved >= 12 && acquisitions >= 40,
+        "found {found}, moved {moved}, acquired {acquisitions}"
+    );
+}
+
+/// A search over more chains than are there does nothing: their θ on fewer chains would fire
+/// on noise.
+#[test]
+fn a_search_over_missing_chains_does_not_run() {
+    let cfg = RxConfig::new(FS);
+    let pace = HandoffConfig::default();
+    let adc = scene(4, 20.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa400);
+    let (events, acquired) = front_events(&adc[..3], &cfg, &summed(4));
+    assert!(events.is_empty() && acquired.iter().all(|a| !a));
+    let mut rx = RxHandoffFixed::new_link(cfg.clone(), summed(4), pace, 3);
+    for n in 0..adc[0].len() {
+        let x: Vec<(i16, i16)> = adc[..3].iter().map(|c| c[n]).collect();
+        assert_eq!(rx.push_link(&x, 1).acquired, None);
+    }
+    let others: Vec<&[(i16, i16)]> = adc[1..3].iter().map(Vec::as_slice).collect();
+    let mut none = Replay {
+        ready: Default::default(),
+        strobes: Default::default(),
+    };
+    let t = HandoffTiming::default();
+    assert!(run_handoff_link(
+        &adc[0],
+        &others,
+        &cfg,
+        &summed(4),
+        &pace,
+        &t,
+        &|_| 0,
+        &mut none
+    )
+    .is_err());
+    assert!(!front_events(&adc, &cfg, &summed(4)).0.is_empty());
+}
+
+#[test]
+fn a_search_over_copies_of_one_chain_is_that_chains() {
+    let cfg = RxConfig::new(FS);
+    let one = FixedRxConfig::default();
+    for seed in 0..6 {
+        let adc = scene(
+            1,
+            3.0,
+            &[(Rate::R12, 60), (Rate::R6, 30)],
+            400,
+            300,
+            8.0,
+            0xa200 + seed,
+        );
+        let mut alone = RxFrontFixed::new(cfg.clone(), one);
+        let mut links: Vec<RxFrontFixed> = [2, 3, 4]
+            .iter()
+            .map(|&search_chains| {
+                RxFrontFixed::new(
+                    cfg.clone(),
+                    FixedRxConfig {
+                        search_chains,
+                        master_chains: search_chains,
+                        ..one
+                    },
+                )
+            })
+            .collect();
+        let mut acquired = 0;
+        for &x in &adc[0] {
+            let want = alone.push_traced(x);
+            acquired += usize::from(want.0.is_some());
+            for l in &mut links {
+                assert_eq!(l.push_link_traced(x, &[x; 7]), want);
+            }
+        }
+        assert!(acquired >= 1);
+    }
+}
+
+/// The cycle model and `push_link` search alike, and with detector B out of the way (its
+/// threshold at the register's top) the summed search finds frames that chain 0's misses.
+#[test]
+fn both_hand_offs_take_the_summed_search() {
+    let cfg = RxConfig::new(FS);
+    let pace = HandoffConfig::default();
+    let t = HandoffTiming::default();
+    let mut found = [0usize; 2];
+    for seed in 0..12 {
+        let adc = scene(4, -2.0, &[(Rate::R6, 60)], 500, 400, 10.0, 0xa300 + seed);
+        let others: Vec<&[(i16, i16)]> = adc[1..].iter().map(Vec::as_slice).collect();
+        for (i, fx) in [FixedRxConfig::default(), summed(4)]
+            .into_iter()
+            .enumerate()
+        {
+            let fx = FixedRxConfig {
+                theta_b_num: 1023,
+                ..fx
+            };
+            let mut rx = RxHandoffFixed::new_link(cfg.clone(), fx, pace, 4);
+            let want: Vec<Option<FixedAcquisition>> = (0..adc[0].len())
+                .map(|n| {
+                    let x: Vec<(i16, i16)> = adc.iter().map(|c| c[n]).collect();
+                    rx.push_link(&x, 1).acquired
+                })
+                .collect();
+            let mut none = Replay {
+                ready: Default::default(),
+                strobes: Default::default(),
+            };
+            let run = run_handoff_link(&adc[0], &others, &cfg, &fx, &pace, &t, &|_| 0, &mut none)
+                .unwrap();
+            assert_eq!(run.acquired, want, "seed {seed}");
+            found[i] += usize::from(want.iter().any(Option::is_some));
+        }
+    }
+    assert!(found[1] >= 9 && found[0] <= 4, "{found:?}");
+}
+
+/// A front that chooses its master is the front of the scene with that chain in chain 0's
+/// place: one chain hears the frames and the others noise 20 dB down, so the choice is known;
+/// the search sums all four, which no order of the chains changes (detector B, chain 0's own,
+/// off).
+#[test]
+fn the_chosen_master_is_chain_0_of_the_reordered_scene() {
+    let cfg = RxConfig::new(FS);
+    let mut acquisitions = 0;
+    for seed in 0..12u64 {
+        let frames = [(Rate::R6, 30), (Rate::R12, 40)];
+        let mut adc = scene(4, 6.0, &frames, 500, 300, 8.0, 0xa500 + seed);
+        let mut rng = Rng::new(seed);
+        for c in &mut adc[1..] {
+            for v in c.iter_mut() {
+                *v = (
+                    (rng.gaussian() * 20.0) as i16,
+                    (rng.gaussian() * 20.0) as i16,
+                );
+            }
+        }
+        for heard in 0..4 {
+            let mut moved = adc.clone();
+            moved.swap(0, heard);
+            let choice = FixedRxConfig {
+                master_chains: 4,
+                ..summed(4)
+            };
+            let mut fixed = RxFrontFixed::new(cfg.clone(), summed(4));
+            let mut choosing = RxFrontFixed::new(cfg.clone(), choice);
+            for f in [&mut fixed, &mut choosing] {
+                f.set_search_b(false);
+            }
+            for n in 0..adc[0].len() {
+                let of = |a: &[Vec<(i16, i16)>]| [a[1][n], a[2][n], a[3][n]];
+                let want = fixed.push_link(adc[0][n], &of(&adc));
+                let got = choosing.push_link(moved[0][n], &of(&moved));
+                assert_eq!(got, want, "seed {seed} chain {heard}");
+                acquisitions += usize::from(want.is_some());
+            }
+        }
+    }
+    assert!(acquisitions >= 80, "{acquisitions}");
+}
+
+/// The master stays once the search has a candidate: a louder periodic burst that starts on
+/// chain 1 at the end of chain 0's long symbols makes an event, and chain 0's packet is still taken
+/// from chain 0.
+#[test]
+fn a_louder_chain_does_not_take_over_a_candidate() {
+    let cfg = RxConfig::new(FS);
+    for seed in 0..8u64 {
+        let mut adc = scene(2, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa600 + seed);
+        let mut rng = Rng::new(seed);
+        for (n, v) in adc[1].iter_mut().enumerate() {
+            let a = f64::from(u8::from(n >= 500 + 320)) * 1800.0;
+            let th = std::f64::consts::TAU * (3 * n) as f64 / 16.0;
+            *v = (
+                (a * th.cos() + rng.gaussian() * 20.0) as i16,
+                (a * th.sin() + rng.gaussian() * 20.0) as i16,
+            );
+        }
+        let first = |master_chains| {
+            let mut front = RxFrontFixed::new(
+                cfg.clone(),
+                FixedRxConfig {
+                    master_chains,
+                    ..summed(2)
+                },
+            );
+            front.set_search_b(false);
+            let mut late_event = false;
+            let acquired = (0..adc[0].len()).find_map(|n| {
+                let (a, t) = front.push_link_traced(adc[0][n], &[adc[1][n]]);
+                late_event |= t.event && n >= 820;
+                a
+            });
+            (acquired.unwrap(), late_event)
+        };
+        let (want, late_event) = first(1);
+        assert!(late_event, "seed {seed}: no event under the candidate");
+        assert!(
+            (680..=700).contains(&want.fft_start),
+            "seed {seed}: {want:?}"
+        );
+        assert_eq!(first(2).0, want, "seed {seed}");
+    }
+}
+
+/// The hand-off behind a chosen master: with one chain hearing the frames, a link that chooses
+/// hands on what the link with that chain in chain 0's place does, sample for sample with the
+/// two chains exchanged; the cycle model acquires as it does. A chain beyond `master_chains`
+/// is not chosen.
+#[test]
+fn both_hand_offs_follow_the_chosen_master() {
+    let cfg = RxConfig::new(FS);
+    let pace = HandoffConfig::default();
+    let t = HandoffTiming::default();
+    let choice = FixedRxConfig {
+        master_chains: 2,
+        theta_b_num: 1023,
+        ..summed(4)
+    };
+    let fixed = FixedRxConfig {
+        master_chains: 1,
+        ..choice
+    };
+    let (mut acquisitions, mut samples) = (0, 0);
+    for seed in 0..8u64 {
+        let mut adc = scene(4, 6.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa700 + seed);
+        let mut rng = Rng::new(seed);
+        for c in &mut adc[1..] {
+            for v in c.iter_mut() {
+                *v = (
+                    (rng.gaussian() * 20.0) as i16,
+                    (rng.gaussian() * 20.0) as i16,
+                );
+            }
+        }
+        let run = |adc: &[Vec<(i16, i16)>], fx: FixedRxConfig| -> Vec<_> {
+            let mut rx = RxHandoffFixed::new_link(cfg.clone(), fx, pace, 4);
+            (0..adc[0].len())
+                .map(|n| {
+                    let x: Vec<(i16, i16)> = adc.iter().map(|c| c[n]).collect();
+                    rx.push_link(&x, 2)
+                })
+                .collect()
+        };
+        let want = run(&adc, fixed);
+        for heard in [0, 1, 2] {
+            let mut moved = adc.clone();
+            moved.swap(0, heard);
+            let got = run(&moved, choice);
+            if heard == 2 {
+                assert!(got.iter().all(|s| s.acquired.is_none()), "seed {seed}");
+                continue;
+            }
+            for (g, w) in got.iter().zip(&want) {
+                let mut g = g.clone();
+                for b in &mut g.beats {
+                    if let HandoffLinkBeat::Sample { z, .. } = b {
+                        z.swap(0, heard);
+                        samples += 1;
+                    }
+                }
+                assert_eq!(&g, w, "seed {seed} chain {heard}");
+                acquisitions += usize::from(w.acquired.is_some());
+            }
+            let others: Vec<&[(i16, i16)]> = moved[1..].iter().map(Vec::as_slice).collect();
+            let mut none = Replay {
+                ready: Default::default(),
+                strobes: Default::default(),
+            };
+            let cycles = run_handoff_link(
+                &moved[0],
+                &others,
+                &cfg,
+                &choice,
+                &pace,
+                &t,
+                &|_| 0,
+                &mut none,
+            )
+            .unwrap();
+            let steps: Vec<_> = got.iter().map(|s| s.acquired).collect();
+            assert_eq!(cycles.acquired, steps, "seed {seed} chain {heard}");
+        }
+    }
+    assert!(
+        acquisitions >= 14 && samples > 0,
+        "{acquisitions} {samples}"
+    );
+}
+
+/// The master is chosen from `master_chains` chains whatever the search sums: chain 0 searches
+/// alone and hears the frame, chain 2 hears the same twice as loud.
+#[test]
+fn the_choice_does_not_depend_on_the_chains_searched() {
+    let cfg = RxConfig::new(FS);
+    for seed in 0..8u64 {
+        let mut adc = scene(3, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa800 + seed);
+        adc[2] = adc[0].clone();
+        adc[0] = adc[2].iter().map(|v| (v.0 / 2, v.1 / 2)).collect();
+        adc[1] = vec![(0, 0); adc[0].len()];
+        // The rotated samples' power over the long symbols.
+        let power = |master_chains| -> i64 {
+            let fx = FixedRxConfig {
+                master_chains,
+                ..FixedRxConfig::default()
+            };
+            let mut front = RxFrontFixed::new(cfg.clone(), fx);
+            (0..820)
+                .map(|n| front.push_link_traced(adc[0][n], &[adc[1][n], adc[2][n]]).1)
+                .skip(692)
+                .map(|t| t.z.0 * t.z.0 + t.z.1 * t.z.1)
+                .sum()
+        };
+        let (one, two, three) = (power(1), power(2), power(3));
+        assert_eq!(two, one, "seed {seed}");
+        assert!(
+            three > 3 * one && three < 5 * one,
+            "seed {seed}: {three} {one}"
+        );
     }
 }
