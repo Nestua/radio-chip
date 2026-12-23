@@ -156,6 +156,9 @@ pub fn detector_b_trace_fixed(
 #[derive(Debug, Clone)]
 struct DetBFixed {
     x: Ring<IQ>,
+    /// The last [`STF_PERIOD`] samples, each written twice so that they always lie in one
+    /// piece, the oldest first: re, im.
+    last: [[i32; 2 * STF_PERIOD]; 2],
     m2: Ring<i128>,
     e: i64,
     n: usize,
@@ -165,6 +168,7 @@ impl DetBFixed {
     fn new() -> Self {
         Self {
             x: Ring::new(STF_PERIOD * MATCHED_PERIODS + 1, (0, 0)),
+            last: [[0; 2 * STF_PERIOD]; 2],
             m2: Ring::new(STF_PERIOD * (MATCHED_PERIODS - 1) + 1, 0),
             e: 0,
             n: 0,
@@ -177,15 +181,22 @@ impl DetBFixed {
         let n = self.n;
         self.n += 1;
         self.x.put(n, s);
+        // D ≤ Y_BITS bits a component and 3-bit taps: the sums are far inside i32.
+        let at = n % d;
+        for (l, v) in self.last.iter_mut().zip([s.0, s.1]) {
+            l[at] = v as i32;
+            l[at + d] = v as i32;
+        }
         let m = if n + 1 >= d {
-            let base = n + 1 - d;
-            DETECTOR_B_TAPS
-                .iter()
-                .enumerate()
-                .fold((0i64, 0i64), |a, (i, t)| {
-                    let v = self.x.get(base + i);
-                    (a.0 + t.0 * v.0 + t.1 * v.1, a.1 + t.0 * v.1 - t.1 * v.0)
-                })
+            let [re, im] = &self.last;
+            let (re, im) = (&re[at + 1..], &im[at + 1..]);
+            let mut m = (0i32, 0i32);
+            for ((t, &a), &b) in DETECTOR_B_TAPS.iter().zip(re).zip(im) {
+                let t = (t.0 as i32, t.1 as i32);
+                m.0 += t.0 * a + t.1 * b;
+                m.1 += t.0 * b - t.1 * a;
+            }
+            (i64::from(m.0), i64::from(m.1))
         } else {
             (0, 0)
         };
@@ -1271,6 +1282,8 @@ impl SearchAloneFixed {
 pub struct RxFrontFixed {
     cfg: RxConfig,
     fx: FixedRxConfig,
+    /// [`FixedRxConfig::is_valid`] of `fx`, which does not change.
+    valid: bool,
     w: usize,
     b: usize,
     n: usize,
@@ -1406,6 +1419,7 @@ impl RxFrontFixed {
             det_b: DetBFixed::new(),
             cfg,
             fx,
+            valid: fx.is_valid(),
             w,
             b,
             n: 0,
@@ -1509,7 +1523,7 @@ impl RxFrontFixed {
 
     fn step_sample(&mut self, x: (i16, i16), rest: &[(i16, i16)]) -> Option<FixedAcquisition> {
         let fx = self.fx;
-        if !fx.is_valid() {
+        if !self.valid {
             return None;
         }
         let n = self.n;
@@ -1900,6 +1914,16 @@ pub enum HandoffLinkBeat {
     End(HandoffEnd),
 }
 
+/// What [`RxHandoffFixed`] hands on, before it is a beat of one chain or of all.
+enum Out {
+    Sample {
+        chain: usize,
+        z: IQ,
+        first: Option<HandoffStart>,
+    },
+    End(HandoffEnd),
+}
+
 /// What one sample period of [`RxHandoffFixed::push_link`] gave.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HandoffLinkStep {
@@ -2024,7 +2048,25 @@ impl RxHandoffFixed {
         if rest.len() != self.others.len() {
             return HandoffLinkStep::default();
         }
-        self.step(x0, rest, room)
+        let mut beats = Vec::new();
+        let (acquired, hold) = self.step(x0, rest, room, |out| match out {
+            Out::Sample { chain: 0, z, first } => {
+                let mut all = Vec::with_capacity(x.len());
+                all.push(z);
+                beats.push(HandoffLinkBeat::Sample { z: all, first });
+            }
+            Out::Sample { z, .. } => {
+                if let Some(HandoffLinkBeat::Sample { z: all, .. }) = beats.last_mut() {
+                    all.push(z);
+                }
+            }
+            Out::End(e) => beats.push(HandoffLinkBeat::End(e)),
+        });
+        HandoffLinkStep {
+            acquired,
+            hold,
+            beats,
+        }
     }
 
     /// The hold on the gain control as it stands.
@@ -2073,31 +2115,45 @@ impl RxHandoffFixed {
 
     /// Processes the next ADC sample; the reader takes at most `room` beats in its period.
     pub fn push(&mut self, x: (i16, i16), room: usize) -> HandoffStep {
-        // A receiver made by `new_link` with more chains takes their samples as zeros.
-        let rest = vec![(0, 0); self.others.len()];
-        let step = self.step(x, &rest, room);
+        let mut beats = Vec::new();
+        let (acquired, hold) = self.push_into(x, room, &mut beats);
         HandoffStep {
-            acquired: step.acquired,
-            hold: step.hold,
-            beats: step
-                .beats
-                .into_iter()
-                .map(|b| match b {
-                    HandoffLinkBeat::Sample { z, first } => HandoffBeat::Sample {
-                        z: z.first().copied().unwrap_or_default(),
-                        first,
-                    },
-                    HandoffLinkBeat::End(e) => HandoffBeat::End(e),
-                })
-                .collect(),
+            acquired,
+            hold,
+            beats,
         }
     }
 
+    /// [`RxHandoffFixed::push`] with the period's beats added to `beats`, so that a caller in a
+    /// hurry can use one buffer for the whole stream; returns the acquisition and the hold.
+    pub fn push_into(
+        &mut self,
+        x: (i16, i16),
+        room: usize,
+        beats: &mut Vec<HandoffBeat>,
+    ) -> (Option<FixedAcquisition>, bool) {
+        // A receiver made by `new_link` with more chains takes their samples as zeros.
+        let rest = vec![(0, 0); self.others.len()];
+        self.step(x, &rest, room, |out| match out {
+            Out::Sample { chain: 0, z, first } => beats.push(HandoffBeat::Sample { z, first }),
+            Out::Sample { .. } => {}
+            Out::End(e) => beats.push(HandoffBeat::End(e)),
+        })
+    }
+
     /// One sample period: chain 0's sample `x` and the others' `rest` (as many as `others`).
-    fn step(&mut self, x: (i16, i16), rest: &[(i16, i16)], room: usize) -> HandoffLinkStep {
+    /// What is handed on goes to `emit`, a beat's chains in order; returns the acquisition and
+    /// the hold.
+    fn step(
+        &mut self,
+        x: (i16, i16),
+        rest: &[(i16, i16)],
+        room: usize,
+        mut emit: impl FnMut(Out),
+    ) -> (Option<FixedAcquisition>, bool) {
         let fx = self.front.fx;
-        if !fx.is_valid() || rest.len() < self.front.others.len() {
-            return HandoffLinkStep::default();
+        if !self.front.valid || rest.len() < self.front.others.len() {
+            return (None, false);
         }
         let n = self.front.n;
         self.x.put(n, x);
@@ -2138,11 +2194,10 @@ impl RxHandoffFixed {
             self.close(HandoffEnd::Overrun);
         }
 
-        let mut beats = Vec::new();
         let mut budget = room.min(self.pace.rate);
         if budget > 0 {
             if let Some(m) = self.mark.take() {
-                beats.push(HandoffLinkBeat::End(m));
+                emit(Out::End(m));
                 budget -= 1;
             }
         }
@@ -2152,7 +2207,7 @@ impl RxHandoffFixed {
             };
             if r.read >= r.last {
                 // The hold went down HANDOFF_TAIL samples before the stream's last.
-                beats.push(HandoffLinkBeat::End(HandoffEnd::Packet));
+                emit(Out::End(HandoffEnd::Packet));
                 self.replay = None;
                 break;
             }
@@ -2165,30 +2220,26 @@ impl RxHandoffFixed {
             });
             // Every chain is turned by chain 0's phase of this sample.
             let phase = r.phase;
-            let mut z = Vec::with_capacity(1 + self.others.len());
             let v = remove_dc(self.x.get(r.read), r.dc);
-            z.push(turn(
-                v,
-                &mut r.phase,
-                r.cfo_phase,
-                Y_BITS,
-                &fx,
-                &self.front.nco,
-            ));
-            for (h, &dc) in self.others.iter().zip(&self.others_dc) {
+            let nco = &self.front.nco;
+            emit(Out::Sample {
+                chain: 0,
+                z: turn(v, &mut r.phase, r.cfo_phase, Y_BITS, &fx, nco),
+                first,
+            });
+            for (i, (h, &dc)) in self.others.iter().zip(&self.others_dc).enumerate() {
                 let mut p = phase;
                 let v = remove_dc(h.get(r.read), dc);
-                z.push(turn(v, &mut p, r.cfo_phase, Y_BITS, &fx, &self.front.nco));
+                emit(Out::Sample {
+                    chain: i + 1,
+                    z: turn(v, &mut p, r.cfo_phase, Y_BITS, &fx, nco),
+                    first,
+                });
             }
             r.read += 1;
             budget -= 1;
-            beats.push(HandoffLinkBeat::Sample { z, first });
         }
-        HandoffLinkStep {
-            acquired,
-            hold: self.hold,
-            beats,
-        }
+        (acquired, self.hold)
     }
 
     /// Opens the packet of an acquisition declared at sample `n`.

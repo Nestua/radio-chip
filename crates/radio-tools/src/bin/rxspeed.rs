@@ -56,9 +56,11 @@ fn run(adc: &[(i16, i16)], with_data: bool) -> Option<(f64, usize)> {
         clock_ratio(FS, CARRIER_HZ),
     )?;
     let (mut due, mut decoded) = (None, 0);
+    let mut beats = Vec::new();
     let t = Instant::now();
     for (n, &s) in adc.iter().enumerate() {
-        for beat in front.push(s, usize::MAX).beats {
+        front.push_into(s, usize::MAX, &mut beats);
+        for beat in beats.drain(..) {
             if !with_data {
                 std::hint::black_box(&beat);
                 continue;

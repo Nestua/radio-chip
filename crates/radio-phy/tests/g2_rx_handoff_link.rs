@@ -195,6 +195,10 @@ fn at_one_chain_push_link_is_push() {
     let adc = scene(1, 25.0, &[SHORT, (Rate::R6, 60), SHORT], 500, 700, 20.0, 9);
     let mut one = RxHandoffFixed::new(RxConfig::new(FS), fx, pace);
     let mut link = RxHandoffFixed::new_link(RxConfig::new(FS), fx, pace, 1);
+    // `push_into` adds to what its buffer holds; and a receiver of two chains given chain 0
+    // alone hands on chain 0's samples, one beat each.
+    let mut two = RxHandoffFixed::new_link(RxConfig::new(FS), fx, pace, 2);
+    let (mut all, mut into) = (Vec::new(), Vec::new());
     // A reader that is sometimes away, so the pace and the marks are exercised.
     let room = |n: usize| if n % 7 == 3 { 0 } else { 3 };
     for (n, &x) in adc[0].iter().enumerate() {
@@ -214,7 +218,18 @@ fn at_one_chain_push_link_is_push() {
             })
             .collect();
         assert_eq!(a.beats, mapped, "push {n}");
+        let (acquired, hold) = two.push_into(x, room(n), &mut into);
+        assert_eq!((a.acquired, a.hold), (acquired, hold), "push {n}");
+        all.extend(a.beats);
+        assert_eq!(all.len(), into.len(), "push {n}");
         if n % 401 == 0 {
+            two.signal(
+                1,
+                Some(SignalVerdict {
+                    data_symbols: 4,
+                    patient: false,
+                }),
+            );
             one.signal(
                 1,
                 Some(SignalVerdict {
@@ -231,6 +246,8 @@ fn at_one_chain_push_link_is_push() {
             );
         }
     }
+    assert!(all.len() > 1000);
+    assert_eq!(all, into);
 }
 
 #[test]
