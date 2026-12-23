@@ -4456,3 +4456,49 @@ hardened blocks' pins in both:
 - The IR drop (`ir_drop.sh`) is twice `mk7`'s at less power. Not looked into.
 - Commands: `probe_run.sh paths mg1_rx_all final`, `corner.sh mg1 typ|fast|slow`, `ir_drop.sh mg1_rx_all`.
   The endpoints were counted with `corner.sh`'s set-up and `find_timing_paths -path_delay min`.
+
+## 2026-12-23 · R0-08d · Power of the whole receiver from recorded switching: 0.42 W in a 54 Mb/s packet (`mg1`)
+
+**What is measured.** The routed netlist of `mg1_rx_all` and those of the three hardened blocks placed in it
+(`mt4` tracker, `mv3` Viterbi decoder, `ms3` symbol block: the typical Liberty views in `mg1` are theirs,
+byte for byte), joined pin by pin into one simulation (`switching/join.py`), every cell and wire
+with its own extracted delay, 160 MHz, typical corner, 20 MS/s. The stimulus is the G3 gate's:
+runs of `hw/vectors/rx_top.txt` cycle for cycle, every output compared with the golden model.
+
+| Mode | What runs | Outputs checked | Wrong |
+|---|---|---|---|
+| `rate7` | the packet at 54 Mb/s, counted from the acquisition to `rx_end` | 54 209 (3 454 ones) | 0 |
+| `rate0` | the packet at 6 Mb/s, the same | 85 719 (9 719 ones) | 0 |
+| `noise` | 1 200 samples of noise, both detectors searching | 47 995 | 0 |
+| `off` | the clock, no samples | 47 995 | 0 |
+
+**Power, W:**
+
+| Mode | The whole without the three blocks | Tracker | Viterbi | Symbol block | **Sum** | of it flip-flops and clock tree |
+|---|---|---|---|---|---|---|
+| `rate7` | 0.308 | 0.005 | 0.073 | 0.034 | **0.42** | 0.32 |
+| `rate0` | 0.303 | 0.005 | 0.014 | 0.030 | **0.35** | 0.28 |
+| `noise` | 0.279 | 0.005 | 0.006 | 0.025 | **0.31** | 0.26 |
+| `off` | 0.196 | 0.005 | 0.006 | 0.025 | **0.23** | 0.23 |
+| the flow's default activity | 0.668 | 0.034 | 0.138 | 0.053 | 0.89 | |
+
+- **The clock is the bill:** 0.23 W with nothing to do, three quarters of the noise's 0.31 W.
+  Of the 31 754 flip-flops outside the blocks 7 781 have no clock gate, a third of them in `u_front.u_decide`
+  (2 562), then the hand-off (1 110), `u_corr` (899) and `u_det` (832).
+- **The symbol block costs 25 mW doing nothing**, because it stands there ungated: its gated netlist saved 1 %
+  of area, and that was the reason not to use it (entry of 2026-12-22). For power that was the
+  wrong measure. The gated netlist passed G3 then; `ms4_rx_symbol_n` hardens it.
+- The default activity gives 2.1 times the packet's power, so totals from it (all entries above)
+  are not the chip's power.
+- *Not in it:* the wires driven by SRAMs and hardened blocks, whose Liberty views give them no switching power
+  (0.1 mW in `rate7`, from the SPEF's capacitances and the recorded toggles); the blocks' clock is ideal, their
+  outputs' load the 0.05 pF of their own constraint. One layout, one packet each, typical silicon at 1.2 V and 25 °C.
+  Receiver baseband only: no ADC, no radio, no transmitter, no MAC.
+- **The check bites.** With two of the decoder's input bits exchanged in the joined netlist (`in_a[7]`, `in_b[7]`), `rate7`
+  gives 2 799 wrong outputs; with the symbol block's `cr_take` or the tracker's `ca_valid` tied low, 647 each.
+  The decoder alone (`steady`, 2026-12-22) through the changed `gates.py` and `esim.cpp` gives the same files byte for byte.
+- `power.sh` now refuses a report in which more pins lack a recorded activity than the design has
+  ports (before: a thousandth of all pins); here they are equal, 139, 502, 24 and 486.
+- Command, on the build server, `R` its root: `HARD="rx_track_n=<mt4's results> viterbi=<mv3's>
+  rx_symbol_n=<ms3's>" HARD_LIBS=$R/asic-mg1_rx_all/macros MACROS=<the SRAMs' views> power.sh
+  $R/asic-mg1_rx_all-keep/results rx_all rx_all_stim.py rate7 rate0 noise off`; about 25 minutes.
