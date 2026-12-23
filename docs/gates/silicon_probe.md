@@ -4760,3 +4760,32 @@ founder does both, TTIHP27a closes 2027-03-08.
 - The same netlist with one AND gate inverted: 1 025 mismatches.
 
 **Not shown:** the rings' frequencies with this layout's wires (`ring_period.sh` reads ORFS runs only), and KLayout's DRC, which the flow skipped and the precheck may cover (not looked up).
+
+## 2026-12-23 · R0-19 · The clock tree before the gates is the largest consumer left: 59 of 87 mW with the clock alone, 19 mW of it delay buffers
+
+**Question.** With `co1`'s clock gates the clock tree is the largest part of the power. Where in it? `co1`'s layout and its recorded `off` mode (the clock runs, no
+samples), without the three hardened blocks; `tools/syn/ihp_sg13g2/clock_tree/levels.py` and `arrival.py` on the build server (`ctsx/wp7`, `ctsx/hot_co1_off`).
+
+| Clock cells and registers in `off` | Count | Power |
+|---|---|---|
+| Buffers before the clock gates | 1 725 | **58.9 mW** |
+| of them delay buffers (`delaybuf_*`, all `buf_16`) | 663 | **19.3 mW** |
+| Flip-flops on the free clock | 1 402 | 12.3 mW |
+| Buffers behind the gates | 6 953 | 5.7 mW |
+| Flip-flops behind the gates | 30 374 | 4.1 mW |
+| Clock gates | 315 | 0.8 mW |
+
+**The clock arrives later than it did without gates** (SDF, typical, rising edge, median in ns):
+
+| Run | Free flip-flops | Gated flip-flops | Gates' pins | Viterbi's pin | Tracker's | Symbol block's | Delay buffers |
+|---|---|---|---|---|---|---|---|
+| `mk7`, no gates | 2.37 | none | none | 2.33 | 2.09 | 2.33 | 4 |
+| `mg1` | 3.87 | 3.80 | 3.42 | 2.36 | 2.83 | 2.56 | 512 |
+| `co1` | 4.06 | 4.00 | 3.63 | 2.27 | 3.06 | 2.74 | 663 |
+
+- A free flip-flop in `co1` is behind 50 buffers, 33 of them only delay.
+- The three blocks' pins get the clock before the rest. By their Liberty views their own trees take up to 1.30 ns (Viterbi), 0.85 (tracker) and 1.15 (symbol block), so inside them it arrives at
+  about 3.6 to 3.9 ns, where the gates' and flip-flops' arrivals are too.
+- **Probable cause, not shown yet:** the clock-tree step's latency balancing (`CTS-0033`) holds the whole tree back to the blocks' inner delay and the gates' subtrees.
+- **The test:** `co2_rx_all`, `co1` with `-no_insertion_delay` in `CTS_ARGS`, is in the flow. What it may cost is timing at the blocks' pins. The most the delay buffers can give is their 19 mW;
+  a shorter tree may also help the slow corner.
