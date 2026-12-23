@@ -581,7 +581,9 @@ fn summed_events(
         if run == cfg.run {
             events.push(n);
             run = 0;
-            waive_until = n + RISE_WAIVER;
+            if rise || !fx.waiver_needs_rise {
+                waive_until = n + RISE_WAIVER;
+            }
         }
         if acquired {
             run = 0;
@@ -638,6 +640,54 @@ fn the_summed_searchs_events_are_its_definitions() {
         found >= 18 && moved >= 12 && acquisitions >= 40,
         "found {found}, moved {moved}, acquired {acquisitions}"
     );
+}
+
+/// A steady tone 10 dB over the noise (R0-08c, open question 4). As shipped, an event renews
+/// the rise's waiver and the tone keeps the front searching for ever; with the waiver opened
+/// only by an event with a rise the idle front falls silent, and a packet 20 dB over the noise
+/// is still found within 2 samples of where the shipped front finds it. Both follow the definition.
+#[test]
+fn a_tone_does_not_keep_the_search_open_when_the_waiver_needs_a_rise() {
+    let cfg = RxConfig::new(FS);
+    let shipped = FixedRxConfig::default();
+    let needs_rise = FixedRxConfig {
+        waiver_needs_rise: true,
+        ..shipped
+    };
+    let lead = 3000;
+    for seed in 0..6u64 {
+        let clean = scene(1, 20.0, &[(Rate::R6, 30)], lead, 300, 8.0, 0xa900 + seed);
+        // The packet is at -12 dBFS, the noise at -32, the tone at -22.
+        let a = f64::from(ADC_FULL_SCALE) * 10f64.powf(-22.0 / 20.0);
+        let hz = [0.9e6, -3.3e6, 6.1e6][seed as usize % 3];
+        let adc: Vec<(i16, i16)> = clean[0]
+            .iter()
+            .enumerate()
+            .map(|(n, v)| {
+                let (sin, cos) = (std::f64::consts::TAU * hz / FS * n as f64).sin_cos();
+                let of = |v: i16, t: f64| (f64::from(v) + a * t).round() as i16;
+                (of(v.0, cos), of(v.1, sin))
+            })
+            .collect();
+        let adc = [adc];
+        let run = |fx: &FixedRxConfig| {
+            let (events, acquired) = front_events(&adc, &cfg, fx);
+            assert_eq!(
+                events,
+                summed_events(&adc, &cfg, fx, &acquired),
+                "seed {seed}"
+            );
+            let idle = events.iter().filter(|n| (1000..lead).contains(*n)).count();
+            (idle, acquired.iter().position(|a| *a).unwrap())
+        };
+        let (busy, at) = run(&shipped);
+        assert_eq!(busy, (lead - 1000) / 8, "seed {seed}");
+        let (idle, found) = run(&needs_rise);
+        assert_eq!(idle, 0, "seed {seed}");
+        // The last events before the long symbols differ, and with them the provisional CFO.
+        assert!(found.abs_diff(at) <= 2, "seed {seed}: {found} {at}");
+        assert!((lead + 300..lead + 480).contains(&at), "seed {seed}: {at}");
+    }
 }
 
 /// A search over more chains than are there does nothing: their θ on fewer chains would fire

@@ -263,6 +263,12 @@ pub struct FixedRxConfig {
     /// correlator's windows across such an event mix two chains. 1: chain 0 always (Q12, the RTL). A
     /// model for a measurement (`rxlink event`), not a decision.
     pub master_chains: usize,
+    /// Whether an event of detector A opens the rise's waiver only when the rise holds at the
+    /// event itself, so that events under the waiver do not renew it. `false`: every event
+    /// of A does (R0-08c's rule, the RTL). Read by [`RxFrontFixed`] alone. A model for a
+    /// measurement (`rxlink spur`: a steady tone renews the waiver until an acquisition), not a decision;
+    /// the detector's traces (`detector_a_trace_search` and the like) do not know it.
+    pub waiver_needs_rise: bool,
     /// CORDIC micro-rotations N.
     pub cordic_iters: u32,
     /// Width W_c the CORDIC input is block-normalised to.
@@ -302,6 +308,7 @@ impl Default for FixedRxConfig {
             rho_shift: 10,
             search_chains: 1,
             master_chains: 1,
+            waiver_needs_rise: false,
             cordic_iters: 16,
             cordic_bits: 18,
             angle_bits: 16,
@@ -1527,7 +1534,7 @@ impl RxFrontFixed {
             self.count = 0;
         }
         // A's own event opens its rise waiver (det_a's, inside the block); B's does not.
-        if event {
+        if event && (sums.rise(&fx) || !fx.waiver_needs_rise) {
             self.waive_until = n + RISE_WAIVER;
         }
         event = (event || event_b) && self.since_event >= EVENT_GAP;

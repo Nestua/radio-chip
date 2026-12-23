@@ -8012,6 +8012,99 @@ chains searches over two of them and takes the stronger as the master at the eve
 the sum over four; one and two chains keep Q12. Eight chains were not run. What carries it: static TGn D, 6 Mb/s, 60 octets, equal noise on the chains. The crossings at 10 %
 are straight lines between points 2 dB apart, good to about 0.2 dB.
 
+## 2026-12-23 · R0-08c · Open question 4: under a CW tone the shipped search can stay on until the next acquisition, because its waiver renews itself; what a tone costs the receiver
+
+**Question.** Open question 4 (2026-11-18): a tone at or above the noise keeps detector A firing.
+Its figures are older than the rise (2026-12-15) and detector B (2026-12-22). What does the
+shipped front do now, and is a notch or a switch to detector B worth building?
+
+**Method** (`rxlink spur 4000`, commit 0f11237, `reports/rx_link_spur.txt`): one chain, 6 Mb/s, 60 octets,
+AWGN, ±40 ppm, ±8.3 MHz filter, a tone from the first sample to the last, on the STF's grid
+(k·1.25 MHz), half-way between its lines, or anywhere within ±7.5 MHz. The closed loop with the
+integer data path; the same frames behind a perfect front. Then 40 M samples of noise and tone.
+
+**1. The idle search stays on.** Events in 40 M samples, a tone anywhere from power-on, the worst
+start (the empty reference window is a rise):
+
+| Tone over the noise | shipped | the waiver only from an event with a rise |
+|---|---|---|
+| none | 0 | 0 |
+| −10 dB | 19 | 19 |
+| −3 dB | 89 947 | 12 278 |
+| 0 dB | 4 562 513 | 17 062 |
+| +3 dB | 4 989 934 | 1 770 |
+| +10, +20 dB | 4 990 000 (one in 8 samples) | 0 |
+
+- **The cause is the rise's waiver.** An event waives the rise for 264 samples, and an event under the
+  waiver opens it again. A tone correlates at lag 16 by itself, so one event is enough to keep the
+  search open until an acquisition. The rise, which would stop it, is never asked.
+- **An acquisition ends it** (the entry of 2026-12-15 has that), until a rise opens the waiver again.
+  `rxlink spuridle 400` (`reports/rx_link_spuridle.txt`): runs of 100 000 samples (5 ms) out of
+  400 whose front still makes events in the last 10 000, shipped / with the rule of part 2:
+
+  | Tone over the noise | from power-on | after an acquired frame | after a frame and a 10 µs burst it does not take |
+  |---|---|---|---|
+  | −3 dB | 108 / 95 | 108 / 95 | 108 / 95 |
+  | 0 dB | 400 / 64 | 278 / 64 | 269 / 64 |
+  | +3 dB | 400 / 3 | 43 / 3 | 78 / 3 |
+  | +10 dB | 400 / 0 | 0 / 0 | **348 / 0** |
+
+  So it takes a tone and, for a strong one, something else on the air that is not taken as a packet.
+- The entry of 2026-12-15 counts the waiver's false alarms on noise alone, where an event comes
+  once a second. It did not cover a tone.
+- It costs power (the LTF search does not idle), not packets: 7 acquisitions in 40 M samples at worst.
+
+**2. A waiver that needs a rise** (`FixedRxConfig::waiver_needs_rise`, default off: the RTL's rule):
+only an event at which the rise itself holds opens the waiver. STF events still come under
+the waiver of the first.
+- **Decoded frames are the same** within 0.002 at 83 of the 84 points and never more than 0.006 apart.
+  The largest loss, 0.068 to 0.062, is at 20 dB SNR with the tone as strong as the signal, on the
+  STF's grid. The window's place moves more where hardly anything decodes: 0.335 to 0.289 (2 dB,
+  tone +3 dB, grid), but also up by as much as 0.037 between the lines.
+- It does not silence a tone within 3 dB of the noise: 1 400 to 17 000 events in 40 M samples (2 s)
+  are left, where the budget is one a second.
+- **Behind the gain control, the waiver's own reason, packets are found as before**
+  (`rxfront waiveragc 10000`, commit ce2fa24, `reports/rx_front_waiveragc.txt`): the share right is the
+  same at each of 18 points without a tone (2 to 50 dB, idle noise at −30 and −12 dBFS); with a
+  tone at the noise's level it is 0.342 against 0.332 at 2 dB and equal within 0.003 from 4 dB on.
+  Without a tone that is what the rule's form gives (the first event needs a rise under both
+  rules, and its 264 samples outlast the STF's 160), so those points confirm it, not stress it.
+  The 0.893 at 6 dB over −12 dBFS is the same under both rules and not looked into here.
+- With the tone 2 dB under the signal or stronger some frames no longer see an event: 0.975 to 1.000
+  of them do at equal powers, none to 0.08 when the tone is 6 dB and more over the signal, where
+  nothing decodes either way.
+- **Gate** (`g2_rx_handoff_link.rs`): under a tone the events follow the definition written out with
+  direct sums for both rules, the idle front falls silent, and the packet is found within 2
+  samples of the shipped front's place. 3 of 3 mutants fail (never, always, no waiver at all).
+
+**3. What a tone costs a packet.** Frames decoded, a tone anywhere, shipped / behind a perfect front:
+
+| SNR | tone 10 dB under the noise | 3 dB under | at the noise | 3 dB over | 10 dB over | 20 dB over |
+|---|---|---|---|---|---|---|
+| 4 dB | 0.962 / 0.964 | 0.550 / 0.603 | 0.123 / 0.241 | 0.002 / 0.043 | 0 / 0 | 0 / 0 |
+| 10 dB | 1.000 / 1.000 | 0.995 / 0.995 | 0.954 / 0.956 | 0.930 / 0.933 | 0.004 / 0.142 | 0 / 0 |
+| 20 dB | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 | 0.964 / 0.966 | 0.017 / 0.333 |
+
+- **Most of the loss is in the data,** which one tone spoils whatever the front does: at 4 dB SNR a tone
+  3 dB under the noise takes 0.40 of the frames there and 0.05 more at the front.
+- **The front loses more as the tone nears the signal's power:** with the two equal it keeps 0.02 of the
+  frames a perfect front would give 0.33 of (20 dB SNR). With the new rule, whose
+  events the tone alone does not make, 0.996 of those frames have one, so the loss comes after the
+  event. Which part of the front loses them (the provisional CFO, the search, the confirmation, the
+  CFO handed on) is not measured, nor is detector B alone.
+- So a remedy has to take the tone out before the whole receiver (a notch), or mark the subcarriers
+  it hits. Which is worth it depends on the spurs a real radio has: open, with R3's data, as before.
+
+**Not measured.** The scene has no gain control: a tone 20 dB over the noise clips the ADC at 2 and
+4 dB SNR, where nothing decodes anyway. A tone over the noise behind the AGC; the rule over several
+chains; interference with a bandwidth; TGn channels; the tone against the ax format; the
+power the idle LTF search costs. The model alone has the rule: no RTL, no vector changed.
+
+**For the founder (Q34):** adopt the waiver that needs a rise. It is one condition in `det_a`, new
+vectors, G3 and a probe. What it buys is power under interference, not packets. **Its limit:** the
+rise fails about 160 samples after a packet's start, so events end about 425 samples after it. A
+short training field longer than that would need a longer waiver.
+
 ## 2026-12-23 · R0-08d · The gated front meets hold at all three corners once the margins are gone and the SRAMs are placed by hand (`fg2`)
 
 `fg2_rx_front` is `fg1`'s gated netlist (entry of 2026-12-22) without the 20 % slew and load margins
