@@ -2123,3 +2123,31 @@ three, other jobs on the machine; Msample/s; all frames decoded in every row):
 **What it means for R1.** A receiver in real time at 20 MHz does not fit in one thread of this model at full air time; listening does. At 54 Mb/s
 it is a factor of 4 short. Splitting the front, the symbols and the decoder over threads is the next thing to try; a channel of 5 MHz is
 within reach already but for the highest rate. Recording and decoding later needs none of it.
+
+## 2026-12-23 · R0-09 · The front 1.2 to 1.9 times faster again, bit for bit the same
+
+A profile of the receiver at 54 Mb/s showed the front alone at 11.8 Msample/s: threads would not have brought it to 20. About a quarter of its
+time went into allocating a list of beats for every sample, and some into checking the configuration again at each one.
+
+**Measured** (`rxspeed`, one thread of an Apple M5, best of three, old and new minutes apart; Msample/s; all frames decoded):
+
+| Stream | Front before | now | Receiver before | now |
+|---|---|---|---|---|
+| noise | 28.7 | 34.4 | 28.9 | 34.2 |
+| 6 Mb/s | 14.5 | 26.8 | 8.5 | 11.8 |
+| 24 Mb/s | 13.4 | 23.1 | 6.4 | 7.7 |
+| 54 Mb/s | 11.8 | 19.4 | 4.9 | 5.7 |
+
+**What changed** (`rx_front_fixed.rs`): the configuration is checked once, in `new`; `RxHandoffFixed::push_into` adds the beats to the caller's buffer
+(`push` and `push_link` are as before); detector B's 16 products run over samples lying in one piece, in 32 bits (13-bit samples, 3-bit taps).
+
+**Evidence.**
+- `make -C hw vectors`: no vector changed. `cargo test --release -p radio-phy -p radio-tools`: all pass.
+- Eight simulations print the same bytes on main (af055ac) and here: `rxper stream 40`; `rxagc per 20`, `edge 20`, `hold 20`, `loop 20`, `release 20`;
+  `rxfront slotbfix 200`, `g2 100`.
+- `push_into` gives `push`'s beats, holds and acquisitions, in a buffer that grows over the stream and with a second chain present (`g2_rx_handoff_link.rs`).
+- **Mutants:** 10, all refused. "Every configuration is valid" lived at first: the coefficients of an invalid one are zero, so it found nothing anyway.
+  The test now looks at the event and the DC blocker's output too.
+
+**What is left for R1:** at 54 Mb/s the front takes 51 ns a sample and the rest about 125. The front, the symbols and the decoder on threads of their own, and
+frames decoded side by side (no frame needs another's bits), would leave the front as the limit, at about the 20 Msample/s needed.

@@ -15,8 +15,8 @@ use radio_phy::rx_front::RxConfig;
 use radio_phy::rx_front_fixed::{
     acquisitions_fixed, cordic_angle, cordic_table, handoff_fixed, ltf_dc_offset_fixed, ltf_taps,
     nco_rotator, nco_table, to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig,
-    HandoffEnd, HandoffStart, RxHandoffFixed, SignalVerdict, ADC_FULL_SCALE, ADC_HISTORY,
-    HANDOFF_TAIL, IQ, MAX_DATA_SYMBOLS,
+    HandoffEnd, HandoffStart, RxFrontFixed, RxHandoffFixed, SignalVerdict, ADC_FULL_SCALE,
+    ADC_HISTORY, HANDOFF_TAIL, IQ, MAX_DATA_SYMBOLS,
 };
 use radio_phy::rx_ofdm::{RxOfdmConfig, Signal, SignalCheck};
 use radio_phy::rx_ofdm_fixed::{clock_ratio, decode_ppdu_fixed, FixedOfdmConfig, FixedTracking};
@@ -1044,6 +1044,11 @@ fn an_invalid_configuration_hands_on_nothing_and_builds_no_table() {
             nco_phase_bits: 70,
             ..d
         },
+        // One past its range.
+        FixedRxConfig {
+            coarse_weight_64: 65,
+            ..d
+        },
     ];
     for fx in bad {
         assert!(!fx.is_valid());
@@ -1052,6 +1057,12 @@ fn an_invalid_configuration_hands_on_nothing_and_builds_no_table() {
         assert_eq!(cordic_angle(-3, 4, &fx), 0);
         assert!(ltf_taps(&fx).iter().all(|t| *t == (0, 0)));
         assert!(acquisitions_fixed(&adc, &RxConfig::new(FS), &fx).is_empty());
+        // Nothing inside moves either: no event, no output of the DC blocker.
+        let mut rx = RxFrontFixed::new(RxConfig::new(FS), fx);
+        assert!(adc.iter().all(|&x| {
+            let (_, t) = rx.push_traced(x);
+            !t.event && t.y == (0, 0)
+        }));
         let log = run(
             &adc,
             fx,
