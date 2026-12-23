@@ -347,7 +347,7 @@ module rx_decide
 
     always_ff @(posedge clk) begin
         // The registers under `busy` are the decision's own arithmetic, read only from its strobe to
-        // its result's sample: they hold outside it, so the clock gates the synthesis inserts
+        // dec_valid: they hold outside it, so the clock gates the synthesis inserts
         // (ADR 0004) stop them between decisions.
         // -- the memory's outputs, registered
         if (busy) begin
