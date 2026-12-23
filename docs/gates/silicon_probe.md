@@ -4664,3 +4664,37 @@ samples, 2 498 events, 0 mismatches; each of the four netlists with its gates he
 
 *Not measured yet:* the power. Under a steady tone at or above the noise the search can stay open (R0-08c, open question 4, Q34), and then
 the correlator runs as before.
+
+## 2026-12-23 · R0-08d · Idle pipelines in silicon (`is1`): 0.37 W in a 54 Mb/s packet, 0.26 W searching, hold met at three corners; the larger hold margin (`mg3`)
+
+**Two layouts of the whole with clock gates,** seed 1, 160 MHz, wires extracted, ns; "inside" is between flip-flops, by the 5 000 worst endpoints:
+- `mg3_rx_all` is `mg1` with `HOLD_SLACK_MARGIN` 0.5 instead of 0.3.
+- `is1_rx_all` has the RTL whose idle pipelines hold their registers (4 055 flip-flops on the free clock instead of 7 781), the symbol block with clock gates
+  (`ms4` for `ms3`) and the margin of 0.5.
+
+| Run | Final setup | Hold inside: typical | Fast | Slow | Setup fast / slow | Slew / load / fanout | Clock buffers | Area, mm² |
+|---|---|---|---|---|---|---|---|---|
+| `mg1` | +0.15 | 0.00 | +0.02 | −0.08, 3 fail | +1.50 / −3.27 | 9 / 48 / 82 | 8 611 | 13.19 |
+| `mg3` | +0.17 | +0.04 | +0.05 | **−0.04, 2 fail** | +1.50 / −3.33 | 12 / 54 / 81 | 8 611 | 13.26 |
+| **`is1`** | **+0.16** | +0.20 | +0.17 | **+0.20, none** | +1.44 / −3.39 | 8 / 59 / 80 | 8 794 | 13.28 |
+
+- **The margin alone does not close hold:** `mg3`'s last two failures are where `mg1`'s are, from the latch's sum `l_re`, `l_im` to the CORDIC's input
+  registers. `is1` has none; one seed, so whether by its RTL or by its placement is not known.
+- **Setup at the slow corner fails by 3.4 ns,** as in every run of the whole: 160 MHz is met at the typical corner only. The slew, load and fanout violations are open too.
+
+**Power, W,** from recorded switching, measured as `mg1` was (entry "Power of the whole receiver from recorded switching"; the same packets, `ctsx/wp5` on
+the build server; blocks `mt4`, `mv3`, `ms4`; the memories by their accesses). All 235 938 output values checked are right.
+
+| Mode | `is1` without the three blocks | Tracker | Viterbi | Symbol block | **`is1`, sum** | of it flip-flops and clock tree | `mg1`, sum | Less |
+|---|---|---|---|---|---|---|---|---|
+| `rate7`, a packet at 54 Mb/s | 0.261 | 0.005 | 0.073 | 0.031 | **0.37** | 0.25 | 0.43 | 14 % |
+| `rate0`, a packet at 6 Mb/s | 0.253 | 0.005 | 0.014 | 0.026 | **0.30** | 0.21 | 0.36 | 17 % |
+| `noise`, both detectors searching | 0.227 | 0.005 | 0.006 | 0.020 | **0.26** | 0.19 | 0.32 | 19 % |
+| `off`, the clock alone | 0.136 | 0.005 | 0.006 | 0.020 | **0.17** | 0.17 | 0.23 | 28 % |
+
+- Against `mk7`, no clock gates at all: 0.85, 0.80, 0.76 and 0.68 W.
+- The symbol block's own gates give 4.6 mW of the 60 to 65 in every mode; the rest is the pipelines' registers and their clock.
+- One packet each, typical silicon at 1.2 V and 25 °C, the receiver's baseband only. The other limits of the `mg1` entry hold here too.
+- **IR drop** on VDD below the top metals: 0.19 % with the recorded 54 Mb/s activity, 5.18 % with the flow's default one, which is not to be believed (entry on `mg2`).
+
+`co1` (registers held between samples, the search's correlator idle: 1 402 on the free clock) is in the flow.
