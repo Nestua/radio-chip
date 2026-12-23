@@ -4630,3 +4630,37 @@ difference in any valid output. Not run: several chains on one transmitter in `r
 *Not measured yet:* power and timing of a layout; `is1` (in the flow) has the RTL before this. Left on the free clock: `ltf_corr` 923 (it
 works in all 8 clocks), the hand-off 220 and more, and registers with both a reset and an enable (detector A's running sums, the
 oscillators' phases), which the tool leaves without a gate.
+
+## 2026-12-23 · R0-08d · The search correlator stands still outside a search
+
+**Why.** ADR 0008 (decision 4's consequences) has the correlators' arithmetic enabled only while a search is open; the
+RTL ran the search's correlator in every clock. In `mg1`'s recorded power it is the largest block after the clock tree:
+44 of 279 mW in noise, 45 of 308 mW in a 54 Mb/s packet (OpenSTA's sums without the hardened blocks' inside; the clock tree 106 and 110).
+
+**What changed.** `ltf_corr.sv` has an input `in_en`, taken with the sample; `rx_front` drives it with `rx_search`'s
+`searching`. Without it the window still takes the sample and `out_valid` still marks it, but the multiplexers, products and sums
+hold. The first energy a search uses rests on correlations from 151 samples after the opening event, and `searching` reaches the correlator
+about 3 samples after it. The running energy subtracts the squares it added, so W correlations clear it of old ones.
+
+- **G3,** the golden vectors unchanged, 0 mismatches: `ltf_corr`, `search`, `search_alone`, `decide`, `decide_t1`, `front`, `rx_top`, `rx_top_n`.
+- **`tb_search`** compares an energy with the model's while a search is open (at W = 12 13 720 of 21 251 energies; the other
+  7 531 only by their valid). Acceptances, their energies and the ring's words are compared as before.
+  **`tb_ltf_corr`** replays every segment once more with `in_en` low at two samples in five: 2 630 such outputs.
+- **Mutants:** 15, 13 refused by the gates (never enabled, inverted, enabled one clock a sample, always enabled, never disabled again, the
+  window held too, each stage's enable from its neighbour); two were stopped by lint and repeated in a form it accepts.
+- **An independent review** ran old and new `rx_front` side by side on packets, tones, noise and resets: 180 million cycles at
+  W = 1, 8, 12 and 16, 16 858 searches, 29 692 acceptances, 14 084 acquisitions, 304 040 ring words: no difference. An
+  enable delayed by 150 samples fails there, by 145 passes, as the margin says. Its two remarks, on wording in comments, are in.
+
+**The whole receiver without its hardened blocks,** `clock_gate/synth.sh`, groups of at least 8, `mk7`'s set-up:
+
+| RTL | Clock gates | Flip-flops behind them | On the free clock | Synthesised area |
+|---|---|---|---|---|
+| 7f2465c (registers held between samples) | 308 | 29 507 | 2 268 | 13.31 mm² |
+| **this change** | 313 | 30 374 | **1 402** | 13.38 mm² |
+
+**The gated netlist** with the three gated blocks of 2026-12-22 passes G3 without delays (`clock_gate/g3.sh rx_top`): 21 runs, 85 976
+samples, 2 498 events, 0 mismatches; each of the four netlists with its gates held open is refused.
+
+*Not measured yet:* the power. Under a steady tone at or above the noise the search can stay open (R0-08c, open question 4, Q34), and then
+the correlator runs as before.

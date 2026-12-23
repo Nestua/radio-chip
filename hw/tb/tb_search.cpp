@@ -1,6 +1,7 @@
 // G3 gate for the LTF search (hw/rtl/rx_search.sv) in the chain dc_block → det_a → rx_latch →
 // nco → ltf_corr → rx_search (hw/tb/search_chain.sv): replays hw/vectors/search.txt and
-// requires, for every sample, the energy completed at it, whether a search is open after it,
+// requires, for every sample, the energy completed at it (while a search is open: outside one the
+// correlator stands still, ADR 0008, and only the energy's valid is checked), whether a search is open after it,
 // and the candidate accepted at it (the sample, the maximum's position and energy, the
 // opening event) to match radio_phy::rx_front_fixed::RxFrontFixed::push_traced bit for bit.
 // After every acceptance it reads the energy ring as the decision will (rx_decision's grid:
@@ -59,6 +60,7 @@ struct Gate {
     Vsearch_chain dut;
     int R = 8, D = 4, W = 12;
     long cycle = 0, mismatches = 0;
+    long idle_es = 0;                     // energies of samples the correlator left out
     long es = 0, ss = 0, accs = 0, ring_reads = 0;   // totals compared
     long in_flight_resets = 0, acquired_resets = 0;
     size_t ne = 0, ns = 0;                // per-segment output indices
@@ -105,8 +107,18 @@ struct Gate {
                 const size_t k = seg->e_at[ne];
                 const long lat = cycle - fed[k + D];
                 if (lat != kELatency) fail("energy latency", k, lat, kELatency);
-                if (static_cast<long>(dut.e) != seg->s[k].e) fail("energy", k, static_cast<long>(dut.e), seg->s[k].e);
-                ++es;
+                // The correlator works only while a search is open: the energy means something
+                // when the search has been open for its W correlations and the few samples
+                // `searching` needs to reach the correlator. Every energy the search uses is
+                // one of these (it takes none of the first 150 samples).
+                bool made = k >= static_cast<size_t>(W) + 3;
+                for (size_t i = 1; made && i <= static_cast<size_t>(W) + 3; ++i) made = seg->s[k - i].searching;
+                if (made) {
+                    if (static_cast<long>(dut.e) != seg->s[k].e) fail("energy", k, static_cast<long>(dut.e), seg->s[k].e);
+                    ++es;
+                } else {
+                    ++idle_es;
+                }
             }
             ++ne;
         }
@@ -328,17 +340,17 @@ int main(int argc, char** argv) {
         }
         g.run(s);
     }
-    std::printf("search G3 (R = %d, D = %d, W = %d): %ld segments, %ld samples (%ld energies, %ld searches "
+    std::printf("search G3 (R = %d, D = %d, W = %d): %ld segments, %ld samples (%ld energies, %ld outside a search, %ld searches "
                 "opened, %ld closed, %ld acceptances, %ld acquisitions, %ld ring words read, %ld + %ld resets "
                 "in flight), %ld mismatches\n",
-                g.R, g.D, g.W, run_segments, samples, energies, opens, closes, accepted, acqs,
+                g.R, g.D, g.W, run_segments, samples, energies, g.idle_es, opens, closes, accepted, acqs,
                 g.ring_reads, g.in_flight_resets, g.acquired_resets, g.mismatches);
     if (run_segments == 0 || accepted == 0 || acqs == 0 || closes == 0 || g.in_flight_resets == 0 ||
-        g.acquired_resets == 0) {
+        g.acquired_resets == 0 || g.es == 0 || g.idle_es == 0) {
         std::cerr << "nothing compared — refusing to pass an empty gate\n";
         return 1;
     }
-    return g.mismatches == 0 && g.es == energies && g.ss == samples && g.accs == accepted &&
+    return g.mismatches == 0 && g.es + g.idle_es == energies && g.ss == samples && g.accs == accepted &&
                    g.ring_reads == accepted * (g.W + 1)
                ? 0
                : 1;

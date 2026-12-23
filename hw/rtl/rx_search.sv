@@ -6,8 +6,11 @@
 //
 // Arithmetic. e(j) = Σ |c(j + k)|², k < W = GI − B, c the correlator's output of the window
 // that starts at position j + k: a running sum (plus the new square, minus the one W back),
-// exact, so equal to the model's fresh sum. |c|² needs 2·CORR_BITS bits (both components at
-// −2^(K−1)), e four more for W ≤ 16.
+// exact, so equal to the model's fresh sum while a search is open. Outside one the correlator
+// stands still (ltf_corr's in_en) and e sums W copies of an old square: used by nothing, and
+// gone from the sum before the search takes its first energy (W correlations; WAIT0 is at
+// least 151). |c|² needs 2·CORR_BITS bits (both components at −2^(K−1)), e four more for
+// W ≤ 16.
 //
 // Timeline. The search lives on the NCO path's samples. s_valid marks a sample leaving
 // rx_latch, s_event its detection event (rx_latch.out_event); both go down PATH_DELAY clocks
