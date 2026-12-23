@@ -170,27 +170,32 @@ pub fn requantize(
     rounding: Rounding,
     overflow: Overflow,
 ) -> i64 {
-    let v = i128::from(raw);
-    let unbounded = if to.frac_bits >= from_frac {
-        v << (to.frac_bits - from_frac)
-    } else {
-        let s = from_frac - to.frac_bits;
-        let half = 1i128 << (s - 1);
-        match rounding {
-            Rounding::Floor => v >> s,
-            Rounding::HalfUp => (v + half) >> s,
-            Rounding::HalfEven => {
-                let floor = v >> s;
-                let rem = v & ((1i128 << s) - 1);
-                if rem > half || (rem == half && floor & 1 == 1) {
-                    floor + 1
-                } else {
-                    floor
-                }
-            }
+    let Some(s) = from_frac.checked_sub(to.frac_bits) else {
+        // Widening can leave 64 bits before it is bounded.
+        return to.bound(i128::from(raw) << (to.frac_bits - from_frac), overflow);
+    };
+    // Narrowing cannot, whatever the rounding adds: half as many values or fewer are left.
+    let rounded = match (s, rounding) {
+        (0, _) => raw,
+        (64.., Rounding::Floor) => raw >> 63,
+        (64.., _) => 0,
+        (_, Rounding::Floor) => raw >> s,
+        // Adding half an LSB carries exactly when the first bit dropped is set.
+        (_, Rounding::HalfUp) => (raw >> (s - 1) >> 1) + (raw >> (s - 1) & 1),
+        (_, Rounding::HalfEven) => {
+            let floor = raw >> (s - 1) >> 1;
+            let first = raw >> (s - 1) & 1;
+            let rest = raw & ((1i64 << (s - 1)) - 1);
+            floor + (first & (floor | i64::from(rest != 0)))
         }
     };
-    to.bound(unbounded, overflow)
+    match overflow {
+        Overflow::Saturate => rounded.clamp(to.min_raw(), to.max_raw()),
+        Overflow::Wrap => {
+            let unused = 64 - to.word_bits;
+            (rounded << unused) >> unused
+        }
+    }
 }
 
 /// Signal-to-quantisation-noise ratio in dB of `approx` against `reference`.
@@ -239,4 +244,78 @@ fn pow2(e: i32) -> f64 {
 /// Evaluates `metric` for every word length in `words`: the G2 sweep.
 pub fn sweep(words: std::ops::RangeInclusive<u32>, metric: impl Fn(u32) -> f64) -> Vec<(u32, f64)> {
     words.map(|w| (w, metric(w))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `requantize` as it was first written, straight from the definitions in 128 bits.
+    fn by_definition(
+        raw: i64,
+        from_frac: u32,
+        to: QFormat,
+        rounding: Rounding,
+        overflow: Overflow,
+    ) -> i64 {
+        let v = i128::from(raw);
+        let unbounded = if to.frac_bits >= from_frac {
+            v << (to.frac_bits - from_frac)
+        } else {
+            let s = from_frac - to.frac_bits;
+            let half = 1i128 << (s - 1);
+            match rounding {
+                Rounding::Floor => v >> s,
+                Rounding::HalfUp => (v + half) >> s,
+                Rounding::HalfEven => {
+                    let floor = v >> s;
+                    let rem = v & ((1i128 << s) - 1);
+                    if rem > half || (rem == half && floor & 1 == 1) {
+                        floor + 1
+                    } else {
+                        floor
+                    }
+                }
+            }
+        };
+        to.bound(unbounded, overflow)
+    }
+
+    #[test]
+    fn requantize_is_its_definition_in_64_bits() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for from_frac in 0..=90u32 {
+            for frac in 0..=MAX_FRAC_BITS {
+                let word = 1 + (next() % u64::from(MAX_WORD_BITS)) as u32;
+                let to = QFormat::new(word, frac).unwrap();
+                // The ends of i64, and the ties of this shift and the values beside them, at
+                // small and random multiples.
+                let s = from_frac.saturating_sub(frac).clamp(1, 63);
+                let half = 1i64 << (s - 1);
+                let mut raws = vec![0, 1, -1, i64::MIN, i64::MIN + 1, i64::MAX];
+                for k in [0, 1, 2, 3, -1, -2, -3, next() as i64, next() as i64 >> s] {
+                    let tie = k.wrapping_shl(s).wrapping_add(half);
+                    raws.extend([tie, tie.wrapping_sub(1), tie.wrapping_add(1)]);
+                    raws.push(next() as i64 >> (next() % 64));
+                }
+                for raw in raws {
+                    for rounding in [Rounding::Floor, Rounding::HalfUp, Rounding::HalfEven] {
+                        for overflow in [Overflow::Saturate, Overflow::Wrap] {
+                            assert_eq!(
+                                requantize(raw, from_frac, to, rounding, overflow),
+                                by_definition(raw, from_frac, to, rounding, overflow),
+                                "{raw} from {from_frac} to {to:?}, {rounding:?}, {overflow:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -100,7 +100,9 @@ fn run_threads(adc: &[(i16, i16)], workers: usize) -> Option<(f64, usize)> {
 }
 
 fn main() {
-    println!("# Msample/s, best of 3 | front | receiver | +1 | +2 | +3 | +4 | frames decoded");
+    println!(
+        "# Msample/s, best of 3 | front | receiver | +1 | +2 | +3 | +4 | +6 | +8 | frames decoded"
+    );
     let mut rng = Rng::new(7);
     for (name, rate) in [
         ("noise", None),
@@ -119,7 +121,7 @@ fn main() {
         let one = best(&|| run(&adc, true));
         print!(" | {:6.2}", speed(one.0));
         let mut decoded = one.1;
-        for workers in 1..=4 {
+        for workers in [1, 2, 3, 4, 6, 8] {
             let r = best(&|| run_threads(&adc, workers));
             decoded = decoded.min(r.1);
             print!(" | {:6.2}", speed(r.0));

@@ -159,7 +159,7 @@ struct DetBFixed {
     /// The last [`STF_PERIOD`] samples, each written twice so that they always lie in one
     /// piece, the oldest first: re, im.
     last: [[i32; 2 * STF_PERIOD]; 2],
-    m2: Ring<i128>,
+    m2: Ring<i64>,
     e: i64,
     n: usize,
 }
@@ -200,10 +200,7 @@ impl DetBFixed {
         } else {
             (0, 0)
         };
-        self.m2.put(
-            n,
-            i128::from(m.0) * i128::from(m.0) + i128::from(m.1) * i128::from(m.1),
-        );
+        self.m2.put(n, m.0 * m.0 + m.1 * m.1);
         let e2 = |v: IQ| v.0 * v.0 + v.1 * v.1;
         self.e += e2(s);
         if n >= span {
@@ -212,12 +209,11 @@ impl DetBFixed {
         if n + 1 < span || self.e <= 0 {
             return false;
         }
-        let num: i128 = (0..MATCHED_PERIODS).map(|p| self.m2.get(n - d * p)).sum();
-        let q_energy: i128 = DETECTOR_B_TAPS
-            .iter()
-            .map(|t| i128::from(t.0 * t.0 + t.1 * t.1))
-            .sum();
-        num << THETA_B_BITS >= i128::from(fx.theta_b_num) * q_energy * i128::from(self.e)
+        // The sum of four |m|² < 2^38 and E ≤ 2^31 (`detector_b_trace_fixed`), θ_B < 2^10 and
+        // the taps' energy < 2^8: both sides are below 2^49.
+        let num: i64 = (0..MATCHED_PERIODS).map(|p| self.m2.get(n - d * p)).sum();
+        let q_energy: i64 = DETECTOR_B_TAPS.iter().map(|t| t.0 * t.0 + t.1 * t.1).sum();
+        num << THETA_B_BITS >= fx.theta_b_num * q_energy * self.e
     }
 }
 
@@ -726,6 +722,64 @@ fn ltf_corr_with(window: &[IQ; PAIR_LEN], fx: &FixedRxConfig, taps: &[IQ; LTF_SY
     });
     let full = fx.z_bits + fx.tap_bits + 8;
     narrow_iq(c, full, fx.corr_bits)
+}
+
+/// The last [`PAIR_LEN`] rotated samples for the search correlator, each written twice so that
+/// the window always lies in one piece, the oldest first: re and im (Z ≤ 30 bits).
+#[derive(Debug, Clone)]
+struct CorrWindow {
+    z: [[i32; 2 * PAIR_LEN]; 2],
+    /// The taps T, conjugated.
+    taps: [[i32; LTF_SYMBOL_LEN]; 2],
+    /// Whether the sums fit 32 bits: 256 products under 2^(Z−1)·2^(T−1), so under 2^(Z+T+6).
+    small: bool,
+}
+
+impl CorrWindow {
+    fn new(fx: &FixedRxConfig, taps: &[IQ; LTF_SYMBOL_LEN]) -> Self {
+        Self {
+            z: [[0; 2 * PAIR_LEN]; 2],
+            taps: [taps.map(|t| t.0 as i32), taps.map(|t| -t.1 as i32)],
+            small: fx.z_bits.saturating_add(fx.tap_bits) <= 24,
+        }
+    }
+
+    fn put(&mut self, n: usize, z: IQ) {
+        let at = n % PAIR_LEN;
+        for (w, v) in self.z.iter_mut().zip([z.0, z.1]) {
+            w[at] = v as i32;
+            w[at + PAIR_LEN] = v as i32;
+        }
+    }
+
+    /// [`ltf_corr_with`] of the window that ends at sample n, the last one put.
+    fn corr(&self, n: usize, fx: &FixedRxConfig) -> IQ {
+        let from = n % PAIR_LEN + 1;
+        let half = |c: usize, h: usize| {
+            let from = from + h * LTF_SYMBOL_LEN;
+            &self.z[c][from..from + LTF_SYMBOL_LEN]
+        };
+        // Both halves meet the same taps: their sum does once.
+        let re = half(0, 0).iter().zip(half(0, 1)).map(|(a, b)| a + b);
+        let im = half(1, 0).iter().zip(half(1, 1)).map(|(a, b)| a + b);
+        let taps = self.taps[0].iter().zip(&self.taps[1]);
+        let c = if self.small {
+            let mut c = (0i32, 0i32);
+            for ((re, im), (&tr, &ti)) in re.zip(im).zip(taps) {
+                c.0 += re * tr - im * ti;
+                c.1 += re * ti + im * tr;
+            }
+            (i64::from(c.0), i64::from(c.1))
+        } else {
+            re.zip(im)
+                .zip(taps)
+                .fold((0, 0), |a, ((re, im), (&tr, &ti))| {
+                    let v = (i64::from(re), i64::from(im));
+                    iadd(a, imul(v, (i64::from(tr), i64::from(ti))))
+                })
+        };
+        narrow_iq(c, fx.z_bits + fx.tap_bits + 8, fx.corr_bits)
+    }
 }
 
 /// Scales float samples by `gain` into the 12-bit ADC: round, saturate.
@@ -1304,7 +1358,7 @@ pub struct RxFrontFixed {
     /// The rise is waived for samples before this one (`rx_front::RISE_WAIVER`).
     waive_until: usize,
     y: Ring<IQ>,
-    z: Ring<IQ>,
+    z: CorrWindow,
     step: i64,
     phase: i64,
     taps: [IQ; LTF_SYMBOL_LEN],
@@ -1429,7 +1483,7 @@ impl RxFrontFixed {
             since_event: EVENT_GAP,
             waive_until: 0,
             y: Ring::new(HISTORY, (0, 0)),
-            z: Ring::new(PAIR_LEN, (0, 0)),
+            z: CorrWindow::new(&fx, &taps),
             step: 0,
             phase: 0,
             tap_energy: taps.iter().map(|t| iabs2(*t)).sum(),
@@ -1495,7 +1549,9 @@ impl RxFrontFixed {
     /// the rest are not read. With fewer than either needs nothing is done, as for an invalid configuration: θ of several chains on one is far over the
     /// false-alarm budget.
     pub fn push_link(&mut self, x: (i16, i16), rest: &[(i16, i16)]) -> Option<FixedAcquisition> {
-        self.trace = SampleTrace::default();
+        if self.traced {
+            self.trace = SampleTrace::default();
+        }
         if rest.len() < self.others.len() {
             return None;
         }
@@ -1588,18 +1644,20 @@ impl RxFrontFixed {
         // 2. NCO: z = y·e^(jφ), rounded to Z bits.
         let zv = nco_mix_with(self.history().get(n), self.phase, &fx, &self.nco);
         self.z.put(n, zv);
-        self.trace = SampleTrace {
-            y: yv,
-            phase: self.phase,
-            step: self.step,
-            z: zv,
-            corr: None,
-            event,
-            energy: None,
-            accepted: None,
-            t1: None,
-            sums: None,
-        };
+        if self.traced {
+            self.trace = SampleTrace {
+                y: yv,
+                phase: self.phase,
+                step: self.step,
+                z: zv,
+                corr: None,
+                event,
+                energy: None,
+                accepted: None,
+                t1: None,
+                sums: None,
+            };
+        }
         self.phase = (self.phase + self.step).rem_euclid(1i64 << fx.nco_phase_bits);
 
         // 3. LTF search; 4. the result of an accepted candidate, `decision_latency` later.
@@ -1628,8 +1686,7 @@ impl RxFrontFixed {
         if !self.traced && !self.search.searching() {
             return None;
         }
-        let window: [IQ; PAIR_LEN] = std::array::from_fn(|k| self.z.get(i + k));
-        let cq = ltf_corr_with(&window, &fx, &self.taps);
+        let cq = self.z.corr(n, &fx);
         self.trace.corr = Some(cq);
         let (e, accepted) = self.search.position(i, cq, self.pending.is_none());
         self.trace.energy = e;
@@ -2320,6 +2377,57 @@ mod tests {
         // No energy: nothing to confirm, though 0 ≥ 0 twice.
         assert!(!confirmed(&sums(0, 0, 0), 10));
         assert!(!confirmed(&sums(5, 5, -1), 10));
+    }
+
+    #[test]
+    fn a_sample_not_taken_has_no_trace_of_the_one_before() {
+        let fx = FixedRxConfig {
+            search_chains: 2,
+            ..FixedRxConfig::default()
+        };
+        let mut rx = RxFrontFixed::new(RxConfig::new(20e6), fx);
+        let (_, taken) = rx.push_link_traced((700, -900), &[(5, 6)]);
+        assert_ne!(taken.y, (0, 0));
+        // Chain 1 is missing: nothing is done, and nothing is told.
+        let (_, not) = rx.push_link_traced((700, -900), &[]);
+        assert_eq!(not, SampleTrace::default());
+    }
+
+    #[test]
+    fn the_searchs_correlator_is_ltf_corr() {
+        let mut state = 0x1357u64;
+        let d = FixedRxConfig::default();
+        // The shipped widths, the widest that stay in 32 bits, the first that do not, the
+        // widest there are.
+        for (z_bits, tap_bits) in [(12, 8), (16, 8), (8, 16), (17, 8), (30, 16)] {
+            let fx = FixedRxConfig {
+                z_bits,
+                tap_bits,
+                ..d
+            };
+            assert!(fx.is_valid());
+            let taps = ltf_taps(&fx);
+            let mut w = CorrWindow::new(&fx, &taps);
+            let (lo, hi) = (-(1i64 << (z_bits - 1)), (1i64 << (z_bits - 1)) - 1);
+            let mut z: Vec<IQ> = Vec::new();
+            for n in 0..900 {
+                // Noise, then the taps themselves at full scale: the largest sum there is.
+                let v = if n < 500 {
+                    let mut r = || lo + (next(&mut state) as i64).rem_euclid(hi - lo + 1);
+                    (r(), r())
+                } else {
+                    let t = taps[n % LTF_SYMBOL_LEN];
+                    let full = |v: i64| if v < 0 { lo } else { hi };
+                    (full(t.0), full(t.1))
+                };
+                z.push(v);
+                w.put(n, v);
+                if let Some(window) = z.last_chunk::<PAIR_LEN>() {
+                    let want = ltf_corr(window, &fx);
+                    assert_eq!(Some(w.corr(n, &fx)), want, "Z {z_bits}, T {tap_bits}, {n}");
+                }
+            }
+        }
     }
 
     #[test]
