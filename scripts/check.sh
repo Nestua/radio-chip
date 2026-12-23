@@ -14,6 +14,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 step "rust tests (golden model, G1)"
 cargo test --workspace -q
 
+step "the radio board's script against stand-ins"
+tools/sdr/test_e200.sh
+
 step "vectors and generated RTL are up to date (regenerate + diff)"
 make -C hw vectors >/dev/null
 if ! git diff --quiet -- hw/vectors hw/rtl/gen; then
