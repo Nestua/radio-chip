@@ -167,6 +167,17 @@ fn plan_cases_worked_by_hand() {
         // MCS 0, 18 octets: N_avbits = 52·⌈160/26⌉ = 364, N_shrt = 164, N_punc = 120.
         // 164 ≥ 1.2·120 = 144, and 120 > 0.3·324 = 97.2 (but not 0.4·324): 416 and 68.
         ((160, 52, LdpcRate::R1_2, 1), (1, N648, 416, 164, 68, 0)),
+        // The factor 1.2 from both sides. MCS 0, 58 octets: N_avbits = 52·⌈480/26⌉ = 988 < 480 +
+        // 1464/2, so one 1296 codeword; N_shrt = 648 − 480 = 168, N_punc = 1296 − 988 − 168 =
+        // 140, more than 64.8 and not than 194.4; 168 is 1.2·140 exactly, not less: 988 stays.
+        ((480, 52, LdpcRate::R1_2, 1), (1, N1296, 988, 168, 140, 0)),
+        // MCS 2, 917 octets: N_avbits = 104·⌈7352/78⌉ = 9880, N_CW = ⌈7352/1458⌉ = 6, N_shrt =
+        // 8748 − 7352 = 1396, N_punc = 11664 − 9880 − 1396 = 388, more than 0.1·2916 and not
+        // than 0.3·2916; 1396 < 1.2·388·3 = 1396.8: one more symbol, 9984 and 284.
+        (
+            (7352, 104, LdpcRate::R3_4, 1),
+            (6, N1944, 9984, 1396, 284, 0),
+        ),
         // N_avbits = 312 ≤ 648 at rate 2/3 with 10 payload bits: 312 < 10 + 912/3 = 314, so
         // 648 and not 1296; N_shrt = 432 − 10 = 422, N_rep = 312 − 216 − 10 = 86.
         ((10, 312, LdpcRate::R2_3, 1), (1, N648, 312, 422, 0, 86)),

@@ -248,7 +248,7 @@ half clock in 10 MHz. The non-HT PPDU is the fallback (decision 10).
    own receive-side equations, both transcribed here. A black-box run of a PPDU-duration
    calculator (MATLAB's WLAN toolbox, or ns-3 as a black box) would close it. **2026-12-23: partly closed**, see the end.
 2. The 1.2 factor of §19.3.11.7.5 d) decides no case in either sweep (HE SU here, 802.11n in
-   `g1_ldpc`). A case where it decides, from a published example, would make it tested.
+   `g1_ldpc`). A case where it decides, from a published example, would make it tested. **2026-12-23: closed**, see the end.
 3. **Next:** `radio_mac::sched` takes these durations, in place of its test's 400 µs.
 
 ## 2026-12-23 · G1 · R0-18: N_SYM against ns-3's known durations
@@ -261,3 +261,13 @@ is a whole number of symbols, and that number is `he_su_time`'s N_SYM: **18 of 1
 rounded down, and a symbol too many with the extra segment; it does not notice the SERVICE field left out or 48 bits too many (the older tests' matter).
 Where a and the extra segment decide N_SYM, the standard's receive-side equations remain the only reference.
 **Still open:** a number from a tool that has both (MATLAB's WLAN toolbox), or a captured HE frame's own L-SIG LENGTH, which R1's boards can record beside an 802.11ax network.
+
+## 2026-12-23 · G1 · R0-18: the factor 1.2 of the LDPC extra symbol, held from both sides
+
+Open item 2 of 2026-12-20. A search over every length and 802.11n shape finds lengths at the factor itself, where the HE sweep has none. Two are worked by hand from §19.3.11.7.5 in `g1_ldpc.rs`
+(`plan_cases_worked_by_hand`):
+
+- MCS 0, 58 octets: N_shrt 168 against 1.2·140 = 168. Not less, so no further symbol.
+- MCS 2, 917 octets: 1396 against 1.2·388·3 = 1396.8. Less, so one more.
+
+**Mutants** of the condition: 1.3 for 1.2 (it lived until now), 1.199, "≤" for "<", 0.4 for 0.3, 0.2 for 0.1: all five refused. The rule itself was right and is unchanged.
