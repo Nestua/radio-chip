@@ -3,22 +3,33 @@
 //! Usage: `cargo run -q --release -p radio-tools --bin rcap -- <command> <file.sigmf-meta> [args]`
 //! - `info`: the metadata, the number of samples and the duration.
 //! - `verify`: reads the dataset through and checks its length and SHA-512.
-//! - `synth [frames] [snr dB]`: writes a simulated capture (6 Mb/s frames through the channel
-//!   simulator into the 12-bit ADC, `ci16_le`), with an annotation at each frame: a known
-//!   capture for testing whatever reads captures.
+//! - `synth [frames] [snr dB] [rate Mb/s]`: writes a simulated capture (data frames with a MAC
+//!   header and an FCS, at 6 Mb/s unless given, through the channel simulator into the 12-bit
+//!   ADC, `ci16_le`), with an annotation at each frame: a known capture for testing whatever
+//!   reads captures.
 //! - `replay [shift]`: runs the fixed-point receiver front over a `ci16_le` capture and lists
 //!   its acquisitions. `shift` (default 0) drops that many low bits first: an SDR's 16-bit
 //!   samples to the model's 12-bit ADC is 4.
+//! - `decode [shift]`: the whole fixed-point receiver over the capture: every frame it finds
+//!   with its rate, length, CFO, level, SNR, whether its FCS holds, and what the MAC header
+//!   says; then the counts.
 
 use std::path::Path;
 use std::process::ExitCode;
 
 use radio_capture::sigmf::{Annotation, Datatype, Meta, Reader, Recording};
+use radio_mac::frame::{check, fcs, Header};
 use radio_phy::channel::{awgn, fractional_delay, frequency_offset, mean_power, Rng};
 use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
+use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent, RxDataFixed};
 use radio_phy::rx_front::RxConfig;
-use radio_phy::rx_front_fixed::{to_adc, FixedRxConfig, RxFrontFixed, ADC_FULL_SCALE};
+use radio_phy::rx_front_fixed::{
+    to_adc, FixedAcquisition, FixedRxConfig, HandoffBeat, HandoffConfig, RxFrontFixed,
+    RxHandoffFixed, ADC_FULL_SCALE,
+};
+use radio_phy::rx_ofdm::{RxOfdmConfig, Signal};
+use radio_phy::rx_ofdm_fixed::{clock_ratio, FixedOfdmConfig};
 
 const FS: f64 = 20e6;
 
@@ -76,20 +87,50 @@ fn verify(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn synth(path: &Path, frames: usize, snr_db: f64) -> Result<(), String> {
+/// The rate of `mbps` megabits a second (at 20 MHz).
+fn rate_of(mbps: f64) -> Result<Rate, String> {
+    [
+        Rate::R6,
+        Rate::R9,
+        Rate::R12,
+        Rate::R18,
+        Rate::R24,
+        Rate::R36,
+        Rate::R48,
+        Rate::R54,
+    ]
+    .into_iter()
+    .find(|r| f64::from(r.mbps()) == mbps)
+    .ok_or(format!("no rate of {mbps} Mb/s"))
+}
+
+/// A data frame of `len` octets with its FCS, between locally administered addresses.
+fn data_frame(len: usize, number: usize) -> Vec<u8> {
+    let mut f = vec![0x08, 0x00, 0x00, 0x00];
+    f.extend([0x02, 0, 0, 0, 0, 0x01]);
+    f.extend([0x02, 0, 0, 0, 0, 0x02]);
+    f.extend([0x02, 0, 0, 0, 0, 0x03]);
+    f.extend(((number as u16) << 4).to_le_bytes());
+    f.extend((f.len()..len.saturating_sub(4)).map(|i| (i * 29 + number) as u8));
+    f.extend(fcs(&f));
+    f
+}
+
+fn synth(path: &Path, frames: usize, snr_db: f64, rate: Rate) -> Result<(), String> {
+    let mbps = rate.mbps();
     let cfg = IfftConfig::tx_default();
     let scale = 1.0 / f64::from(1u32 << cfg.data.frac_bits());
     let mut rng = Rng::new(0xca97_0001);
     let mut x: Vec<(f64, f64)> = Vec::new();
     let mut meta = Meta::new(Datatype::Ci16Le, FS, Some(5.805e9));
     meta.description = Some(format!(
-        "rcap synth: {frames} simulated 6 Mb/s frames, SNR {snr_db} dB, packets at -15 dBFS of a 12-bit ADC"
+        "rcap synth: {frames} simulated {mbps} Mb/s frames, SNR {snr_db} dB, packets at -15 dBFS of a 12-bit ADC"
     ));
     meta.hw = Some("none (radio_phy channel simulator)".into());
     let mut power = 1.0;
     for k in 0..frames {
-        let psdu: Vec<u8> = (0..40 + 7 * k).map(|i| (i * 29 + k) as u8).collect();
-        let frame: Vec<(f64, f64)> = build_ppdu(&psdu, Rate::R6, 0x5d, &cfg)
+        let psdu = data_frame(40 + 7 * (k % 580), k);
+        let frame: Vec<(f64, f64)> = build_ppdu(&psdu, rate, 0x5d, &cfg)
             .map_err(|e| e.to_string())?
             .iter()
             .map(|s| (s.re as f64 * scale, s.im as f64 * scale))
@@ -104,7 +145,10 @@ fn synth(path: &Path, frames: usize, snr_db: f64) -> Result<(), String> {
             sample_start: (x.len() + lead) as u64,
             sample_count: Some(frame.len() as u64),
             label: Some("ppdu".into()),
-            comment: Some(format!("6 Mb/s, {} octets, CFO {cfo:.0} Hz", psdu.len())),
+            comment: Some(format!(
+                "{mbps} Mb/s, {} octets, CFO {cfo:.0} Hz",
+                psdu.len()
+            )),
             other: Vec::new(),
         });
         x.extend(frequency_offset(
@@ -128,24 +172,25 @@ fn synth(path: &Path, frames: usize, snr_db: f64) -> Result<(), String> {
     Ok(())
 }
 
-fn replay(path: &Path, shift: u32) -> Result<(), String> {
-    let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
+/// Runs `each` over the samples of a `ci16_le` capture as the 12-bit ADC would give them:
+/// `shift` low bits dropped, held at the rails. Returns the samples and how many were beyond.
+fn for_each_sample(
+    reader: &mut Reader,
+    shift: u32,
+    mut each: impl FnMut((i16, i16)),
+) -> Result<(usize, usize), String> {
     if reader.meta.datatype != Datatype::Ci16Le {
         return Err(format!(
-            "replay reads ci16_le, not {}",
+            "needs ci16_le, not {}",
             reader.meta.datatype.name()
         ));
     }
-    let fx = FixedRxConfig::default();
-    let rate = reader.meta.sample_rate_hz;
-    let mut rx = RxFrontFixed::new(RxConfig::new(rate), fx);
     let limit = f64::from(ADC_FULL_SCALE);
-    let (mut n, mut found, mut clipped) = (0usize, 0usize, 0usize);
-    println!("# decided_at  fft_start  CFO Hz   (sample rate {rate} Hz, {shift} low bits dropped)");
+    let (mut n, mut clipped) = (0usize, 0usize);
     loop {
         let chunk = reader.next_chunk(1 << 16).map_err(|e| e.to_string())?;
         if chunk.is_empty() {
-            break;
+            return Ok((n, clipped));
         }
         for (i, q) in chunk {
             let s = |v: f64| {
@@ -157,26 +202,228 @@ fn replay(path: &Path, shift: u32) -> Result<(), String> {
             };
             let ((i, ci), (q, cq)) = (s(i), s(q));
             clipped += usize::from(ci || cq);
-            if let Some(a) = rx.push((i, q)) {
-                found += 1;
-                println!(
-                    "{:>12} {:>10} {:>8.0}",
-                    a.decided_at,
-                    a.fft_start,
-                    a.cfo_hz(&fx, rate)
-                );
-            }
+            each((i, q));
             n += 1;
         }
     }
+}
+
+fn replay(path: &Path, shift: u32) -> Result<(), String> {
+    let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
+    let fx = FixedRxConfig::default();
+    let rate = reader.meta.sample_rate_hz;
+    let mut rx = RxFrontFixed::new(RxConfig::new(rate), fx);
+    let mut found = 0usize;
+    println!("# decided_at  fft_start  CFO Hz   (sample rate {rate} Hz, {shift} low bits dropped)");
+    let (n, clipped) = for_each_sample(&mut reader, shift, |s| {
+        if let Some(a) = rx.push(s) {
+            found += 1;
+            println!(
+                "{:>12} {:>10} {:>8.0}",
+                a.decided_at,
+                a.fft_start,
+                a.cfo_hz(&fx, rate)
+            );
+        }
+    })?;
     println!("# {n} samples, {found} acquisitions, {clipped} samples beyond the 12-bit ADC");
+    Ok(())
+}
+
+/// Samples `decode` keeps to measure a frame's training field when it is declared.
+const KEPT: usize = 4096;
+/// Samples from the beat that completes SIGNAL's window to the verdict reaching the front, as
+/// `rxper stream` has it (ADR 0008, decision 3 allows 75).
+const VERDICT_LATENCY: usize = 50;
+
+/// The level (dB of the ADC's full scale) and the SNR (dB) over the two long training symbols
+/// `t1` and `t2`: they are equal but for the CFO's turn and the noise, so with P their mean power
+/// and c their correlation, |c| is the signal's power and P − |c| the noise's. An ADC's DC offset
+/// counts as signal. No SNR when no noise is left to see.
+fn level_and_snr(t1: &[(i16, i16)], t2: &[(i16, i16)]) -> (f64, Option<f64>) {
+    let (mut p, mut re, mut im) = (0.0, 0.0, 0.0);
+    for (a, b) in t1.iter().zip(t2) {
+        let (ar, ai, br, bi) = (
+            f64::from(a.0),
+            f64::from(a.1),
+            f64::from(b.0),
+            f64::from(b.1),
+        );
+        p += (ar * ar + ai * ai + br * br + bi * bi) / 2.0;
+        re += ar * br + ai * bi;
+        im += ar * bi - ai * br;
+    }
+    let c = re.hypot(im);
+    let n = t1.len().max(1) as f64;
+    let full = f64::from(ADC_FULL_SCALE);
+    let level = 10.0 * (p / n / (full * full)).log10();
+    (
+        level,
+        (c > 0.0 && p > c).then(|| 10.0 * (c / (p - c)).log10()),
+    )
+}
+
+/// What `decode` knows of the packet being read.
+struct Packet {
+    acquired: FixedAcquisition,
+    level: f64,
+    snr: Option<f64>,
+    signal: Option<Signal>,
+    octets: Vec<u8>,
+}
+
+/// Counts of a capture.
+#[derive(Default)]
+struct Counts {
+    acquired: usize,
+    good: usize,
+    bad_fcs: usize,
+    no_signal: usize,
+    unfinished: usize,
+}
+
+/// One packet's line, and its place in the counts.
+fn report(p: &Packet, end: RxDataEnd, rate: f64, counts: &mut Counts) {
+    let fx = FixedRxConfig::default();
+    let what = match (end, p.signal) {
+        (RxDataEnd::Signal(_), _) | (_, None) => {
+            counts.no_signal += 1;
+            "SIGNAL did not decode".into()
+        }
+        (RxDataEnd::Decoded, Some(s)) => {
+            let body = check(&p.octets);
+            match body {
+                Some(_) => counts.good += 1,
+                None => counts.bad_fcs += 1,
+            }
+            // The rate's name is that of 20 MHz; the bits on the air go with the sample rate.
+            let mbps = f64::from(s.rate.mbps()) * rate / 20e6;
+            let mac = |a: [u8; 6]| a.map(|o| format!("{o:02x}")).join(":");
+            let head = body.and_then(Header::parse).map(|h| {
+                format!(
+                    "  {}{}  to {}{}",
+                    h.name(),
+                    if h.retry { " (retry)" } else { "" },
+                    mac(h.ra),
+                    h.ta.map(|a| format!(" from {}", mac(a)))
+                        .unwrap_or_default()
+                )
+            });
+            format!(
+                "{mbps:>4} Mb/s {:>4} octets  FCS {}{}",
+                s.length,
+                if body.is_some() { "good" } else { "bad " },
+                head.unwrap_or_default()
+            )
+        }
+        (_, Some(s)) => {
+            counts.unfinished += 1;
+            format!("{} octets not read to their end: {end:?}", s.length)
+        }
+    };
+    println!(
+        "{:>12} {:>8.0} {:>7.1} {:>6}  {what}",
+        p.acquired.fft_start,
+        p.acquired.cfo_hz(&fx, rate),
+        p.level,
+        p.snr.map_or("-".into(), |v| format!("{v:.1}")),
+    );
+}
+
+/// The whole receiver over a capture: `RxHandoffFixed` and `RxDataFixed`, as `rxper stream`
+/// joins them.
+fn decode(path: &Path, shift: u32) -> Result<(), String> {
+    let mut reader = Reader::open(path).map_err(|e| e.to_string())?;
+    let rate = reader.meta.sample_rate_hz;
+    let carrier = reader.meta.captures.first().and_then(|c| c.frequency_hz);
+    let pace = HandoffConfig::default();
+    let mut front = RxHandoffFixed::new(RxConfig::new(rate), FixedRxConfig::default(), pace);
+    let mut data = RxDataFixed::new(
+        RxOfdmConfig::default(),
+        FixedOfdmConfig::default(),
+        pace,
+        carrier.and_then(|c| clock_ratio(rate, c)),
+    )
+    .ok_or("the receiver's configuration is not valid")?;
+    println!(
+        "#  T1 at sample   CFO Hz    dBFS SNR dB   (sample rate {rate} Hz, {shift} low bits dropped)"
+    );
+    let mut counts = Counts::default();
+    let mut kept = vec![(0i16, 0i16); KEPT];
+    // The packet declared last waits here until its first beat: the one being read ends first.
+    let (mut declared, mut reading): (Option<Packet>, Option<Packet>) = (None, None);
+    let mut due = None;
+    let mut n = 0usize;
+    let mut push = |s: (i16, i16)| {
+        kept[n % KEPT] = s;
+        let step = front.push(s, usize::MAX);
+        if let Some(a) = step.acquired {
+            counts.acquired += 1;
+            // A declaration before the last one's first beat takes its place.
+            counts.unfinished += usize::from(declared.is_some());
+            let at = |from: usize| -> Vec<(i16, i16)> {
+                (from..from + 64).map(|k| kept[k % KEPT]).collect()
+            };
+            let (level, snr) = level_and_snr(&at(a.fft_start), &at(a.fft_start + 64));
+            declared = Some(Packet {
+                acquired: a,
+                level,
+                snr,
+                signal: None,
+                octets: Vec::new(),
+            });
+        }
+        for beat in step.beats {
+            let opens = matches!(&beat, HandoffBeat::Sample { first: Some(_), .. });
+            if opens {
+                reading = declared.take();
+            }
+            for e in data.push(beat) {
+                match e {
+                    RxDataEvent::Verdict {
+                        packet, verdict, ..
+                    } => due = Some((n + VERDICT_LATENCY, packet, verdict)),
+                    RxDataEvent::Start { signal, .. } => {
+                        if let Some(p) = reading.as_mut() {
+                            p.signal = Some(signal);
+                        }
+                    }
+                    RxDataEvent::Octet { octet, .. } => {
+                        if let Some(p) = reading.as_mut() {
+                            p.octets.push(octet);
+                        }
+                    }
+                    RxDataEvent::End(end) => {
+                        if let Some(p) = reading.take() {
+                            report(&p, end, rate, &mut counts);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, tag, verdict)) = due.filter(|d| d.0 == n) {
+            due = None;
+            front.signal(tag, verdict);
+        }
+        n += 1;
+    };
+    let (samples, clipped) = for_each_sample(&mut reader, shift, &mut push)?;
+    // What is still in the receiver comes out behind silence; a frame the capture cuts short
+    // ends in it, with a bad FCS.
+    (0..KEPT).for_each(|_| push((0, 0)));
+    let left = usize::from(reading.is_some()) + usize::from(declared.is_some());
+    counts.unfinished += left;
+    println!(
+        "# {samples} samples ({:.6} s), {} acquisitions: {} frames with a good FCS, {} with a bad one, {} without SIGNAL, {} not finished; {clipped} samples beyond the 12-bit ADC",
+        samples as f64 / rate, counts.acquired, counts.good, counts.bad_fcs, counts.no_signal, counts.unfinished
+    );
     Ok(())
 }
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("usage: rcap info|verify|synth|replay <file.sigmf-meta> [args]");
+        eprintln!("usage: rcap info|verify|synth|replay|decode <file.sigmf-meta> [args]");
         return ExitCode::from(2);
     };
     let path = Path::new(file);
@@ -195,9 +442,13 @@ fn main() -> ExitCode {
         "info" => info(path),
         "verify" => verify(path),
         "synth" => arg(2, "frames", 3.0, 1.0..=10_000.0).and_then(|frames| {
-            arg(3, "snr", 20.0, -20.0..=100.0).and_then(|snr| synth(path, frames as usize, snr))
+            arg(3, "snr", 20.0, -20.0..=100.0).and_then(|snr| {
+                let rate = arg(4, "rate", 6.0, 6.0..=54.0).and_then(rate_of)?;
+                synth(path, frames as usize, snr, rate)
+            })
         }),
         "replay" => arg(2, "shift", 0.0, 0.0..=15.0).and_then(|shift| replay(path, shift as u32)),
+        "decode" => arg(2, "shift", 0.0, 0.0..=15.0).and_then(|shift| decode(path, shift as u32)),
         _ => Err("unknown command".into()),
     };
     match result {
