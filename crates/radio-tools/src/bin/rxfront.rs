@@ -57,7 +57,7 @@ use radio_phy::rx_front::{
 };
 use radio_phy::rx_front_fixed::{
     acquire_fixed, acquisitions_fixed, detections_fixed, detector_b_taps, detector_b_trace_fixed,
-    to_adc, FixedRxConfig, ADC_FULL_SCALE,
+    to_adc, FixedRxConfig, RxFrontFixed, ADC_FULL_SCALE,
 };
 use radio_phy::rx_ofdm::{decode_ppdu, RxOfdmConfig};
 
@@ -3454,6 +3454,105 @@ fn riseagc(frames: usize) {
     }
 }
 
+/// R0-08c, open question 4: the integer front with its waiver as shipped and with
+/// `waiver_needs_rise`, behind `riseagc`'s gain control: the case the waiver was made for (a
+/// strong packet's first samples, before the gain settles, fill the rise's reference window).
+/// The packet is the short preamble frame at the stated SNR over idle noise, with or without a
+/// CW tone at the noise's power anywhere within ±7.5 MHz. Right = the first acquisition from
+/// the packet's start on has its window within 2 samples of its place; then the events and
+/// the acquisitions in 3000 samples of noise after the packet, from 80 past it.
+fn waiveragc(frames: usize) {
+    const TAIL: usize = 3000;
+    let agc = FastAttackAgc {
+        power_samples: 16,
+        unlock_on_overload: true,
+        ..FastAttackAgc::ad9361_reset(2)
+    };
+    let h = lowpass(0.415, 65);
+    let f = preamble();
+    let p = mean_power(&f);
+    let n = threads();
+    let cfg = RxConfig::new(FS);
+    let want = T1 - backoff_samples(&cfg);
+    println!("# rxfront waiveragc: the integer front behind FastAttackAgc (riseagc's), {frames} frames a point: right | events, acquisitions after the packet; the waiver as shipped, then opened only by an event with a rise");
+    for (bi, (name, idle_dbfs, tone)) in [
+        ("idle noise −30 dBFS", -30.0, false),
+        ("idle noise −12 dBFS", -12.0, false),
+        ("idle noise −30 dBFS, a tone at its level", -30.0, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        println!("\n## {name}");
+        for (si, snr) in [2.0, 4.0, 6.0, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0]
+            .into_iter()
+            .enumerate()
+        {
+            let noise_amp = 10f64.powf((idle_dbfs - agc.max_gain_db) / 20.0);
+            let sig_amp = noise_amp * (10f64.powf(snr / 10.0) / p).sqrt();
+            let r = par(|t| {
+                let mut c = [[0usize; 3]; 2];
+                for k in (t..frames).step_by(n) {
+                    let mut rng = Rng::new(0x08c4_5000_0000 + ((bi * 100 + si) << 24 | k) as u64);
+                    let lead = 1500 + (rng.uniform() * 50.0) as usize;
+                    let end = lead + f.len();
+                    let mut x = vec![(0.0, 0.0); lead];
+                    x.extend(f.iter().map(|s| (s.0 * sig_amp, s.1 * sig_amp)));
+                    x.extend(vec![(0.0, 0.0); TAIL]);
+                    let cfo = (2.0 * rng.uniform() - 1.0) * 235e3;
+                    let mut x = frequency_offset(&x, cfo, FS, 2.0 * PI * rng.uniform());
+                    let sign = if rng.uniform() < 0.5 { -1.0 } else { 1.0 };
+                    let hz = sign * (0.3e6 + 7.2e6 * rng.uniform());
+                    if tone {
+                        x = add_tone(&x, noise_amp * noise_amp, hz, FS, 0.4);
+                    }
+                    let w = fir(&noise(x.len() + 64, &mut rng), &h);
+                    let wa = noise_amp / mean_power(&w).sqrt();
+                    let x: Vec<C> = x
+                        .iter()
+                        .zip(&w[64..])
+                        .map(|(s, v)| (s.0 + v.0 * wa, s.1 + v.1 * wa))
+                        .collect();
+                    let (y, _) = behind_agc(&agc, &x, lead..end, end);
+                    let adc = to_adc(&y, f64::from(ADC_FULL_SCALE));
+                    for (c, waiver_needs_rise) in c.iter_mut().zip([false, true]) {
+                        let fx = FixedRxConfig {
+                            waiver_needs_rise,
+                            ..FixedRxConfig::default()
+                        };
+                        let mut front = RxFrontFixed::new(cfg.clone(), fx);
+                        let mut first = None;
+                        for (k, &v) in adc.iter().enumerate() {
+                            let (a, tr) = front.push_traced(v);
+                            if k >= lead {
+                                first = first.or(a);
+                            }
+                            if k >= end + 80 {
+                                c[1] += usize::from(tr.event);
+                                c[2] += usize::from(a.is_some());
+                            }
+                        }
+                        c[0] += usize::from(
+                            first.is_some_and(|a| a.fft_start.abs_diff(lead + want) <= 2),
+                        );
+                    }
+                }
+                c
+            });
+            let sum = |i: usize, j: usize| r.iter().map(|c| c[i][j]).sum::<usize>();
+            let row = |i: usize| {
+                format!(
+                    "{:.4} | {:>7} {:>3}",
+                    sum(i, 0) as f64 / frames as f64,
+                    sum(i, 1),
+                    sum(i, 2)
+                )
+            };
+            println!("  {snr:>4} dB   {}    {}", row(0), row(1));
+        }
+    }
+}
+
 /// R0-17, Q26 (the founder, 2026-12-21: before any RTL of the summed search): `riseagc` over
 /// N chains. Detector A's sums and the energy rise over the chains (`summed_metric`), each
 /// chain behind its own `FastAttackAgc`, held from that control's first lock inside the packet
@@ -3796,6 +3895,7 @@ fn main() -> ExitCode {
         // n: frames per point.
         "riseagc" => riseagc(n.unwrap_or(2000)),
         "riseagcn" => riseagcn(n.unwrap_or(2000)),
+        "waiveragc" => waiveragc(n.unwrap_or(2000)),
         // n: M noise samples; phase 2 is 4000 frames per point.
         "slot" => slot(n.unwrap_or(400)),
         // n: M noise samples; phase 2 is 4000 frames per point.
