@@ -266,7 +266,8 @@ pub struct FixedRxConfig {
     /// Whether an event of detector A opens the rise's waiver only when the rise holds at the
     /// event itself, so that events under the waiver do not renew it. `false`: every event
     /// of A does (R0-08c's rule, the RTL). Read by [`RxFrontFixed`] alone. A model for a
-    /// measurement (`rxlink spur`: a steady tone renews the waiver for ever), not a decision.
+    /// measurement (`rxlink spur`: a steady tone renews the waiver until an acquisition), not a decision;
+    /// the detector's traces (`detector_a_trace_search` and the like) do not know it.
     pub waiver_needs_rise: bool,
     /// CORDIC micro-rotations N.
     pub cordic_iters: u32,

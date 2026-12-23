@@ -593,6 +593,86 @@ fn spur(frames: usize) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The idle front under a tone from three starts, since an acquisition ends the waiver: the tone
+/// there from power-on; then a frame (20 dB over the noise) acquired; then, after such a frame,
+/// 10 µs of noise 20 dB up, the start of something this receiver does not take. `runs` runs a
+/// row of 100 000 samples each, the tone anywhere ([`tone_hz`]), counted 2000 samples after
+/// the last of these: runs whose front still makes events in the last 10 000 samples, and
+/// events in all, with the waiver as shipped and with `waiver_needs_rise`.
+fn spur_idle(runs: usize) -> ExitCode {
+    const LEN: usize = 100_000;
+    const FRAME_AT: usize = 3000;
+    const BURST_AT: usize = 10_000;
+    println!("# rxlink spuridle: noise at −30 dBFS and a CW tone anywhere, {runs} runs of {LEN} samples a row");
+    println!("# frames acquired; runs still searching at the end, events: the waiver as shipped | only from an event with a rise");
+    let h = channel_filter();
+    let n = threads();
+    for (start, name) in [
+        "the tone from power-on",
+        "after an acquired frame",
+        "after a frame, then a 10 µs burst",
+    ]
+    .iter()
+    .enumerate()
+    {
+        println!("\n## {name}");
+        for inr in [-3.0, 0.0, 3.0, 10.0] {
+            let r = par(|t| {
+                let mut c = [[0usize; 3]; 2];
+                for k in (t..runs).step_by(n) {
+                    let mut rng = Rng::new(mix(0x5c00, k as u64));
+                    let hz = tone_hz(2, &mut rng);
+                    let mut y: Vec<C> =
+                        (0..LEN).map(|_| (rng.gaussian(), rng.gaussian())).collect();
+                    if start > 0 {
+                        let f = frame(&[0x5a; 60], Rate::R6);
+                        let a = (2.0 * 100.0 / mean_power(&f)).sqrt();
+                        for (v, s) in y[FRAME_AT..].iter_mut().zip(&f) {
+                            *v = (v.0 + a * s.0, v.1 + a * s.1);
+                        }
+                    }
+                    if start > 1 {
+                        for v in &mut y[BURST_AT..BURST_AT + 200] {
+                            *v = (v.0 * 10.0, v.1 * 10.0);
+                        }
+                    }
+                    let y = add_tone(&y, 2.0 * 10f64.powf(inr / 10.0), hz, FS, 0.4);
+                    let sigma = f64::from(ADC_FULL_SCALE) * 10f64.powf(-30.0 / 20.0) / 2f64.sqrt();
+                    let adc = to_adc(&filtered(&y, &h), sigma);
+                    for (c, waiver_needs_rise) in c.iter_mut().zip([false, true]) {
+                        let fx = FixedRxConfig {
+                            waiver_needs_rise,
+                            ..FixedRxConfig::default()
+                        };
+                        let mut front = RxFrontFixed::new(RxConfig::new(FS), fx);
+                        let mut late = false;
+                        for (k, &x) in adc.iter().enumerate() {
+                            let (a, tr) = front.push_traced(x);
+                            let near = (FRAME_AT..FRAME_AT + 1000).contains(&k);
+                            c[0] += usize::from(near && a.is_some());
+                            c[2] += usize::from(tr.event && k >= BURST_AT + 2000);
+                            late |= tr.event && k >= LEN - 10_000;
+                        }
+                        c[1] += usize::from(late);
+                    }
+                }
+                c
+            });
+            let sum = |i: usize, j: usize| r.iter().map(|c| c[i][j]).sum::<usize>();
+            println!(
+                "  {inr:>+4} dB  {:>4} {:>4} {:>8} | {:>4} {:>4} {:>8}",
+                sum(0, 0),
+                sum(0, 1),
+                sum(0, 2),
+                sum(1, 0),
+                sum(1, 1),
+                sum(1, 2)
+            );
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 /// The ceiling of [`search`]: its frames decoded behind a perfect front ([`genie`]).
 fn ceiling(frames: usize) -> ExitCode {
     println!("# rxlink ceiling: rxlink search's frames, {frames} a point, the window and the carrier offset known");
@@ -887,6 +967,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("spur") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
         return spur(n.unwrap_or(400));
+    }
+    if std::env::args().nth(1).as_deref() == Some("spuridle") {
+        let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
+        return spur_idle(n.unwrap_or(400));
     }
     if std::env::args().nth(1).as_deref() == Some("pair") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
