@@ -1,6 +1,6 @@
 # Appended to the whole's macro placement by rx_all.sh's HARD (R0-08d, Q30): each hardened
 # block in the middle of the core, side by side and centred, in the order below (HARD_PLACE=row),
-# or in a column on the right edge (HARD_PLACE=column), 80 um apart
+# or in a column on the right edge (HARD_PLACE=column), HARD_GAP um apart, 80 by default
 # (twice the SRAM rows' gap, room for the halo's cut rows and the wires between). The SRAMs
 # stay on the edges (MACROS_TCL), so the blocks sit among the logic they talk to.
 set hard {}
@@ -8,7 +8,7 @@ foreach i {u_data.u_n.u_sym u_data.u_n.u_track u_data.u_n.u_vit u_front} {
   set inst [$block findInst $i]
   if {$inst ne "NULL"} { lappend hard $inst }
 }
-set gh 80.0
+set gh [expr {[info exists ::env(HARD_GAP)] && $::env(HARD_GAP) ne "" ? double($::env(HARD_GAP)) : 80.0}]
 if {[info exists ::env(HARD_PLACE)] && $::env(HARD_PLACE) eq "column"} {
   # A column on the right edge, the widest block at the bottom, over the SRAM row. Three blocks
   # in a row across the middle are a wall 4.4 mm wide in a 6 mm core: in mk1 it cut the front

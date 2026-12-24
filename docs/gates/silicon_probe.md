@@ -4851,4 +4851,40 @@ half turn alone. The data path sets it; the front, whose arbiter has a register 
   store's enable, passed: the protocol already forbids an input while busy, so the term was removed.
 - **Tried first and dropped:** a register in `cordic_share`. It costs one clock an angle, which moves the model's schedule (`rx_data`, `rx_track` and `rx_data_n` failed at once), and at T = 6 the
   receiver has 5 clocks a symbol to spare (`rx_symbol.md`).
-- **Next:** `co4_rx_all`, `co3` with this change and nothing else (source `src-is6`; 315 gates, 31 846 flip-flops), in the flow.
+- `co4_rx_all`, `co3` with this change and nothing else (source `src-is6`; 315 gates, 31 846 flip-flops), went into the flow: next entry.
+
+### 2026-12-24, night · The shorter tree closes at 160 MHz (`co5`): +0.05 ns, hold met at three corners, 23 to 27 mW less than `co1`
+
+`co4_rx_all` and `co5_rx_all` are the same netlist and settings; `co5` has the placement's seed 2.
+
+| | `co1` | `co3` | `co4` | **`co5`** |
+|---|---|---|---|---|
+| Setup after the clock tree step, ns | −1.54 | | −0.32 | −2.02 |
+| after global routing | −0.03 | | +0.10 | +0.06 |
+| after routing, typical corner | +0.22 | −0.28 | not routed | **+0.05** |
+| Hold between flip-flops, typ / fast / slow, ns | +0.31 / +0.19 / +0.46 | +0.33 / +0.21 / +0.50 | | **+0.29 / +0.13 / +0.47** |
+| Setup skew, ns | 2.01 | 0.79 | | 0.93 |
+| Routing and antenna violations left | 0 | 0 | 2 shorts | **0** |
+| IR drop on VDD, recorded 54 Mb/s activity | 0.15 % | 0.10 % | | @IR@ |
+
+**Power, W,** measured as for `co1` and `co3` (`ctsx/wp10`); all 235 938 output values checked are right, so the netlist after layout still equals the model.
+
+| Mode | `co1`, sum | `co5` without the three blocks | `co5`, sum | Less, mW |
+|---|---|---|---|---|
+| `rate7`, a packet at 54 Mb/s | 0.275 | 0.144 | **0.252** | 23 |
+| `rate0`, a packet at 6 Mb/s | 0.203 | 0.135 | **0.179** | 24 |
+| `noise`, both detectors searching | 0.164 | 0.109 | **0.140** | 24 |
+| `off`, the clock alone | 0.117 | 0.060 | **0.090** | 27 |
+
+- **The gate of R0-19 is met** by `co5`: setup at the typical corner, hold at three corners, the netlist bit-exact.
+- **What it costs is margin:** +0.05 ns against `co1`'s +0.22, one seed each. The worst path is inside the CORDIC, `n_im` to y, 5.96 ns; the next group has +0.27. The path that failed in `co3` is gone from the
+  worst list. At the slow corner, which no layout here meets at 160 MHz, setup is −3.58 ns (`co1` −3.10).
+
+**`co4` was stopped with two shorts left.** It stood at one short from its main routing's end and at two for some 40 passes of the antenna round, always at (5655, 3622) µm. `co5` had its last ones at (4207, 3627) and
+lost them only in its antenna round, after some 40 passes at one. Both places are top corners of `rx_symbol_n`, at the 80 µm between it and `rx_track_n`. `co1` and `co3` have the same gap and had no
+trouble there, so the gap is the suspect, not the proven cause.
+
+**`co6_rx_all`** is `co4` with 160 µm between the blocks. @CO6@
+
+**Settings.** `rx_all.sh` has `SHORT_TREE=1` (`-no_insertion_delay`, and gates of more than `CTS_SPLIT_GATES`, 64, flip-flops cloned) and `HARD_GAP=<um>`. Both are off by default, because they are measured on gated
+netlists only. Checked with a stub in the launcher's place: without them the set-up written is the one of `co5`'s template, with them it adds the lines `co6` ran with.

@@ -89,12 +89,22 @@ MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
 # founder, 2026-12-21). Each <module> is taken from the views hard/block.sh made in
 # asic-<tag>_<module>/views (its LEF, Liberty and GDS), is a blackbox in synthesis, gets a
 # grid over it (hard/top_pdn.tcl) and is placed by hard/place.tcl after MACROS_TCL's macros.
-# HARD_PLACE: row (default, across the middle) or column (on the right edge).
+# HARD_PLACE: row (default, across the middle) or column (on the right edge); HARD_GAP=<um> (80
+# unless given): the space between the blocks.
 # CTS_ARGS (HARD only): the clock tree's options. The default is that of mk4 on; mh7 and mk1 had it without
 # -sink_clustering_levels 1, mh5 also without -clustering_exponent 2; mh1 to mh4 had the flow's
 # own: CTS_ARGS="".
+# SHORT_TREE=1 (HARD only; for a netlist with clock gates, as co5): the clock tree step does not wait for
+# the blocks' inner delay (-no_insertion_delay, added to CTS_ARGS) and first clones every gate with
+# more than CTS_SPLIT_GATES (64 unless given) flip-flops (clock_tree/split_gates.tcl): R0-19.
 HARD=${HARD:-}
 CTS_ARGS=${CTS_ARGS--sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2 -sink_clustering_levels 1}
+case ${SHORT_TREE:-0} in
+    0) ;;
+    1) [ -n "$HARD" ] || { echo "rx_all: SHORT_TREE needs HARD" >&2; exit 1; }
+       CTS_ARGS="$CTS_ARGS -no_insertion_delay" ;;
+    *) echo "rx_all: SHORT_TREE is 0 or 1" >&2; exit 1 ;;
+esac
 case ${HARD_PLACE:-row} in row|column) ;; *) echo "rx_all: HARD_PLACE is row or column" >&2; exit 1 ;; esac
 if [ "$MACROS_TCL" = rx_all_macros.tcl ]; then
     DECIDE_CHANNEL=${DECIDE_CHANNEL-240}
@@ -198,14 +208,18 @@ EOP
         -e "s|^export ADDITIONAL_TYP_LIBS = .*|&$typ|" -e "s|^export ADDITIONAL_SLOW_LIBS = .*|&$slow|" \
         -e "s|^export ADDITIONAL_FAST_LIBS = .*|&$fast|" "$t/rx_all/config.mk"
     cp "$D/hard/top_pdn.tcl" "$t/rx_all/pdn.tcl"
+    [ "${SHORT_TREE:-0}" = 0 ] || cp "$D/clock_tree/split_gates.tcl" "$t/rx_all/"
     cat "$D/hard/place.tcl" >> "$t/rx_all/macros.tcl"
     { echo "export SYNTH_BLACKBOXES =$cells"; echo "export HARD_CELLS =$cells"
       echo "export PDN_TCL = /work/rx_all/pdn.tcl"
       echo "export HARD_PLACE = ${HARD_PLACE:-row}"
+      echo "export HARD_GAP = ${HARD_GAP:-80.0}"
       # The macros' clock: by default up to four share a buffer over 3.8 mm and a block's pin
       # gets the clock half a nanosecond late; the exponent keeps the grouping from hanging
       # (silicon_probe.md, 2026-12-22).
       [ -z "$CTS_ARGS" ] || echo "export CTS_ARGS = $CTS_ARGS"
+      [ "${SHORT_TREE:-0}" = 0 ] || { echo "export PRE_CTS_TCL = /work/rx_all/split_gates.tcl"
+          echo "export CTS_SPLIT_GATES = ${CTS_SPLIT_GATES:-64}"; }
     } >> "$t/rx_all/config.mk"
 fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
