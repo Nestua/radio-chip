@@ -597,7 +597,9 @@ module rx_data_n
         .c_valid, .c_re, .c_im, .c_busy, .c_out_valid(c_out)
     );
 
-    cordic_iter u_cordic (
+    // Its requesters are across the chip (rx_symbol_n is a hardened block): the operands go into a
+    // register first (silicon_probe.md, 2026-12-24).
+    cordic_iter #(.IN_REG(1'b1)) u_cordic (
         .clk, .rst_n, .drop,
         .in_valid(c_valid), .in_re(c_re), .in_im(c_im),
         .busy(c_busy), .out_valid(c_out), .out_angle(angle)
