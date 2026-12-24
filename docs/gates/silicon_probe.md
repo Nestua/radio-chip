@@ -4816,4 +4816,39 @@ good between rows, not to be set beside the recorded figures.
 - `-delay_buffer_derate` at 0.5 and 0.25 leaves the same 663 delay buffers; `-buf_list` with `buf_8` added leaves the same tree.
 - **Splitting** (`clock_tree/split_gates.tcl`): before the tree is built, a gate with more than N flip-flops is cloned, one clone per group of neighbours, on the same clock and enable. At 64: 46 gates
   split, 358 clones. The path to `in_ready` then has the 0.3 ns margin asked for; the worst endpoint is a gate's enable.
-- **Next:** `co3_rx_all`, `co2` with the gates split at 64, through the whole flow.
+- `co3_rx_all`, `co2` with the gates split at 64, went through the whole flow: next entry.
+
+### 2026-12-24 · With the large gates split (`co3`) the clock costs 24 to 27 mW less; one path fails, by 0.28 ns
+
+`co3_rx_all`: `co1`'s netlist and settings (source `src-is5`), with `-no_insertion_delay` and `PRE_CTS_TCL=split_gates.tcl CTS_SPLIT_GATES=64`. After routing:
+
+| | `co1` | `co3` |
+|---|---|---|
+| Setup, typical corner, ns | +0.22 | **−0.28** (30 endpoints) |
+| Hold between flip-flops, typ / fast / slow, ns | +0.31 / +0.19 / +0.46 | +0.33 / +0.21 / +0.50 |
+| Setup skew, ns | 2.01 | 0.79 |
+| IR drop on VDD, recorded 54 Mb/s activity | 0.15 % | 0.10 % |
+
+**Power, W,** measured as for `co1` (`ctsx/wp8`); all 235 938 output values checked are right.
+
+| Mode | `co1`, sum | `co3` without the three blocks | `co3`, sum | Less, mW |
+|---|---|---|---|---|
+| `rate7`, a packet at 54 Mb/s | 0.275 | 0.143 | **0.251** | 24 |
+| `rate0`, a packet at 6 Mb/s | 0.203 | 0.134 | **0.179** | 24 |
+| `noise`, both detectors searching | 0.164 | 0.109 | **0.139** | 25 |
+| `off`, the clock alone | 0.117 | 0.059 | **0.090** | 27 |
+
+These are figures of a layout that does not meet its clock: they show what the shorter tree is worth and wait for one that closes.
+
+**The path that fails** is one group: `rx_symbol_n`'s request (`cr_valid`) through `cordic_share` into `cordic_iter`'s x and y, 6.58 ns. The hardened block gives its output 1.33 ns after its clock pin,
+the wires and buffers across the chip take 0.8 ns, and then come the leading-one search and two shifts, all before one edge. The next paths have +0.34 ns or more.
+
+**The remedy is in the RTL, at no clock.** `cordic_iter` has a parameter `IN_REG`: the taking edge only stores the operands, and the normalisation moves into the next clock, which until now did the
+half turn alone. The data path sets it; the front, whose arbiter has a register of its own, and the Tiny Tapeout harness do not. Latency, the model and the vectors are unchanged.
+
+- G3: `make -C hw cordic_iter` now builds both settings, 6 196 cases each, 0 mismatches; `rx_track`, `rx_data` and `rx_data_n` (2, 4 and 8 chains) have 0 mismatches.
+- **Mutants** with `IN_REG` = 1: `zero` not written in the half turn's clock, the half turn left out, x and y written only on a half turn, the wrong operand stored: all four refused. A fifth, no `!busy` in the
+  store's enable, passed: the protocol already forbids an input while busy, so the term was removed.
+- **Tried first and dropped:** a register in `cordic_share`. It costs one clock an angle, which moves the model's schedule (`rx_data`, `rx_track` and `rx_data_n` failed at once), and at T = 6 the
+  receiver has 5 clocks a symbol to spare (`rx_symbol.md`).
+- **Next:** `co4_rx_all`, `co3` with this change and nothing else (source `src-is6`; 315 gates, 31 846 flip-flops), in the flow.
