@@ -4916,7 +4916,7 @@ Viterbi decoder, 276 of them `ma`, `mb` and `ba`.
 
 ### 2026-12-25 · Hold at the hardened blocks' pins, checked at three corners for the first time (`co6`)
 
-The corner readings so far left out every path into and out of the three hardened blocks, because the flow writes their Liberty view at the typical corner only (entry of 2026-12-21, `mk7`). `hard/corner_lib.sh`
+The corner readings so far left out every path into and out of the three hardened blocks, because the flow writes their Liberty view at the typical corner only (entry of 2026-12-22, `mk7`). `hard/corner_lib.sh`
 writes it at any corner, from the block's final database and wires, as the flow's own step does. **Control:** at the typical corner its file equals the flow's, byte for byte, for `mt4`, `mv3`, `ms4` and `ms6`.
 `corner.sh` takes the views by `BLOCK_LIBS` and prints the hold at the blocks' pins.
 
