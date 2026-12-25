@@ -2,7 +2,8 @@
 # synth.sh <run> <top> <least flip-flops> <out directory>
 # On the build server: synthesis of a run's design with a clock gate (sg13g2_lgcp_1) for every group
 # of at least <least> flip-flops that share an enable (Yosys `clockgate`, put into the flow's
-# synth.tcl before the flip-flops are mapped). No RTL change. The set-up (config.mk, constraint,
+# synth.tcl before the flip-flops are mapped), those with a synchronous reset over the enable
+# included (reset_enable.v). No RTL change. The set-up (config.mk, constraint,
 # macros) is that of asic-<run>. Writes to <out directory>:
 #   gated.v       the netlist; place and route it with SYNTH_NETLIST_FILES=/work/gated.v
 #   gated_sim.v   the same with functional models of the cells, for a block's own G3 gate
@@ -14,6 +15,7 @@ root=${PROBE_ROOT:-/data/radio-chip}; run=$root/asic-$1; top=$2; least=$3; here=
 [ -s "$run/$top/config.mk" ] && [ -s "$run/SOURCE" ] || { echo "no set-up in $run" >&2; exit 1; }
 mkdir "$4" || exit 1; o=$(cd "$4" && pwd); flow=/OpenROAD-flow-scripts/flow
 for f in "$run"/*; do [ "$f" = "$run/$top" ] || [ ! -e "$f" ] || case $f in *.log|*.out|*.ends|*/DONE) ;; *) cp -r "$f" "$o/";; esac; done
+cp "$here/reset_enable.v" "$o/"
 mkdir "$o/$top"; cp "$run/$top/config.mk" "$run/$top/constraint.sdc" "$o/$top/"
 docker run --rm openroad/orfs:latest cat $flow/scripts/synth.tcl > "$o/synth.tcl"
 python3 -I - "$o/synth.tcl" "$least" <<'P'
@@ -21,7 +23,9 @@ import sys
 p, least = sys.argv[1], int(sys.argv[2]); s = open(p).read()
 at = "# dfflibmap only supports one liberty file\n"
 if s.count(at) != 1: sys.exit("synth.sh: the flow's synth.tcl has changed")
-s = s.replace(at, f"log_cmd clockgate -pos sg13g2_lgcp_1 GATE:CLK:GCLK -min_net_size {least}\nopt_clean -purge\n" + at)
+s = s.replace(at, "log_cmd techmap -map /work/reset_enable.v\nsimplemap\nopt_expr\nopt_merge\n"
+              "opt_clean\n"   # clockgate compares the enables by wire name: merged ones share it after this
+              f"log_cmd clockgate -pos sg13g2_lgcp_1 GATE:CLK:GCLK -min_net_size {least}\nopt_clean -purge\n" + at)
 open(p, "w").write(s)
 P
 docker run --rm --cpus 2 -v "$(head -1 "$run/SOURCE")":/repo:ro -v "$o":/work -v "$o/synth.tcl":$flow/scripts/synth.tcl:ro openroad/orfs:latest \
