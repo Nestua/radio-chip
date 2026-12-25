@@ -4891,3 +4891,21 @@ trouble there, so the gap is the suspect.
 
 **Settings.** `rx_all.sh` has `SHORT_TREE=1` (`-no_insertion_delay`, and gates of more than `CTS_SPLIT_GATES`, 64, flip-flops cloned) and `HARD_GAP=<um>`. Both are off by default, because they are measured on gated
 netlists only. Checked with a stub in the launcher's place: without them the set-up written is the one of `co5`'s template, with them it adds the lines `co6` ran with. For the next gated layout: both, `HARD_GAP=160`.
+
+### 2026-12-25 · The symbol block's pipelines never stood still: 1 248 of its 1 618 flip-flops were always clocked
+
+**Found** by listing the flip-flops whose clock pin is not a gate's output. With only the clock running (`off`) `co6` takes 88 mW, and 20 of them are `rx_symbol_n`'s, a block of 1 618 flip-flops. The Viterbi decoder
+has 7 012 and takes 6 mW. The products' and the rotation's pipelines wrote every stage at every clock, whether it held a word or not.
+
+**The change** (`hw/rtl/rx_symbol_n.sv`, `rx_sym_slice.sv`): a stage is written only when the valid tag before it says that it takes a word. Clocks, model and vectors are unchanged.
+
+- **G3:** `make -C hw rx_symbol rx_symbol_n rx_data rx_data_n`, 0 mismatches at 1, 2, 4 and 8 chains.
+- **Mutants:** each of the 17 enables replaced by a neighbouring stage's: all 17 refused by the gate itself; a control with an equivalent text passes.
+- **Gated synthesis** (`clock_gate/synth.sh`, gates of 8 and more): 1 476 flip-flops behind 30 gates; before, 370 behind 15.
+- **G3 of the gated netlists,** the whole receiver (`g3.sh rx_top` with `co4`'s netlist, this block's, the tracker's and the Viterbi decoder's): 0 mismatches in 21 runs. With one netlist's gates held open at a time
+  each of the four is refused.
+
+@MS5@
+
+**Left on the free clock elsewhere:** 1 396 of 31 846 outside the blocks, in groups of 44 and fewer; 230 of 1 303 in the tracker, 208 of them the multiplier's partial products (`mp`, `mll` to `mhh`); 318 of 7 027 in the
+Viterbi decoder, 276 of them `ma`, `mb` and `ba`.
