@@ -4760,3 +4760,134 @@ founder does both, TTIHP27a closes 2027-03-08.
 - The same netlist with one AND gate inverted: 1 025 mismatches.
 
 **Not shown:** the rings' frequencies with this layout's wires (`ring_period.sh` reads ORFS runs only), and KLayout's DRC, which the flow skipped and the precheck may cover (not looked up).
+
+## 2026-12-23 · R0-19 · The clock tree before the gates is the largest consumer left: 59 of 87 mW with the clock alone, 19 mW of it delay buffers
+
+**Question.** With `co1`'s clock gates the clock tree is the largest part of the power. Where in it? `co1`'s layout and its recorded `off` mode (the clock runs, no
+samples), without the three hardened blocks; `tools/syn/ihp_sg13g2/clock_tree/levels.py` and `arrival.py` on the build server (`ctsx/wp7`, `ctsx/hot_co1_off`).
+
+| Clock cells and registers in `off` | Count | Power |
+|---|---|---|
+| Buffers before the clock gates | 1 725 | **58.9 mW** |
+| of them delay buffers (`delaybuf_*`, all `buf_16`) | 663 | **19.3 mW** |
+| Flip-flops on the free clock | 1 402 | 12.3 mW |
+| Buffers behind the gates | 6 953 | 5.7 mW |
+| Flip-flops behind the gates | 30 374 | 4.1 mW |
+| Clock gates | 315 | 0.8 mW |
+
+**The clock arrives later than it did without gates** (SDF, typical, rising edge, median in ns):
+
+| Run | Free flip-flops | Gated flip-flops | Gates' pins | Viterbi's pin | Tracker's | Symbol block's | Delay buffers |
+|---|---|---|---|---|---|---|---|
+| `mk7`, no gates | 2.37 | none | none | 2.33 | 2.09 | 2.33 | 4 |
+| `mg1` | 3.87 | 3.80 | 3.42 | 2.36 | 2.83 | 2.56 | 512 |
+| `co1` | 4.06 | 4.00 | 3.63 | 2.27 | 3.06 | 2.74 | 663 |
+
+- A free flip-flop in `co1` is behind 50 buffers, 33 of them only delay.
+- The three blocks' pins get the clock before the rest. By their Liberty views their own trees take up to 1.30 ns (Viterbi), 0.85 (tracker) and 1.15 (symbol block), so inside them it arrives at
+  about 3.6 to 3.9 ns, where the gates' and flip-flops' arrivals are too.
+- **Probable cause, not shown yet:** the clock-tree step's latency balancing (`CTS-0033`) holds the whole tree back to the blocks' inner delay and the gates' subtrees.
+- **The test:** `co2_rx_all`, `co1` with `-no_insertion_delay` in `CTS_ARGS`, is in the flow. What it may cost is timing at the blocks' pins. The most the delay buffers can give is their 19 mW;
+  a shorter tree may also help the slow corner.
+
+### 2026-12-23, later · Without the blocks' inner delay the layout does not close (`co2`); the deep trees are under a few large gates
+
+**The cause above is shown, the remedy is not one.** `-no_insertion_delay` removes all 663 delay buffers, but `co2_rx_all` was at −1.83 ns after the repair that follows global routing (tns −34.2,
+78 endpoints), where `co1` was at −0.03 (−0.2). It was stopped there. After the clock tree step alone it had looked better than `co1` (−0.82 against −1.54): **that step does not foretell the end.**
+
+**What the delay buffers did** can be read on `co2`'s worst path, `sigma_q` to `in_ready` in the data path. Before repair the launching flip-flop, behind a clock gate and six more levels of
+buffers, gets its edge at 4.61 ns, the capturing one, on the free clock, at 3.63. The delay buffers held the free clock back by that 1 ns.
+
+**Why the trees under gates are deep:** of the 316 clock nets, 269 have up to 64 pins and 28 up to 256, but 19 have 257 to 3 072 each (18 behind gates, one the free clock).
+
+**The clock tree step alone,** repeated from `co2`'s placement (`ctsx/sweep` on the build server), ns; after its setup repair. The clock's power is the tool's estimate at its default activity:
+good between rows, not to be set beside the recorded figures.
+
+| Variant | Setup before repair | After (tns) | Hold after, inputs included | Clock buffers | of them delay | Clock, mW |
+|---|---|---|---|---|---|---|
+| as `co1` | −3.79 | −1.54 (−8.7) | −2.91 | 8 662 | 663 | 71 |
+| as `co2` | −3.77 | −0.82 (−13.3) | −2.14 | 7 686 | 0 | 38 |
+| `co1`, leaf clusters to 20 pins, 100 µm | −3.70 | −1.55 (−19.5) | −2.91 | 8 898 | 638 | 82 |
+| `co1`, leaf clusters to 30 pins, 200 µm | −3.62 | −1.47 (−18.5) | −2.91 | 8 732 | 646 | 74 |
+| `co1`, gates split at 64 | −4.02 | −1.48 (−16.7) | −2.72 | 9 664 | 693 | 85 |
+| **`co2`, gates split at 64** | −3.73 | −1.04 (−12.2) | −1.21 | 8 445 | 0 | **47** |
+| `co2`, gates split at 32 | −3.93 | −1.04 (−14.7) | −1.77 | 8 476 | 0 | 50 |
+
+- `-delay_buffer_derate` at 0.5 and 0.25 leaves the same 663 delay buffers; `-buf_list` with `buf_8` added leaves the same tree.
+- **Splitting** (`clock_tree/split_gates.tcl`): before the tree is built, a gate with more than N flip-flops is cloned, one clone per group of neighbours, on the same clock and enable. At 64: 46 gates
+  split, 358 clones. The path to `in_ready` then has the 0.3 ns margin asked for; the worst endpoint is a gate's enable.
+- `co3_rx_all`, `co2` with the gates split at 64, went through the whole flow: next entry.
+
+### 2026-12-24 · With the large gates split (`co3`) the clock costs 24 to 27 mW less; one path fails, by 0.28 ns
+
+`co3_rx_all`: `co1`'s netlist and settings (source `src-is5`), with `-no_insertion_delay` and `PRE_CTS_TCL=split_gates.tcl CTS_SPLIT_GATES=64`. After routing:
+
+| | `co1` | `co3` |
+|---|---|---|
+| Setup, typical corner, ns | +0.22 | **−0.28** (30 endpoints) |
+| Hold between flip-flops, typ / fast / slow, ns | +0.31 / +0.19 / +0.46 | +0.33 / +0.21 / +0.50 |
+| Setup skew, ns | 2.01 | 0.79 |
+| IR drop on VDD, recorded 54 Mb/s activity | 0.15 % | 0.10 % |
+
+**Power, W,** measured as for `co1` (`ctsx/wp8`); all 235 938 output values checked are right.
+
+| Mode | `co1`, sum | `co3` without the three blocks | `co3`, sum | Less, mW |
+|---|---|---|---|---|
+| `rate7`, a packet at 54 Mb/s | 0.275 | 0.143 | **0.251** | 24 |
+| `rate0`, a packet at 6 Mb/s | 0.203 | 0.134 | **0.179** | 24 |
+| `noise`, both detectors searching | 0.164 | 0.109 | **0.139** | 25 |
+| `off`, the clock alone | 0.117 | 0.059 | **0.090** | 27 |
+
+These are figures of a layout that does not meet its clock: they show what the shorter tree is worth and wait for one that closes.
+
+**The path that fails** is one group: `rx_symbol_n`'s request (`cr_valid`) through `cordic_share` into `cordic_iter`'s x and y, 6.58 ns. The hardened block gives its output 1.33 ns after its clock pin,
+the wires and buffers across the chip take 0.8 ns, and then come the leading-one search and two shifts, all before one edge. The next paths have +0.34 ns or more.
+
+**The remedy is in the RTL, at no clock.** `cordic_iter` has a parameter `IN_REG`: the taking edge only stores the operands, and the normalisation moves into the next clock, which until now did the
+half turn alone. The data path sets it; the front, whose arbiter has a register of its own, and the Tiny Tapeout harness do not. Latency, the model and the vectors are unchanged.
+
+- G3: `make -C hw cordic_iter` now builds both settings, 6 196 cases each, 0 mismatches; `rx_track`, `rx_data` and `rx_data_n` (2, 4 and 8 chains) have 0 mismatches.
+- **Mutants** with `IN_REG` = 1: `zero` not written in the half turn's clock, the half turn left out, x and y written only on a half turn, the wrong operand stored: all four refused. A fifth, no `!busy` in the
+  store's enable, passed: the protocol already forbids an input while busy, so the term was removed.
+- **Tried first and dropped:** a register in `cordic_share`. It costs one clock an angle, which moves the model's schedule (`rx_data`, `rx_track` and `rx_data_n` failed at once), and at T = 6 the
+  receiver has 5 clocks a symbol to spare (`rx_symbol.md`).
+- `co4_rx_all`, `co3` with this change and nothing else (source `src-is6`; 315 gates, 31 846 flip-flops), went into the flow: next entry.
+
+### 2026-12-24, night · The shorter tree closes at 160 MHz (`co5` +0.05 ns, `co6` +0.10): hold met at three corners, 23 to 29 mW less than `co1`
+
+`co4_rx_all` and `co5_rx_all` are the same netlist and settings; `co5` has the placement's seed 2,
+and `co6` is `co4` with 160 µm between the hardened blocks in place of 80.
+
+| | `co1` | `co3` | `co4` | **`co5`** | **`co6`** |
+|---|---|---|---|---|---|
+| Setup after the clock tree step, ns | −1.54 | | −0.32 | −2.02 | +0.30 |
+| after global routing | −0.03 | | +0.10 | +0.06 | +0.04 |
+| after routing, typical corner | +0.22 | −0.28 | not routed | **+0.05** | **+0.10** |
+| Hold between flip-flops, typ / fast / slow, ns | +0.31 / +0.19 / +0.46 | +0.33 / +0.21 / +0.50 | | **+0.29 / +0.13 / +0.47** | **+0.28 / +0.13 / +0.50** |
+| Setup skew, ns | 2.01 | 0.79 | | 0.93 | 1.00 |
+| Routing and antenna violations left | 0 | 0 | 2 shorts | **0** | **0** |
+| IR drop on VDD, recorded 54 Mb/s activity | 0.15 % | 0.10 % | | 0.11 % | 0.22 % |
+
+**Power, W,** measured as for `co1` and `co3` (`ctsx/wp10`, `wp11`); all 235 938 output values checked are right in each, so both netlists after layout still equal the model.
+
+| Mode | `co1`, sum | `co5`, sum | `co6` without the three blocks | `co6`, sum | Less, `co5` / `co6`, mW |
+|---|---|---|---|---|---|
+| `rate7`, a packet at 54 Mb/s | 0.275 | 0.252 | 0.142 | **0.250** | 23 / 25 |
+| `rate0`, a packet at 6 Mb/s | 0.203 | 0.179 | 0.133 | **0.177** | 24 / 26 |
+| `noise`, both detectors searching | 0.164 | 0.140 | 0.107 | **0.138** | 24 / 27 |
+| `off`, the clock alone | 0.117 | 0.090 | 0.058 | **0.088** | 27 / 29 |
+
+- **The gate of R0-19 is met** by `co5` and by `co6`: setup at the typical corner, hold at three corners, the netlist bit-exact. `co6` is the one to go on from.
+- **What it costs is margin:** +0.05 and +0.10 ns against `co1`'s +0.22, one run each. `co5`'s worst path is inside the CORDIC, `n_im` to y, 5.96 ns; the next group has +0.27. The path that failed in `co3` is gone from the
+  worst list. At the slow corner, which no layout here meets at 160 MHz, setup is −3.58 and −3.54 ns (`co1` −3.10).
+- `co6`'s worst path is in detector A, `h_re` to `so1`, 5.96 ns; the next has +0.34 and the CORDIC +0.38.
+- `co6`'s voltage drop is twice `co5`'s, 0.22 %, and still small; where it arises was not looked at.
+
+**`co4` was stopped with two shorts left.** It stood at one short from its main routing's end and at two for some 40 passes of the antenna round, always at (5655, 3622) µm. `co5` had its last ones at (4207, 3627) and
+lost them only in its antenna round, after some 40 passes at one. Both places are top corners of `rx_symbol_n`, at the 80 µm between it and `rx_track_n`. `co1` and `co3` have the same gap and had no
+trouble there, so the gap is the suspect.
+
+**With 160 µm (`co6`) the shorts are gone:** the main routing reached 0 in 19 passes, the antenna rounds (508, then 24 nets) too, and the whole flow took under 6 hours. One run, so a strong hint and no proof.
+
+**Settings.** `rx_all.sh` has `SHORT_TREE=1` (`-no_insertion_delay`, and gates of more than `CTS_SPLIT_GATES`, 64, flip-flops cloned) and `HARD_GAP=<um>`. Both are off by default, because they are measured on gated
+netlists only. Checked with a stub in the launcher's place: without them the set-up written is the one of `co5`'s template, with them it adds the lines `co6` ran with. For the next gated layout: both, `HARD_GAP=160`.

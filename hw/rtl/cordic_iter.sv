@@ -8,7 +8,7 @@
 // vectors, hw/vectors/cordic.txt).
 //
 // Datapath, exactly the pipelined block's: the block normalisation into the edge that takes the
-// input, the half turn on the next edge, then CORDIC_ITERS edges of micro-rotations (shift i by
+// input (IN_REG = 1: into the next one, with the half turn), the half turn on the next edge, then CORDIC_ITERS edges of micro-rotations (shift i by
 // a counter, atan(i) from the package's table).
 //
 // Protocol: in_valid only while busy is low (simulation stops otherwise); out_valid for one
@@ -21,7 +21,11 @@
 
 module cordic_iter
     import rx_front_rom_pkg::*;
-(
+#(
+    // 1: the taking edge only stores the operands, and the normalisation goes with the half turn
+    // into the next one. The clocks are the same; for a requester far away on the chip.
+    parameter bit IN_REG = 1'b0
+) (
     input  wire logic                             clk,
     input  wire logic                             rst_n,     // synchronous, active low
     input  wire logic                             drop,
@@ -40,7 +44,20 @@ module cordic_iter
     localparam int LW = $clog2(IN + 1);
     localparam int IW = $clog2(N + 1);
 
-    // ---- block normalisation (combinational, into the taking edge)
+    logic signed [IN-1:0] n_re, n_im;        // the operands normalised
+    if (IN_REG) begin : g_reg
+        // Taken with the request only, so that the synthesis can stop their clock (ADR 0004).
+        always_ff @(posedge clk)
+            if (in_valid) begin
+                n_re <= in_re;
+                n_im <= in_im;
+            end
+    end else begin : g_direct
+        assign n_re = in_re;
+        assign n_im = in_im;
+    end
+
+    // ---- block normalisation (combinational, into the taking edge; IN_REG: the one after it)
     // len is the bit length of the larger magnitude. The negations |re|, |im| would put a carry
     // chain before the leading-one search, on the path that limits the whole receiver
     // (silicon_probe.md, 2026-12-22), so it is taken from the ones' complement: for a negative
@@ -50,15 +67,15 @@ module cordic_iter
     logic [LW-1:0]  len;                     // of the ones' complements
     logic           is_short;
     logic signed [IN-1:0] s1_re, s1_im, sh_re, sh_im;
-    assign oc_re = in_re ^ {IN{in_re[IN-1]}};
-    assign oc_im = in_im ^ {IN{in_im[IN-1]}};
+    assign oc_re = n_re ^ {IN{n_re[IN-1]}};
+    assign oc_im = n_im ^ {IN{n_im[IN-1]}};
     assign oc    = oc_re | oc_im;
 
     always_comb begin
         logic ones_re, ones_im;              // a negative operand's bits below b are all ones
         len      = '0;
-        ones_re  = in_re[IN-1];
-        ones_im  = in_im[IN-1];
+        ones_re  = n_re[IN-1];
+        ones_im  = n_im[IN-1];
         is_short = ones_re || ones_im;       // len 0: −1
         for (int b = 0; b < IN; b++) begin
             ones_re = ones_re && oc_re[b];
@@ -72,11 +89,11 @@ module cordic_iter
 
     always_comb begin
         if (int'(len) > T) begin
-            s1_re = in_re >>> (int'(len) - T);
-            s1_im = in_im >>> (int'(len) - T);
+            s1_re = n_re >>> (int'(len) - T);
+            s1_im = n_im >>> (int'(len) - T);
         end else begin
-            s1_re = in_re <<< (T - int'(len));
-            s1_im = in_im <<< (T - int'(len));
+            s1_re = n_re <<< (T - int'(len));
+            s1_im = n_im <<< (T - int'(len));
         end
         sh_re = is_short ? s1_re >>> 1 : s1_re;
         sh_im = is_short ? s1_im >>> 1 : s1_im;
@@ -97,6 +114,11 @@ module cordic_iter
             if (int'(i) == k) atan_i = cordic_atan(k);
     end
 
+    // what the half turn works on
+    wire signed [CW-1:0] h_x = IN_REG ? CW'(sh_re) : x;
+    wire signed [CW-1:0] h_y = IN_REG ? CW'(sh_im) : y;
+    wire n_zero = (n_re == '0) && (n_im == '0);
+
     wire y_pos = !y[CW-1] && (y != '0);
     wire signed [CW-1:0] ys = y >>> i;
     wire signed [CW-1:0] xs = x >>> i;
@@ -111,16 +133,21 @@ module cordic_iter
             out_valid <= 1'b0;
             case (state)
                 IDLE: if (in_valid) begin
-                    x     <= CW'(sh_re);       // |sh| ≤ 2^T: the low CW bits are the value
-                    y     <= CW'(sh_im);
+                    if (!IN_REG) begin
+                        x    <= CW'(sh_re);    // |sh| ≤ 2^T: the low CW bits are the value
+                        y    <= CW'(sh_im);
+                        zero <= n_zero;
+                    end
                     z     <= '0;
-                    zero  <= (in_re == '0) && (in_im == '0);
                     state <= HALF;
                 end
                 HALF: begin
-                    if (x[CW-1]) begin
-                        x <= -x;
-                        y <= -y;
+                    if (IN_REG) zero <= n_zero;
+                    if (IN_REG || h_x[CW-1]) begin
+                        x <= h_x[CW-1] ? -h_x : h_x;
+                        y <= h_x[CW-1] ? -h_y : h_y;
+                    end
+                    if (h_x[CW-1]) begin
                         z <= {1'b1, {(A-1){1'b0}}};   // 2^(A−1), the half turn
                     end
                     i     <= '0;

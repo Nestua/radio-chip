@@ -378,11 +378,14 @@ rx_top_n: vectors/rx_top_n.txt
 # The iterative CORDIC (the data path's, and the front's two behind cordic_arb), one
 # micro-rotation a clock: the CORDIC's vectors, one at a time,
 # back to back and with gaps, drops and resets in flight.
+# Both places of the normalisation (IN_REG), the same clocks and the same angles.
 cordic_iter: vectors/cordic.txt
 	rm -rf obj_dir/cordic_iter && mkdir -p obj_dir/cordic_iter
-	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/cordic_iter --top-module cordic_iter \
-		$(SRC_cordic_iter) tb/tb_cordic_iter.cpp -o sim_cordic_iter
-	./obj_dir/cordic_iter/sim_cordic_iter vectors/cordic.txt +verilator+rand+reset+2
+	set -e; for r in 0 1; do \
+		$(VERILATOR) $(VFLAGS) -GIN_REG=$$r --Mdir obj_dir/cordic_iter/r$$r --top-module cordic_iter \
+			$(SRC_cordic_iter) tb/tb_cordic_iter.cpp -o sim_cordic_iter; \
+		./obj_dir/cordic_iter/r$$r/sim_cordic_iter vectors/cordic.txt +verilator+rand+reset+2; \
+	done
 
 cordic_arb: vectors/cordic.txt
 	rm -rf obj_dir/cordic_arb && mkdir -p obj_dir/cordic_arb
