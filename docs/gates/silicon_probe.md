@@ -4909,7 +4909,20 @@ has 7 012 and takes 6 mW. The products' and the rotation's pipelines wrote every
 is missing at the block's inputs alone; `ms4` had +0.03 there), 0.813 mm² of cells (`ms4` 0.802), no routing or antenna violations. `ms5`, the same with seed 1, was stopped with one spacing violation left in the sine table
 for some 25 passes.
 
-@CO7@
+**In the whole, `co7_rx_all`** (`co6` with `ms6` in place of `ms4`, nothing else): **17 to 19 mW less in every mode.** Power as for `co6` (`ctsx/wp12`), W; all 235 938 output values checked are right.
+
+| Mode | `co1` | `co6` | `co7` | The symbol block, `co6` → `co7`, mW |
+|---|---|---|---|---|
+| `rate7`, a packet at 54 Mb/s | 0.275 | 0.250 | **0.232** | 30.5 → 13.5 |
+| `rate0`, a packet at 6 Mb/s | 0.203 | 0.177 | **0.160** | 26.0 → 10.6 |
+| `noise`, both detectors searching | 0.164 | 0.138 | **0.121** | 20.0 → 4.5 |
+| `off`, the clock alone | 0.117 | 0.088 | **0.072** | 20.0 → 4.5 |
+
+**`co7` does not meet its clock: −0.04 ns, one endpoint.** The path is `u_oct`'s `end_valid` into the symbol block's `drop`; the repair put a chain of 31 buffers into it. The next group has +0.37 ns (`co6` +0.10 at its
+worst). Hold is met at three corners, the blocks' pins included (worst +0.13, at the fast one); no routing or antenna violations, the second run with 160 µm between the blocks and again no lasting short. So the power above
+is of a layout 0.04 ns short, and the claim waits for one that closes.
+
+@CO8@
 
 **Left on the free clock elsewhere:** 1 396 of 31 846 outside the blocks, in groups of 44 and fewer; 230 of 1 303 in the tracker, 208 of them the multiplier's partial products (`mp`, `mll` to `mhh`); 318 of 7 027 in the
 Viterbi decoder, 276 of them `ma`, `mb` and `ba`.
