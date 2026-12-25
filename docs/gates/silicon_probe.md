@@ -4993,3 +4993,29 @@ taken away in each of 22 states in which a product is under way. The two control
 
 The two blocks take 7 mW less at rest (3.4 instead of 10.7); the whole gains 5 of them at rest and 1 at 54 Mb/s, for the rest of the layout, whose logic did not change, came out 2 mW heavier. That much is the spread from one placement to
 another (`co7` against `co8`: 1.7 mW), so the blocks' figures are the measure of the change, not the whole's.
+
+### 2026-12-25 · Clock gates for registers with a synchronous reset: 1 396 always clocked flip-flops outside the blocks become 638
+
+**Cause of half of them.** Of the 1 396, 727 have an enable in the RTL already and a reset that acts without it (`if (!rst_n) ... else if (en)`, Yosys `$_SDFFE_`). `clockgate` takes an enable only when it stands over the reset
+(`$_SDFFCE_`), and left them on the free clock.
+
+**The tool.** `clock_gate/reset_enable.v`, applied by `synth.sh` before `clockgate`, raises the enable by the reset also, which is the same flip-flop. Proved for all eight kinds (Yosys `equiv_induct`, original against
+replacement); with the reset's sense broken in four of them, those four are refused and the other four still pass. The first try gained nothing, 315 gates as before, with every test green: `clockgate` compares enables by wire
+name, and without `opt_clean` each bit has its own. On a 32-bit register with reset and enable: 0 gates without it, 1 with it. So the count of gates is read after a change here, not only the tests.
+
+**The RTL.** Three groups that had no enable: `dc_block`'s output (52, with the sample), `rx_hand_slice`'s word (24, a cycle after a read) and `dc_estimate`'s angle (71, with the new input `pre`, the cycle before start,
+and until done). G3: `make -C hw dc_estimate front handoff handoff_n rx_top rx_top_n lint`, 0 mismatches. Mutants: 8 refused by the gates (each enable late, early or tied off), two controls pass. A ninth lived: `start` in the
+estimate's enable changed nothing, so it was taken out.
+
+| Netlist (`synth.sh`, least 8) | Clock gates | On the free clock | Cells and SRAMs, mm² |
+|---|---|---|---|
+| before, the whole without the blocks | 315 | 1 396 of 31 846 | 12.906 |
+| `cgi/gr1`, the tool | 340 | 785 | 12.913 |
+| `cgi/gr2`, the tool and the RTL | 343 | **638** | 12.893 |
+| symbol block, `cgi/gs1`, the tool | 30 → 32 | 143 → **98** of 1 619 | 0.800 → 0.799 |
+
+`g3.sh rx_top` with `gr2`, `mt5`, `mv4` and `gs1`: 0 mismatches in 21 runs; each of the four with its clock gates held open is refused.
+
+What is left is the tags and counters that move every cycle or every sample, in groups of 21 and fewer.
+
+@CO10@
