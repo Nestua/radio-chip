@@ -199,6 +199,10 @@ module rx_channel_n
         pr_sat = s[GW] ? GMAX : s[GW-1:0];
     endfunction
     wire [GW-1:0] g_new  = pr_sat({s5_floor, s5_up});
+    // The sum behind that rounding is a module (ADR 0011): in the body the flow's repair put 40
+    // buffers in series into it (silicon_probe.md, 2026-12-25).
+    logic [GSUM_BITS-1:0] gsum_a;
+    add_alone #(.W(GSUM_BITS)) u_gsum (.a(gsum), .b(GSUM_BITS'(g_new)), .y(gsum_a));
 
     ram_1w1r #(.W(GW), .DEPTH(64)) u_g (
         .clk, .we(s5_v), .waddr(s5_k), .wdata(g_new),
@@ -525,7 +529,7 @@ module rx_channel_n
             s5_up    <= up;
             if (s4_v && s4_p1 && s4_full > largest) largest <= s4_full;
             if (s5_v) begin
-                gsum <= gsum + GSUM_BITS'(g_new);
+                gsum <= gsum_a;
                 for (int p = 0; p < 4; p++) if (int'(s5_k) == PILOT_BIN[p]) pg[p] <= g_new;
             end
 

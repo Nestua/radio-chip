@@ -5106,3 +5106,10 @@ out singly and 40 at a time. `search` compares the energies from the 142nd sampl
 **Gated netlist** (`ctsx/cgi/gd2`): 12.882 mm², 30 598 flip-flops (`gd1` 12.857 and 30 595: the RTL adds three flip-flops, the other 0.02 mm² is the synthesis's own scatter). `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
 
 @CO13@
+
+### 2026-12-25 · The channel gains' sum in a module of its own: 40 buffers in series in `co11`
+
+`co11`'s worst path after global routing (−0.21 ns) is `u_chan.gsum` → itself: 40 buffers one behind the other inside the sum of the channel's 52 gains, 21 bits behind the gain's rounding, which stood in the block's body against ADR 0011 (an add of 16 bits or more behind another carry chain). The
+same register led `co10` after placement (−2.00). It is the flow's repair again, as in detector A's `c_re` (2026-12-01).
+
+`rx_channel_n.sv`: the sum is an `add_alone`. No change of function. **G3**: `make -C hw rx_channel rx_channel_n rx_data rx_data_n lint`: 0 mismatches; a wrong lowest bit and a sum one short at the last bin are refused by `rx_channel`.
