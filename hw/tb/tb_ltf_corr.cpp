@@ -9,10 +9,11 @@
 // schedule counts on it) and match the model. Between samples the data inputs carry other
 // values. The first segment is then replayed with every 97th sample followed by the next after
 // 7, 5 and 1 clocks instead of 8: the early sample abandons the correlation in hand (no output
-// for it) and its own output is the model's. Every segment is then replayed with
-// in_en low at two samples in five (after the first output): such a sample's output comes at its time with the
-// last correlation made, and the next with in_en is the model's. in_en between samples is the opposite of the
-// sample's. Last, a reset 1 to 13 clocks after a sample with a
+// for it) and its own output is the model's. Every segment is then replayed with other samples
+// among its own that carry in_en low (one or two at a time, and 150 in a row): they stay out
+// of the window, so the outputs of the segment's samples are the model's all the same, and
+// theirs come at their time with the last correlation made. in_en between samples is the
+// opposite of the sample's. Last, a reset 1 to 13 clocks after a sample with a
 // full window must leave no output behind (run with +verilator+rand+reset+2: flip-flops
 // without a reset start at random values). Exit code 0 = gate passed.
 
@@ -155,24 +156,38 @@ struct Gate {
     void run(Segment s, int early = 0, bool gated = false) {
         std::vector<bool> en(s.z.size(), true);
         if (gated) {
+            // The segment's samples with others among them that carry in_en low: one or two before
+            // two samples in five, and 150 in a row (more than the window) before every 400th.
+            Segment m;
+            m.label = s.label + "_gated";
+            std::vector<bool> men;
             uint32_t x = 0x2545f491u;
-            std::deque<std::pair<long, long>> held;
-            for (size_t n = 0; n < s.z.size(); ++n) {
+            auto draw = [&x] {
                 x ^= x << 13;
                 x ^= x >> 17;
                 x ^= x << 5;
-                if (n < 128) {
-                    en[n] = n == 127 || x % 5 >= 2;   // the first output's sample is correlated
-                } else {
-                    en[n] = x % 5 >= 2;
+                return x;
+            };
+            for (size_t n = 0; n < s.z.size(); ++n) {
+                int junk = 0;
+                if (n >= 128) junk = n % 400 == 399 ? 150 : draw() % 5 < 2 ? 1 + static_cast<int>(draw() % 2) : 0;
+                for (int k = 0; k < junk; ++k) {
+                    m.z.emplace_back(static_cast<long>(draw() % 4096) - 2048, static_cast<long>(draw() % 4096) - 2048);
+                    m.has.push_back(true);
+                    m.want.push_back(m.want.back());
+                    men.push_back(false);
+                    ++left_out;
                 }
-                if (!s.has[n]) continue;
-                held.push_back(en[n] ? s.want.front() : held.back());
-                left_out += !en[n];
-                s.want.pop_front();
+                m.z.push_back(s.z[n]);
+                m.has.push_back(s.has[n]);
+                men.push_back(true);
+                if (s.has[n]) {
+                    m.want.push_back(s.want.front());
+                    s.want.pop_front();
+                }
             }
-            s.want = held;
-            s.label += "_gated";
+            s = m;
+            en = men;
         }
         if (early) {
             std::deque<std::pair<long, long>> kept;

@@ -21,14 +21,17 @@
 // A sample taken sooner than 8 clocks after the one before abandons that one's correlation (no
 // out_valid for it). out_valid marks the correlation of the window ending at a valid sample,
 // from the 128th sample after reset on, registered LATENCY = 14 clocks after the clock edge
-// that takes the sample. The window advances only on in_valid.
+// that takes the sample. The window advances only on in_valid with in_en.
 //
-// in_en, taken with the sample: 0 leaves its correlation out (ADR 0008: the arithmetic runs only
-// while a search is open). The window takes the sample and out_valid marks it all the same, but
-// the products and sums hold, and out_re/out_im keep the last correlation made (after one
-// abandoned or reset halfway, a part of it: a value without a meaning). The first
-// sample with in_en is right at once: the window has every sample. out_re/out_im are undefined
-// until the first correlation made after reset.
+// in_en, taken with the sample: 0 leaves the sample out altogether (ADR 0008: the block runs
+// only while a search is open). out_valid marks it all the same, but the window does not take
+// it (6 144 of its bits would shift at every sample of a receiver that waits), the products and
+// sums hold, and out_re/out_im keep the last correlation made (after one abandoned or reset
+// halfway, a part of it: a value without a meaning). So a correlation is the stream's from the
+// 128th sample in a row with in_en on; until then the window still holds older samples. The
+// search uses no earlier one: its first position is SEARCH_OFFSET samples after the event that
+// opens it, and in_en follows the event within a few. out_re/out_im are undefined until the
+// first correlation made after reset.
 
 `default_nettype none
 
@@ -38,7 +41,7 @@ module ltf_corr
     input  wire logic                        clk,
     input  wire logic                        rst_n,     // synchronous, active low
     input  wire logic                        in_valid,
-    input  wire logic                        in_en,     // with the sample: make its correlation
+    input  wire logic                        in_en,     // with the sample: take it, make its correlation
     input  wire logic signed [Z_BITS-1:0]    in_re,
     input  wire logic signed [Z_BITS-1:0]    in_im,
     output logic                             out_valid,
@@ -62,7 +65,7 @@ module ltf_corr
     logic signed [Z_BITS-1:0] win_im [N];
 
     always_ff @(posedge clk) begin
-        if (in_valid) begin
+        if (in_valid && in_en) begin
             for (int k = 0; k < N - 1; k++) begin
                 win_re[k] <= win_re[k+1];
                 win_im[k] <= win_im[k+1];

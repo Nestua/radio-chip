@@ -108,11 +108,12 @@ struct Gate {
                 const long lat = cycle - fed[k + D];
                 if (lat != kELatency) fail("energy latency", k, lat, kELatency);
                 // The correlator works only while a search is open: the energy means something
-                // when the search has been open for its W correlations and the few samples
-                // `searching` needs to reach the correlator. Every energy the search uses is
-                // one of these (it takes none of the first 150 samples).
-                bool made = k >= static_cast<size_t>(W) + 3;
-                for (size_t i = 1; made && i <= static_cast<size_t>(W) + 3; ++i) made = seg->s[k - i].searching;
+                // when the search has been open for the 128 samples of a window, the W correlations
+                // and the few samples `searching` needs to reach the correlator. Every energy
+                // the search uses is one of these (its first position is the 24th after the event).
+                const size_t open_for = 127 + static_cast<size_t>(W) + 3;
+                bool made = k >= open_for;
+                for (size_t i = 1; made && i <= open_for; ++i) made = seg->s[k - i].searching;
                 if (made) {
                     if (static_cast<long>(dut.e) != seg->s[k].e) fail("energy", k, static_cast<long>(dut.e), seg->s[k].e);
                     ++es;

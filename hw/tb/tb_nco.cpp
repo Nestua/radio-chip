@@ -6,7 +6,7 @@
 // every 5th and two after every 13th, so the gate also checks that the phase advances only on
 // valid samples. Every output must come exactly kLatency clocks after its input. Each segment
 // ends with three junk samples still in the pipeline when the next reset arrives: none may come
-// out. Exit code 0 = gate passed.
+// out. Every segment is replayed with in_en low at some samples. Exit code 0 = gate passed.
 
 #include <cstdint>
 #include <cstdio>
@@ -37,6 +37,7 @@ long sext(uint32_t v, int bits) {
 struct Sample {
     long yr, yi, step, zr, zi;
     long cycle = 0;
+    bool en = true;
 };
 
 struct Segment {
@@ -46,7 +47,8 @@ struct Segment {
 
 struct Gate {
     Vnco dut;
-    long outputs = 0, mismatches = 0, cycle = 0;
+    long outputs = 0, mismatches = 0, cycle = 0, left_out = 0;
+    long last_re = 0, last_im = 0;  // the last output with in_en
     std::deque<Sample> pending;
     const std::string* label = nullptr;
 
@@ -75,16 +77,22 @@ struct Gate {
                              label->c_str(), outputs, cycle - w.cycle, kLatency);
             ++mismatches;
         }
-        if (re != w.zr || im != w.zi) {
+        const long gr = w.en ? w.zr : last_re, gi = w.en ? w.zi : last_im;
+        last_re = gr;
+        last_im = gi;
+        if (re != gr || im != gi) {
             if (mismatches < 10)
                 std::fprintf(stderr, "%s output %ld: rtl=(%ld,%ld) golden=(%ld,%ld)\n",
-                             label->c_str(), outputs, re, im, w.zr, w.zi);
+                             label->c_str(), outputs, re, im, gr, gi);
             ++mismatches;
         }
         ++outputs;
     }
 
-    void run(const Segment& seg) {
+    // `gated`: in_en low at two samples in five and in runs of 40 (after the first): the phase goes
+    // on, such a sample's output comes at its time with the last value made, the next is the model's.
+    void run(const Segment& seg, bool gated = false) {
+        uint32_t r = 0x2545f491u;
         label = &seg.label;
         dut.rst_n = 0;
         dut.in_valid = 0;
@@ -99,9 +107,16 @@ struct Gate {
             dut.in_step = static_cast<uint32_t>(x.step) & ((1u << kPhaseBits) - 1);
             Sample d = x;
             d.cycle = cycle + 1;
+            r ^= r << 13;
+            r ^= r >> 17;
+            r ^= r << 5;
+            d.en = !gated || n == 0 || (r % 5 >= 2 && n % 200 >= 40);
+            left_out += !d.en;
+            dut.in_en = d.en;
             pending.push_back(d);
             tick();
             dut.in_valid = 0;
+            dut.in_en = !d.en;
             dut.in_step = 0x2aaaaa;  // garbage while idle: must not move the phase
             if (n % 5 == 4) tick();
             if (n % 13 == 12) {
@@ -122,6 +137,7 @@ struct Gate {
             dut.in_re = 0x0fff;
             dut.in_im = 0x1001;
             dut.in_step = 0x155555;
+            dut.in_en = 1;
             tick();
         }
         dut.in_valid = 0;
@@ -166,12 +182,13 @@ int main(int argc, char** argv) {
     for (const auto& s : segments) {
         samples += static_cast<long>(s.s.size());
         g.run(s);
+        g.run(s, true);
     }
-    std::printf("nco G3: %zu segments, %ld samples, %ld outputs, %ld mismatches\n",
-                segments.size(), samples, g.outputs, g.mismatches);
-    if (g.outputs == 0) {
+    std::printf("nco G3: %zu segments, %ld samples, %ld outputs (%ld left out by in_en), %ld mismatches\n",
+                segments.size(), samples, g.outputs, g.left_out, g.mismatches);
+    if (g.outputs == 0 || g.left_out == 0) {
         std::cerr << "no outputs compared — refusing to pass an empty gate\n";
         return 1;
     }
-    return g.mismatches == 0 && g.outputs == samples ? 0 : 1;
+    return g.mismatches == 0 && g.outputs == 2 * samples ? 0 : 1;
 }

@@ -11,7 +11,9 @@
 // Stream: one sample per in_valid, never stalls. in_step is the step in effect at this sample
 // (after the receiver's latch, if any); the phase register starts at 0 after reset and moves
 // only on in_valid. out_valid is seen 3 clock edges after the edge that takes the sample
-// (gated by tb_nco).
+// (gated by tb_nco). in_en, taken with the sample: 0 leaves its product out: the phase advances
+// and out_valid marks the sample all the same, but the registers of the four stages hold and
+// out_re/out_im keep the last product made. The next sample with in_en is right at once.
 
 `default_nettype none
 
@@ -21,6 +23,7 @@ module nco
     input  wire logic                             clk,
     input  wire logic                             rst_n,     // synchronous, active low
     input  wire logic                             in_valid,
+    input  wire logic                             in_en,     // with the sample: make its product
     input  wire logic signed [Y_BITS-1:0]         in_re,
     input  wire logic signed [Y_BITS-1:0]         in_im,
     input  wire logic signed [NCO_PHASE_BITS-1:0] in_step,
@@ -44,13 +47,14 @@ module nco
     // ---- the stages' valids. Each stage's data are taken with its valid only, so that the
     // synthesis can stop their clock between samples (ADR 0004).
     logic [3:0] v;
+    logic [2:0] w;                                // the same, of samples with in_en
 
     // ---- stage 1: sample and table address of this sample's phase
     logic signed [Y_BITS-1:0] y1_re, y1_im;
     logic [1:0]               q1;
     logic [L-3:0]             r1;
     always_ff @(posedge clk) begin
-        if (in_valid) begin
+        if (in_valid && in_en) begin
             y1_re <= in_re;
             y1_im <= in_im;
             q1    <= phase[P-1 -: 2];
@@ -65,7 +69,7 @@ module nco
     assign tc = nco_cos(int'(r1));
     assign ts = nco_sin(int'(r1));
     always_ff @(posedge clk) begin
-        if (v[0]) begin
+        if (w[0]) begin
             unique case (q1)
                 2'd0: begin c2 <= tc;  s2 <= ts;  end
                 2'd1: begin c2 <= -ts; s2 <= tc;  end
@@ -85,7 +89,7 @@ module nco
     smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_rs (.a(y2_re), .b(s2), .y(m_rs));
     smul_alone #(.AW(Y_BITS), .BW(Q)) u_m_ic (.a(y2_im), .b(c2), .y(m_ic));
     always_ff @(posedge clk) begin
-        if (v[1]) begin
+        if (w[1]) begin
             p3_re <= m_rc - m_is;
             p3_im <= m_rs + m_ic;
         end
@@ -96,7 +100,7 @@ module nco
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Z_BITS)) u_rs_re (.in(p3_re), .out(n_re));
     round_sat #(.IN_W(PW), .SHIFT(DROP), .OUT_W(Z_BITS)) u_rs_im (.in(p3_im), .out(n_im));
     always_ff @(posedge clk) begin
-        if (v[2]) begin
+        if (w[2]) begin
             out_re <= n_re;
             out_im <= n_im;
         end
@@ -105,6 +109,8 @@ module nco
     always_ff @(posedge clk) begin
         if (!rst_n) v <= '0;
         else        v <= {v[2:0], in_valid};
+        if (!rst_n) w <= '0;
+        else        w <= {w[1:0], in_valid && in_en};
     end
     assign out_valid = v[3];
 
