@@ -28,6 +28,9 @@ module rx_sym_slice
     input  wire                              p_slot,
     input  wire        [5:0]                 p_addr,
     input  wire                              p1_slot,     // the slot read one edge before
+    input  wire                              p1_v,        // the controller's tags: a word read,
+    input  wire                              pq_v,        // in pq,
+    input  wire                              p2_v,        // in p2
     input  wire signed [HS_BITS-1:0]         hs_re,
     input  wire signed [HS_BITS-1:0]         hs_im,
     input  wire                              u_we,
@@ -88,18 +91,25 @@ module rx_sym_slice
     smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ir (.a(pq_zim), .b(pq_hre), .y(p2_ir_w));
     smul_alone #(.AW(W), .BW(HS_BITS)) u_p2_ri (.a(pq_zre), .b(pq_him), .y(p2_ri_w));
 
-    // Data only: the controller's tags say which of these words mean anything.
+    // Data only: the controller's tags say which of these words mean anything, and only those
+    // are written, so that the synthesis can stop the clock of the rest (ADR 0004).
     always_ff @(posedge clk) begin
-        pq_zre <= z_re;
-        pq_zim <= z_im;
-        pq_hre <= hs_re;
-        pq_him <= hs_im;
-        p2_rr <= p2_rr_w;
-        p2_ii <= p2_ii_w;
-        p2_ir <= p2_ir_w;
-        p2_ri <= p2_ri_w;
-        prod_re <= ZH'(p2_rr) + ZH'(p2_ii);
-        prod_im <= ZH'(p2_ir) - ZH'(p2_ri);
+        if (p1_v) begin
+            pq_zre <= z_re;
+            pq_zim <= z_im;
+            pq_hre <= hs_re;
+            pq_him <= hs_im;
+        end
+        if (pq_v) begin
+            p2_rr <= p2_rr_w;
+            p2_ii <= p2_ii_w;
+            p2_ir <= p2_ir_w;
+            p2_ri <= p2_ri_w;
+        end
+        if (p2_v) begin
+            prod_re <= ZH'(p2_rr) + ZH'(p2_ii);
+            prod_im <= ZH'(p2_ir) - ZH'(p2_ri);
+        end
     end
 endmodule
 
