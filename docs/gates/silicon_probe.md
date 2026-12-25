@@ -4913,3 +4913,22 @@ for some 25 passes.
 
 **Left on the free clock elsewhere:** 1 396 of 31 846 outside the blocks, in groups of 44 and fewer; 230 of 1 303 in the tracker, 208 of them the multiplier's partial products (`mp`, `mll` to `mhh`); 318 of 7 027 in the
 Viterbi decoder, 276 of them `ma`, `mb` and `ba`.
+
+### 2026-12-25 · Hold at the hardened blocks' pins, checked at three corners for the first time (`co6`)
+
+The corner readings so far left out every path into and out of the three hardened blocks, because the flow writes their Liberty view at the typical corner only (entry of 2026-12-21, `mk7`). `hard/corner_lib.sh`
+writes it at any corner, from the block's final database and wires, as the flow's own step does. **Control:** at the typical corner its file equals the flow's, byte for byte, for `mt4`, `mv3`, `ms4` and `ms6`.
+`corner.sh` takes the views by `BLOCK_LIBS` and prints the hold at the blocks' pins.
+
+`co6`, worst hold in ns, 0 of 1 194 endpoints failing at each corner:
+
+| Paths | Endpoints | Typical | Fast | Slow |
+|---|---|---|---|---|
+| into the symbol block | 171 | +0.25 | +0.16 | +0.41 |
+| out of it | 377 | +1.35 | +0.93 | +2.04 |
+| into the tracker | 245 | +0.46 | +0.29 | +0.79 |
+| out of it | 323 | +0.49 | +0.33 | +0.79 |
+| into the Viterbi decoder | 20 | +0.47 | +0.24 | +0.89 |
+| out of it | 58 | +2.15 | +1.47 | +3.44 |
+
+Setup at the typical corner stays +0.10 ns with these paths in; at the slow corner the worst is unchanged, −3.54.
