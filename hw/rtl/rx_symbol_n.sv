@@ -235,6 +235,7 @@ module rx_symbol_n
     logic [2*W-1:0]       rd [NCH][2];
     logic signed [ZH-1:0] prod_re [NCH], prod_im [NCH];
     logic                 p1_slot;
+    logic                 p1_v, pq_v, p2_v, p3_v;
 
     for (genvar c = 0; c < NCH; c++) begin : g_slice
         // u_t goes to its leader's slot; the rotation reads only the leader it works on.
@@ -254,6 +255,7 @@ module rx_symbol_n
             .bin_we(bin_wr), .bin_slot(wsel), .bin_idx,
             .bin_re(bin_re[c]), .bin_im(bin_im[c]),
             .p_re(p_issue), .p_slot(psel), .p_addr, .p1_slot,
+            .p1_v, .pq_v, .p2_v,
             .hs_re(hs_rdata_re[c]), .hs_im(hs_rdata_im[c]),
             .u_we(p4_v && is_lead[c]), .u_sel(p4_slot), .u_addr(p4_addr),
             .u_wre(w_re), .u_wim(w_im),
@@ -269,13 +271,12 @@ module rx_symbol_n
 
     // ---- the products pipeline ----------------------------------------------------------
     // The data are the slices' (pq, p2, then prod at p3's edge); here the tags.
-    logic                 p1_v;
     logic [5:0]           p1_k, p1_addr;
-    logic                 pq_v, pq_slot;
+    logic                 pq_slot;
     logic [5:0]           pq_k, pq_addr;
-    logic                 p2_v, p2_slot;
+    logic                 p2_slot;
     logic [5:0]           p2_k, p2_addr;
-    logic                 p3_v, p3_slot;
+    logic                 p3_slot;
     logic [5:0]           p3_k, p3_addr;
     logic [5:0]           p4_k;
 
@@ -308,19 +309,25 @@ module rx_symbol_n
         end
         sum_alone #(.W(FW), .NA(NCH), .NB(0)) u_sre (.a(own_re), .b('0), .y(ts_re));
         sum_alone #(.W(FW), .NA(NCH), .NB(0)) u_sim (.a(own_im), .b('0), .y(ts_im));
-        always_ff @(posedge clk) begin
+        always_ff @(posedge clk) if (p3_v) begin
             p4_re[t] <= narrow_u(signed'(ts_re), shift_r);
             p4_im[t] <= narrow_u(signed'(ts_im), shift_r);
         end
     end
 
+    // A stage is written only when it takes a word, so that the synthesis can stop its clock
+    // (ADR 0004); the same in the rotation's pipeline below.
     always_ff @(posedge clk) begin
-        p1_k <= p_cnt;        p1_addr <= p_addr;  p1_slot <= psel;
-        pq_k <= p1_k;         pq_addr <= p1_addr; pq_slot <= p1_slot;
-        p2_k <= pq_k;         p2_addr <= pq_addr; p2_slot <= pq_slot;
-        p3_k <= p2_k;         p3_addr <= p2_addr; p3_slot <= p2_slot;
-        p4_k <= p3_k;         p4_addr <= p3_addr; p4_slot <= p3_slot;
-        p4_last <= p3_k == 6'd51;
+        if (p_issue) begin p1_k <= p_cnt; p1_addr <= p_addr;  p1_slot <= psel;    end
+        if (p1_v)    begin pq_k <= p1_k;  pq_addr <= p1_addr; pq_slot <= p1_slot; end
+        if (pq_v)    begin p2_k <= pq_k;  p2_addr <= pq_addr; p2_slot <= pq_slot; end
+        if (p2_v)    begin p3_k <= p2_k;  p3_addr <= p2_addr; p3_slot <= p2_slot; end
+        if (p3_v) begin
+            p4_k <= p3_k;
+            p4_addr <= p3_addr;
+            p4_slot <= p3_slot;
+            p4_last <= p3_k == 6'd51;
+        end
     end
 
     // ---- the rotation pipeline ----------------------------------------------------------
@@ -434,7 +441,7 @@ module rx_symbol_n
         endfunction
         assign vs_re = sat_u(signed'(nx_re));
         assign vs_im = sat_u(signed'(nx_im));
-        always_ff @(posedge clk) begin
+        always_ff @(posedge clk) if (r3_v) begin
             acc_re <= signed'(nx_re);
             acc_im <= signed'(nx_im);
         end
@@ -468,75 +475,89 @@ module rx_symbol_n
 
     always_ff @(posedge clk) begin
         // r1
-        r1_tab <= r_ph[P-1 -: L];
-        r1_j   <= r_cnt;
-        r1_pil <= r_pil;
-        r1_neg <= r_neg;
-        r1_slot <= rsel;
-        r1_t    <= r_t;
-        r1_lead <= r_lead;
-        r1_first <= r_pil || r_t == '0;
-        r1_last  <= r_pil || r_tlast;
-        // r2
-        r2_are <= r1_pil && r1_neg ? -PB'(u_re) : PB'(u_re);
-        r2_aim <= r1_pil && r1_neg ? -PB'(u_im) : PB'(u_im);
-        unique case (tab[L-1 -: 2])
-            2'd0: begin r2_cr <= tc;  r2_ci <= ts;  end
-            2'd1: begin r2_cr <= -ts; r2_ci <= tc;  end
-            2'd2: begin r2_cr <= -tc; r2_ci <= -ts; end
-            default: begin r2_cr <= ts; r2_ci <= -tc; end
-        endcase
-        r2_g   <= g_rdata;
-        r2_j   <= r1_j;
-        r2_pil <= r1_pil;
-        r2_t   <= r1_t;
-        r2_first <= r1_first;
-        r2_last  <= r1_last;
-        // r3
-        r3_rr  <= r3_rr_w;
-        r3_ii  <= r3_ii_w;
-        r3_ri  <= r3_ri_w;
-        r3_ir  <= r3_ir_w;
-        r3_thi <= r3_thi_w;
-        r3_tlo <= r3_tlo_w;
-        r3_j   <= r2_j;
-        r3_pil <= r2_pil;
-        r3_t   <= r2_t;
-        r3_first <= r2_first;
-        r3_last  <= r2_last;
-        // r4
-        r4_re  <= vs_re;
-        r4_im  <= vs_im;
-        r4_t   <= r3_t;
-        r4_thi <= thi;
-        r4_tlo <= tlo;
-        r4_j   <= r3_j;
-        r4_pil <= r3_pil;
-        // r5: the lanes in on-air order
-        for (int i = 0; i < 6; i++) r5_m[i] <= '0;
-        unique case (cur_mod)
-            2'd0: r5_m[0] <= m0_re;
-            2'd1: begin r5_m[0] <= m0_re; r5_m[1] <= m0_im; end
-            2'd2: begin
-                r5_m[0] <= m0_re; r5_m[1] <= m1_re; r5_m[2] <= m0_im; r5_m[3] <= m1_im;
-            end
-            default: begin
-                r5_m[0] <= m0_re; r5_m[1] <= m1_re; r5_m[2] <= m2_re;
-                r5_m[3] <= m0_im; r5_m[4] <= m1_im; r5_m[5] <= m2_im;
-            end
-        endcase
-        r5_j <= r4_j;
-        // r6
-        for (int i = 0; i < 6; i++) begin
-            r6_mag[i] <= r6_mag_w[i];
-            r6_neg[i] <= r5_m[i][MW-1];
+        if (r_issue) begin
+            r1_tab <= r_ph[P-1 -: L];
+            r1_j   <= r_cnt;
+            r1_pil <= r_pil;
+            r1_neg <= r_neg;
+            r1_slot <= rsel;
+            r1_t    <= r_t;
+            r1_lead <= r_lead;
+            r1_first <= r_pil || r_t == '0;
+            r1_last  <= r_pil || r_tlast;
         end
-        r6_j <= r5_j;
+        // r2
+        if (r1_v) begin
+            r2_are <= r1_pil && r1_neg ? -PB'(u_re) : PB'(u_re);
+            r2_aim <= r1_pil && r1_neg ? -PB'(u_im) : PB'(u_im);
+            unique case (tab[L-1 -: 2])
+                2'd0: begin r2_cr <= tc;  r2_ci <= ts;  end
+                2'd1: begin r2_cr <= -ts; r2_ci <= tc;  end
+                2'd2: begin r2_cr <= -tc; r2_ci <= -ts; end
+                default: begin r2_cr <= ts; r2_ci <= -tc; end
+            endcase
+            r2_g   <= g_rdata;
+            r2_j   <= r1_j;
+            r2_pil <= r1_pil;
+            r2_t   <= r1_t;
+            r2_first <= r1_first;
+            r2_last  <= r1_last;
+        end
+        // r3
+        if (r2_v) begin
+            r3_rr  <= r3_rr_w;
+            r3_ii  <= r3_ii_w;
+            r3_ri  <= r3_ri_w;
+            r3_ir  <= r3_ir_w;
+            r3_thi <= r3_thi_w;
+            r3_tlo <= r3_tlo_w;
+            r3_j   <= r2_j;
+            r3_pil <= r2_pil;
+            r3_t   <= r2_t;
+            r3_first <= r2_first;
+            r3_last  <= r2_last;
+        end
+        // r4
+        if (r3_v && r3_last) begin
+            r4_re  <= vs_re;
+            r4_im  <= vs_im;
+            r4_t   <= r3_t;
+            r4_thi <= thi;
+            r4_tlo <= tlo;
+            r4_j   <= r3_j;
+            r4_pil <= r3_pil;
+        end
+        // r5: the lanes in on-air order
+        if (r4_v && !r4_pil) begin
+            for (int i = 0; i < 6; i++) r5_m[i] <= '0;
+            unique case (cur_mod)
+                2'd0: r5_m[0] <= m0_re;
+                2'd1: begin r5_m[0] <= m0_re; r5_m[1] <= m0_im; end
+                2'd2: begin
+                    r5_m[0] <= m0_re; r5_m[1] <= m1_re; r5_m[2] <= m0_im; r5_m[3] <= m1_im;
+                end
+                default: begin
+                    r5_m[0] <= m0_re; r5_m[1] <= m1_re; r5_m[2] <= m2_re;
+                    r5_m[3] <= m0_im; r5_m[4] <= m1_im; r5_m[5] <= m2_im;
+                end
+            endcase
+            r5_j <= r4_j;
+        end
+        // r6
+        if (r5_v) begin
+            for (int i = 0; i < 6; i++) begin
+                r6_mag[i] <= r6_mag_w[i];
+                r6_neg[i] <= r5_m[i][MW-1];
+            end
+            r6_j <= r5_j;
+        end
         // r7
-        for (int i = 0; i < 6; i++) soft_v[i] <= r7_w[i];
-        soft_j    <= r6_j;
-        soft_last <= r6_j == 6'd47;
-        soft_mod  <= cur_mod;
+        if (r6_v) begin
+            for (int i = 0; i < 6; i++) soft_v[i] <= r7_w[i];
+            soft_j    <= r6_j;
+            soft_last <= r6_j == 6'd47;
+            soft_mod  <= cur_mod;
+        end
     end
 
     // ---- control --------------------------------------------------------------------------
