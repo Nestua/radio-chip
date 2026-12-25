@@ -4865,7 +4865,7 @@ half turn alone. The data path sets it; the front, whose arbiter has a register 
 | Hold between flip-flops, typ / fast / slow, ns | +0.31 / +0.19 / +0.46 | +0.33 / +0.21 / +0.50 | | **+0.29 / +0.13 / +0.47** |
 | Setup skew, ns | 2.01 | 0.79 | | 0.93 |
 | Routing and antenna violations left | 0 | 0 | 2 shorts | **0** |
-| IR drop on VDD, recorded 54 Mb/s activity | 0.15 % | 0.10 % | | @IR@ |
+| IR drop on VDD, recorded 54 Mb/s activity | 0.15 % | 0.10 % | | 0.11 % |
 
 **Power, W,** measured as for `co1` and `co3` (`ctsx/wp10`); all 235 938 output values checked are right, so the netlist after layout still equals the model.
 
