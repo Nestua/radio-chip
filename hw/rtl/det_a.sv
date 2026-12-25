@@ -16,6 +16,12 @@
 // make -C hw det (behind the DC blocker), det_y (alone, the sums at full scale, the rise over
 // its range), det_ge (the threshold over any operands); `clear` in make -C hw latch.
 //
+// What leaves the windows is not computed again: x(n−64)·conj(x(n−48)) is the product sample
+// n−48 brought in, |x(n−48)|² and |x(n−64)|² are the powers of those samples. The products and
+// the powers of the last 64 samples are kept in memories (lib/ram_1w1r.sv, ram_1w2r.sv), so
+// the samples themselves are kept for one lag only. The words sample n needs are read while
+// sample n−1 is taken, and registered with sample n's own products.
+//
 // The rise's sums: S(n) = S(n−1) + |x(n)|² − |x(n−64)|², the two terms P2 adds and P1
 // subtracts (stage 1); the reference window y(n−207) … y(n−80) is S(n−80) + S(n−144), the S
 // of earlier samples kept in a memory of 256 (lib/ram_1w2r.sv), read for sample n while it is
@@ -79,8 +85,10 @@ module det_a
     localparam int D     = DET_BITS;
     localparam int LAG   = STF_PERIOD;
     localparam int LEN   = AUTOCORR_LEN;
-    localparam int DEPTH = LEN + LAG;              // x(n−1) … x(n−64)
+    localparam int DEPTH = LEN + LAG;              // the samples the windows span: 64
+    localparam int DA    = $clog2(DEPTH);
     localparam int PR_W  = 2 * D + 1;              // one complex product component
+    localparam int E_W   = 2 * D;                  // |x|², at most 2^(2D−1)
     localparam int C_W   = 2 * D + 6;
     localparam int P_W   = 2 * D + 5;
     localparam int CMP_W = 4 * D + 12 + THETA_SHIFT;
@@ -89,7 +97,7 @@ module det_a
     localparam int RA    = 8;                      // the S memory's address bits: 256 ≥ SPAN − RISE_SHORT + 1
     localparam int WV_W  = $clog2(RISE_WAIVER);
     if (RISE_SHORT != DEPTH || RISE_LONG != 2 * RISE_SHORT || (1 << RA) <= SPAN - RISE_SHORT
-        || RHO_NUM <= 0) begin : g_rise_shape
+        || RHO_NUM <= 0 || (1 << DA) != DEPTH) begin : g_rise_shape
         $error("det_a: the rise's windows are built for 64 + 16 + 128 and a positive RHO_NUM");
     end
 
@@ -104,14 +112,14 @@ module det_a
     end
 
     // ---- history and sample counter
-    logic signed [D-1:0] h_re [0:DEPTH-1];
-    logic signed [D-1:0] h_im [0:DEPTH-1];
+    logic signed [D-1:0] h_re [0:LAG-1];           // x(n−1) … x(n−16)
+    logic signed [D-1:0] h_im [0:LAG-1];
     logic [$clog2(DEPTH+1)-1:0] n;                 // saturates at DEPTH
     always_ff @(posedge clk) begin
         if (in_valid) begin
             h_re[0] <= x_re;
             h_im[0] <= x_im;
-            for (int i = 1; i < DEPTH; i++) begin
+            for (int i = 1; i < LAG; i++) begin
                 h_re[i] <= h_re[i-1];
                 h_im[i] <= h_im[i-1];
             end
@@ -132,7 +140,7 @@ module det_a
         end
     end
 
-    // x(k) = x(n−16), x(old) = x(n−64), x(old+16) = x(n−48)
+    // x(k) = x(n−16)
     assign w_re[0] = x_re;
     assign w_im[0] = x_im;
     for (genvar i = 1; i < LAG; i++) begin : g_w
@@ -140,38 +148,26 @@ module det_a
         assign w_im[i] = h_im[i-1];
     end
 
-    logic signed [D-1:0] k_re, k_im, o_re, o_im, q_re, q_im;
+    logic signed [D-1:0] k_re, k_im;
     assign k_re = h_re[LAG-1];
     assign k_im = h_im[LAG-1];
-    assign o_re = h_re[DEPTH-1];
-    assign o_im = h_im[DEPTH-1];
-    assign q_re = h_re[DEPTH-LAG-1];
-    assign q_im = h_im[DEPTH-LAG-1];
 
     // Each product in a module of its own (lib/smul_alone.sv, ADR 0011): D x D signed, exact
     // in 2D bits, sign-extended where they are summed.
-    logic signed [2*D-1:0] m_kr_xr, m_ki_xi, m_ki_xr, m_kr_xi, m_or_qr, m_oi_qi, m_oi_qr, m_or_qi,
-                           m_kr_kr, m_ki_ki, m_xr_xr, m_xi_xi, m_or_or, m_oi_oi, m_qr_qr, m_qi_qi;
+    logic signed [2*D-1:0] m_kr_xr, m_ki_xi, m_ki_xr, m_kr_xi,
+                           m_kr_kr, m_ki_ki, m_xr_xr, m_xi_xi;
     smul_alone #(.AW(D), .BW(D)) u_m_kr_xr (.a(k_re), .b(x_re), .y(m_kr_xr));
     smul_alone #(.AW(D), .BW(D)) u_m_ki_xi (.a(k_im), .b(x_im), .y(m_ki_xi));
     smul_alone #(.AW(D), .BW(D)) u_m_ki_xr (.a(k_im), .b(x_re), .y(m_ki_xr));
     smul_alone #(.AW(D), .BW(D)) u_m_kr_xi (.a(k_re), .b(x_im), .y(m_kr_xi));
-    smul_alone #(.AW(D), .BW(D)) u_m_or_qr (.a(o_re), .b(q_re), .y(m_or_qr));
-    smul_alone #(.AW(D), .BW(D)) u_m_oi_qi (.a(o_im), .b(q_im), .y(m_oi_qi));
-    smul_alone #(.AW(D), .BW(D)) u_m_oi_qr (.a(o_im), .b(q_re), .y(m_oi_qr));
-    smul_alone #(.AW(D), .BW(D)) u_m_or_qi (.a(o_re), .b(q_im), .y(m_or_qi));
     smul_alone #(.AW(D), .BW(D)) u_m_kr_kr (.a(k_re), .b(k_re), .y(m_kr_kr));
     smul_alone #(.AW(D), .BW(D)) u_m_ki_ki (.a(k_im), .b(k_im), .y(m_ki_ki));
     smul_alone #(.AW(D), .BW(D)) u_m_xr_xr (.a(x_re), .b(x_re), .y(m_xr_xr));
     smul_alone #(.AW(D), .BW(D)) u_m_xi_xi (.a(x_im), .b(x_im), .y(m_xi_xi));
-    smul_alone #(.AW(D), .BW(D)) u_m_or_or (.a(o_re), .b(o_re), .y(m_or_or));
-    smul_alone #(.AW(D), .BW(D)) u_m_oi_oi (.a(o_im), .b(o_im), .y(m_oi_oi));
-    smul_alone #(.AW(D), .BW(D)) u_m_qr_qr (.a(q_re), .b(q_re), .y(m_qr_qr));
-    smul_alone #(.AW(D), .BW(D)) u_m_qi_qi (.a(q_im), .b(q_im), .y(m_qi_qi));
 
     // ---- stage 1: products, add/subtract/full-window flags
-    logic signed [PR_W:0]  a_re1, a_im1, s_re1, s_im1;   // x(k)·conj(x(n)), x(old)·conj(x(old+16))
-    logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(old)|², |x(old+16)|²
+    logic signed [PR_W:0]  a_re1, a_im1, s_re1, s_im1;   // x(k)·conj(x(n)), that of sample n−48
+    logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(n−64)|², |x(n−48)|²
     logic                  add1, sub1, full1, v1;
     logic                  en1, en2, en3;         // search_en with the sample (stages 1–3)
     logic [RA-1:0]         i1;                     // the sample's index
@@ -180,36 +176,44 @@ module det_a
     // the product it is the cycle's second carry chain, and as an expression here
     // x(k)·conj(x(n))'s failed in one seed of the receiver whole
     // (docs/gates/silicon_probe.md, 2026-12-04).
-    logic [PR_W:0]   a_re1_n, a_im1_n, s_re1_n, s_im1_n;
-    logic [PR_W-1:0] ak1_n, an1_n, so1_n, sq1_n;
+    logic [PR_W:0]   a_re1_n, a_im1_n;
+    logic [PR_W-1:0] ak1_n, an1_n;
     sum_alone #(.W(PR_W+1), .NA(2), .NB(0)) u_a_re1
         (.a({(PR_W+1)'(m_kr_xr), (PR_W+1)'(m_ki_xi)}), .b('0), .y(a_re1_n));
     sum_alone #(.W(PR_W+1), .NA(1), .NB(1)) u_a_im1
         (.a((PR_W+1)'(m_ki_xr)), .b((PR_W+1)'(m_kr_xi)), .y(a_im1_n));
-    sum_alone #(.W(PR_W+1), .NA(2), .NB(0)) u_s_re1
-        (.a({(PR_W+1)'(m_or_qr), (PR_W+1)'(m_oi_qi)}), .b('0), .y(s_re1_n));
-    sum_alone #(.W(PR_W+1), .NA(1), .NB(1)) u_s_im1
-        (.a((PR_W+1)'(m_oi_qr)), .b((PR_W+1)'(m_or_qi)), .y(s_im1_n));
     sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_ak1
         (.a({PR_W'(m_kr_kr), PR_W'(m_ki_ki)}), .b('0), .y(ak1_n));
     sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_an1
         (.a({PR_W'(m_xr_xr), PR_W'(m_xi_xi)}), .b('0), .y(an1_n));
-    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_so1
-        (.a({PR_W'(m_or_or), PR_W'(m_oi_oi)}), .b('0), .y(so1_n));
-    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_sq1
-        (.a({PR_W'(m_qr_qr), PR_W'(m_qi_qi)}), .b('0), .y(sq1_n));
+    // The windows' memories, by the sample's number mod 64: written in stage 1 (a product is
+    // within ±2^(2D−1), 2D + 1 bits; a power 2D), read for the next sample when one is taken.
+    // The addresses read, n+1−48 and n+1−64, are never the one written then, n−1.
+    logic [DA-1:0]     na;                         // the next sample's number
+    logic [2*PR_W-1:0] prod_o;                     // the product of sample n−48
+    logic [E_W-1:0]    e48, e64;                   // |x(n−48)|², |x(n−64)|²
+    assign na = ni[DA-1:0] + 1'b1;
+    ram_1w1r #(.W(2 * PR_W), .DEPTH(DEPTH)) u_p_mem (
+        .clk, .we(v1), .waddr(i1[DA-1:0]), .wdata({a_re1[PR_W-1:0], a_im1[PR_W-1:0]}),
+        .re(in_valid), .raddr(na - DA'(LEN)), .rdata(prod_o)
+    );
+    ram_1w2r #(.W(E_W), .DEPTH(DEPTH)) u_e_mem (
+        .clk, .we(v1), .waddr(i1[DA-1:0]), .wdata(an1[E_W-1:0]),
+        .re_a(in_valid), .raddr_a(na - DA'(LEN)), .rdata_a(e48),
+        .re_b(in_valid), .raddr_b(na),            .rdata_b(e64)
+    );
     // A sample every 8 clocks at the fewest: each stage's data are taken with its valid only,
     // so that the synthesis can stop their clock in the other seven (ADR 0004).
     always_ff @(posedge clk) begin
         if (in_valid) begin
             a_re1 <= signed'(a_re1_n);
             a_im1 <= signed'(a_im1_n);
-            s_re1 <= signed'(s_re1_n);
-            s_im1 <= signed'(s_im1_n);
+            s_re1 <= (PR_W+1)'(signed'(prod_o[2*PR_W-1:PR_W]));
+            s_im1 <= (PR_W+1)'(signed'(prod_o[PR_W-1:0]));
             ak1   <= ak1_n;
             an1   <= an1_n;
-            so1   <= so1_n;
-            sq1   <= sq1_n;
+            so1   <= PR_W'(e64);
+            sq1   <= PR_W'(e48);
             add1  <= int'(n) >= LAG;
             sub1  <= int'(n) >= DEPTH;
             full1 <= int'(n) >= DEPTH - 1;
