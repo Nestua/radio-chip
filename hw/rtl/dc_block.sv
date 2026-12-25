@@ -85,17 +85,23 @@ module dc_block
     logic signed [Y_BITS-1:0] y_re, y_im;
     round_sat #(.IN_W(MW), .SHIFT(DC_FRAC), .OUT_W(Y_BITS)) u_rs_re (.in(e_re), .out(y_re));
     round_sat #(.IN_W(MW), .SHIFT(DC_FRAC), .OUT_W(Y_BITS)) u_rs_im (.in(e_im), .out(y_im));
+    // Taken with the sample only, so that the synthesis can stop their clock between samples
+    // (ADR 0004).
     always_ff @(posedge clk) begin
-        out_re <= y_re;
-        out_im <= y_im;
+        if (in_valid) begin
+            out_re <= y_re;
+            out_im <= y_im;
+        end
         if (!rst_n) begin
             out_valid <= 1'b0;
             out_h_re  <= '0;
             out_h_im  <= '0;
         end else begin
             out_valid <= in_valid;
-            out_h_re  <= y_re;
-            out_h_im  <= y_im;
+            if (in_valid) begin
+                out_h_re <= y_re;
+                out_h_im <= y_im;
+            end
         end
     end
 endmodule

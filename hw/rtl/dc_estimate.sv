@@ -9,7 +9,8 @@
 // little in 64 samples to tell the offset from the signal).
 //
 // In: start for a cycle with the two sums (18 bits a component), which stay until done; the
-// CFO word, valid from the cycle before start at the latest and until done. Out: done for a
+// CFO word, valid from the cycle before start at the latest and until done; pre, high in the
+// cycle before start (and in others at will, the CFO word valid in them). Out: done for a
 // cycle, 17 cycles after start's, with the offset, which then stays. In cycles after start:
 //   + 1, + 2   A·Σ₂ and the four products of e·Σ₁, then S, their sum (31 bits kept)
 //   + 3, + 4   the four products of S·d*, then the numerator (41 bits; 45 are kept)
@@ -35,6 +36,7 @@ module dc_estimate
 ) (
     input  wire logic                  clk,
     input  wire logic                  rst_n,         // synchronous, active low
+    input  wire logic                  pre,
     input  wire logic                  start,
     input  wire logic signed [P-1:0]   cfo,
     input  wire logic signed [S_W-1:0] s1_re,
@@ -84,7 +86,9 @@ module dc_estimate
     assign e_ph = {cfo[P-7:0], 6'b0} + (P'(1) << (P - L - 1));
     assign e_tc = nco_cos(int'(e_ph[P-3 -: L-2]));
     assign e_ts = nco_sin(int'(e_ph[P-3 -: L-2]));
-    always_ff @(posedge clk) begin
+    // e with pre, the rest from start + 1 (d is not read before start + 2); at rest they hold, so
+    // that the synthesis can stop their clock (ADR 0004).
+    always_ff @(posedge clk) if (pre || cnt != '0) begin
         unique case (e_ph[P-1 -: 2])
             2'd0: begin e_re <= e_tc;  e_im <= e_ts;  end
             2'd1: begin e_re <= -e_ts; e_im <= e_tc;  end

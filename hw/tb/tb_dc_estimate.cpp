@@ -5,7 +5,7 @@
 // usage: sim_dc_estimate <vectors.txt>
 //
 // Per vector: the CFO word a cycle or more before start (the module's contract), the sums
-// with start; 0 to 3 idle cycles between vectors, the inputs then garbage. Every 7th vector
+// with start; pre in the cycle before start only; 0 to 3 idle cycles between vectors, the inputs then garbage. Every 7th vector
 // is first started with other sums and abandoned by a new start 1 to 16 cycles later: the
 // abandoned estimate gives no done, the new one its own. Registers start from random values.
 // Exit code 0 = passed.
@@ -72,7 +72,10 @@ struct Gate {
 
     void run(const Vec& v, size_t k) {
         dut.cfo = static_cast<uint32_t>(v.cfo) & ((1u << kPBits) - 1);
-        idle(1 + static_cast<int>(k % 4));
+        idle(static_cast<int>(k % 4));
+        dut.pre = 1;                    // in the last cycle before start and in no other
+        idle(1);
+        dut.pre = 0;
         if (k % 7 == 3) {
             // An estimate started on other sums and abandoned.
             sums(v, 0x1234 + static_cast<long long>(k));
@@ -133,6 +136,7 @@ int main(int argc, char** argv) {
     Gate g;
     g.dut.rst_n = 0;
     g.dut.start = 0;
+    g.dut.pre = 0;
     g.cycle();
     g.cycle();
     g.dut.rst_n = 1;
