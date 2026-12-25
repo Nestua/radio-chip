@@ -4959,3 +4959,26 @@ Setup at the typical corner stays +0.10 ns with these paths in; at the slow corn
 
 **`co5` is thinner than its entry says:** at the fast corner its worst hold is +0.01 ns, from the FFT's `out_im` into the symbol block, not the +0.13 read without the blocks' pins. It still meets hold. `co6` has +0.13 with
 or without them. So a whole's hold is read with `BLOCK_LIBS` from here on.
+
+### 2026-12-25 · The same in the tracker's multiplier and the decoder's best-state search: 548 always clocked flip-flops become 68
+
+What the entry on the symbol block left. Two enables, no output moves:
+
+- `viterbi.sv`: the search's first stage (`ma`, `ba`) is written only behind a step whose decision is due (`acs_tag`), its second (`mb`, `bb`) only behind the first (`va`). At rest, and while a block's first 95 steps fill
+  the window, both stand still.
+- `rx_track_n.sv`: the multiplier's four partial products and their sum are written only inside a step (`st != IDLE`); every product is issued and read there.
+
+**G3** (commit 6af6393): `make -C hw rx_track_n viterbi rx_data_n lint`: 0 mismatches. **Mutants:** 26 of 26 refused by the block's own gate: the decoder's two enables each taken a stage early and a stage late, and the tracker's
+taken away in each of 22 states in which a product is under way. The two controls (the same condition written otherwise) pass.
+
+**Synthesis with clock gates** (`clock_gate/synth.sh`, 8 and more flip-flops a gate, `src-is8`), flip-flops on the free clock: tracker 230 → **22** of 1 303, decoder 318 → **46** of 7 035. The blocks' own gates on these netlists
+(`g3.sh rx_track`, `g3.sh viterbi`): 0 mismatches, and each netlist with its clock gates held open is refused.
+
+**Hardened again**, set up as `mt4` and `mv3`, no routing violations, ns:
+
+| Run | Block | Setup, typical (before) | Hold between flip-flops, typical / fast / slow |
+|---|---|---|---|
+| `mt5` | tracker | +0.02 (+0.15) | +0.28 / +0.19 / +0.44 |
+| `mv4` | decoder | +0.18 (+0.13) | +0.25 / +0.14 / +0.41 |
+
+@CO9@
