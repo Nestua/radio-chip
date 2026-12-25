@@ -4919,7 +4919,7 @@ for some 25 passes.
 | `off`, the clock alone | 0.117 | 0.088 | **0.072** | 20.0 → 4.5 |
 
 **`co7` does not meet its clock: −0.04 ns, one endpoint.** The path is `u_oct`'s `end_valid` into the symbol block's `drop`; the repair put a chain of 31 buffers into it. The next group has +0.37 ns (`co6` +0.10 at its
-worst). Hold is met at three corners, the blocks' pins included (worst +0.13, at the fast one); no routing or antenna violations, the second run with 160 µm between the blocks and again no lasting short. So the power above
+worst). Hold is met at three corners, the blocks' pins included (worst +0.13, at the fast one); no routing or antenna violations, the second run with 160 µm between the blocks and again no lasting short. IR drop on VDD at 54 Mb/s: 0.14 %. So the power above
 is of a layout 0.04 ns short, and the claim waits for one that closes.
 
 @CO8@
