@@ -78,8 +78,8 @@ than once to runs that were larger, slower or later-read than the question neede
   (2026-12-08).
 - The clock tree of a netlist with clock gates and hardened blocks: `rx_all.sh` takes `SHORT_TREE=1`, no
   delay buffers for the blocks' inner delay and the gates of more than 64 flip-flops
-  cloned: 23 to 27 mW less on the whole for 0.17 ns of slack, one seed each; `HARD_GAP`
-  (um) is the space between the blocks (`docs/gates/silicon_probe.md`, 2026-12-24).
+  cloned: 23 to 29 mW less on the whole for 0.12 to 0.17 ns of slack; `HARD_GAP` (um) is
+  the space between the blocks, 160 where 80 left shorts (`docs/gates/silicon_probe.md`, 2026-12-24).
 - The repair's setup margin: `rx_all.sh` takes `SETUP_SLACK_MARGIN` (ns), 0.3 unless
   given, empty for the flow's zero. The flow's last setup repair works against the
   estimate after global routing, and the final report has differed from it by 0.3 ns
