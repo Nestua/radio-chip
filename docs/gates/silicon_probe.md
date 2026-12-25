@@ -4922,7 +4922,18 @@ for some 25 passes.
 worst). Hold is met at three corners, the blocks' pins included (worst +0.13, at the fast one); no routing or antenna violations, the second run with 160 µm between the blocks and again no lasting short. IR drop on VDD at 54 Mb/s: 0.14 %. So the power above
 is of a layout 0.04 ns short, and the claim waits for one that closes.
 
-@CO8@
+**`co8_rx_all` closes: +0.31 ns, the most any whole has had** (`co7` with the placement's seed 2, nothing else; `co6` +0.10). No setup or hold violation in the flow's report, no routing or antenna violation (0 in 17 passes, after three
+passes in a row at 83). Hold, ns, worst with the blocks' pins: typical +0.16, fast +0.11, slow +0.28; 0 of 5 000 paths between flip-flops and 0 of 1 194 at the blocks' pins fail at each corner. Setup at the slow corner −2.97.
+IR drop on VDD at 54 Mb/s . All 235 938 output values checked are right. Power (`ctsx/wp13`), W:
+
+| Mode | `co6` | `co7` | `co8` | `co8` against `co6`, mW |
+|---|---|---|---|---|
+| `rate7` | 0.250 | 0.232 | **0.233** | −17 |
+| `rate0` | 0.177 | 0.160 | **0.162** | −15 |
+| `noise` | 0.138 | 0.121 | **0.123** | −15 |
+| `off` | 0.088 | 0.072 | **0.073** | −15 |
+
+So the claim is **15 to 17 mW less**, on a layout that meets its clock; `co7`'s 17 to 19 included 2 mW of a lighter placement.
 
 **Left on the free clock elsewhere:** 1 396 of 31 846 outside the blocks, in groups of 44 and fewer; 230 of 1 303 in the tracker, 208 of them the multiplier's partial products (`mp`, `mll` to `mhh`); 318 of 7 027 in the
 Viterbi decoder, 276 of them `ma`, `mb` and `ba`.
