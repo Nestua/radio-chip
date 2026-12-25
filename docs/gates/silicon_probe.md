@@ -5018,4 +5018,15 @@ estimate's enable changed nothing, so it was taken out.
 
 What is left is the tags and counters that move every cycle or every sample, in groups of 21 and fewer.
 
-@CO10@
+**In the whole, `co10_rx_all`** (`gr2` with `mt5`, `mv4` and `ms8`, the symbol block hardened again from `gs1`, +0.15 ns alone; the seed and settings of `co9`): **closes with +0.07 ns** at the typical corner; no setup, hold, routing or antenna violations; hold with the
+blocks' pins, worst, +0.19 typical, +0.12 fast, +0.28 slow; setup at the slow corner −3.16. IR drop on VDD at 54 Mb/s: 0.09 %. All 235 938 output values checked are right. Power (`ctsx/wp15`), mW:
+
+| Mode | Symbol block | Outside the blocks | The whole, `co9` → `co10` |
+|---|---|---|---|
+| `rate7` | 13.5 → 12.7 | 144.2 → 125.4 | 231.9 → **212.2** |
+| `rate0` | 10.6 → 9.7 | 134.7 → 116.0 | 157.5 → **137.9** |
+| `noise` | 4.5 → 3.6 | 109.4 → 91.0 | 117.4 → **98.1** |
+| `off` | 4.5 → 3.6 | 59.8 → 42.8 | 67.8 → **49.9** |
+
+**18 to 20 mW less in every mode**, ten times the scatter between two placements (1.7 mW). 758 flip-flops left the free clock outside the blocks, so 22 µW each: their own clock pins and the root tree's buffers over them (2 103 sinks on the root net in `co9`, 1 378 in `co10`). The margin fell
+from +0.34 to +0.07 ns; the lead is within what placements differ by (`co7` −0.04, `co8` +0.31), and was not looked into further than that.
