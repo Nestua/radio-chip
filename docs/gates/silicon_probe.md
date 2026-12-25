@@ -4932,3 +4932,6 @@ writes it at any corner, from the block's final database and wires, as the flow'
 | out of it | 58 | +2.15 | +1.47 | +3.44 |
 
 Setup at the typical corner stays +0.10 ns with these paths in; at the slow corner the worst is unchanged, −3.54.
+
+**`co5` is thinner than its entry says:** at the fast corner its worst hold is +0.01 ns, from the FFT's `out_im` into the symbol block, not the +0.13 read without the blocks' pins. It still meets hold. `co6` has +0.13 with
+or without them. So a whole's hold is read with `BLOCK_LIBS` from here on.
