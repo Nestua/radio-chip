@@ -4959,3 +4959,37 @@ Setup at the typical corner stays +0.10 ns with these paths in; at the slow corn
 
 **`co5` is thinner than its entry says:** at the fast corner its worst hold is +0.01 ns, from the FFT's `out_im` into the symbol block, not the +0.13 read without the blocks' pins. It still meets hold. `co6` has +0.13 with
 or without them. So a whole's hold is read with `BLOCK_LIBS` from here on.
+
+### 2026-12-25 · The same in the tracker's multiplier and the decoder's best-state search: 548 always clocked flip-flops become 68
+
+What the entry on the symbol block left. Two enables, no output moves:
+
+- `viterbi.sv`: the search's first stage (`ma`, `ba`) is written only behind a step whose decision is due (`acs_tag`), its second (`mb`, `bb`) only behind the first (`va`). At rest, and while a block's first 95 steps fill
+  the window, both stand still.
+- `rx_track_n.sv`: the multiplier's four partial products and their sum are written only inside a step (`st != IDLE`); every product is issued and read there.
+
+**G3**: `make -C hw rx_track_n viterbi rx_data_n lint`: 0 mismatches. **Mutants:** 26 of 26 refused by the block's own gate: the decoder's two enables each taken a stage early and a stage late, and the tracker's
+taken away in each of 22 states in which a product is under way. The two controls (the same condition written otherwise) pass.
+
+**Synthesis with clock gates** (`clock_gate/synth.sh`, 8 and more flip-flops a gate, `src-is8`), flip-flops on the free clock: tracker 230 → **22** of 1 303, decoder 318 → **46** of 7 035. The blocks' own gates on these netlists
+(`g3.sh rx_track`, `g3.sh viterbi`): 0 mismatches, and each netlist with its clock gates held open is refused.
+
+**Hardened again**, set up as `mt4` and `mv3`, no routing violations, ns:
+
+| Run | Block | Setup, typical (before) | Hold between flip-flops, typical / fast / slow |
+|---|---|---|---|
+| `mt5` | tracker | +0.02 (+0.15) | +0.28 / +0.19 / +0.44 |
+| `mv4` | decoder | +0.18 (+0.13) | +0.25 / +0.14 / +0.41 |
+
+**In the whole, `co9_rx_all`** (`co8` with `mt5` and `mv4` in place of `mt4` and `mv3`, the same seed): **closes with +0.34 ns** at the typical corner; no setup, hold, routing or antenna violations; hold with the blocks' pins, worst,
++0.28 typical, +0.15 fast, +0.45 slow; setup at the slow corner −3.12. IR drop on VDD at 54 Mb/s: 0.19 %. All 235 938 output values checked are right. Power (`ctsx/wp14`), mW:
+
+| Mode | Tracker | Decoder | Symbol block | The rest | The whole, `co8` → `co9` |
+|---|---|---|---|---|---|
+| `rate7` | 5.4 → 2.7 | 72.4 → 71.3 | 13.5 | 141.8 → 144.2 | 233.3 → **231.9** |
+| `rate0` | 5.2 → 2.6 | 13.6 → 9.6 | 10.6 | 132.6 → 134.7 | 162.1 → **157.5** |
+| `noise` | 4.7 → 1.6 | 6.0 → 1.8 | 4.5 | 107.3 → 109.4 | 122.5 → **117.4** |
+| `off` | 4.7 → 1.6 | 6.0 → 1.8 | 4.5 | 58.0 → 59.8 | 73.2 → **67.8** |
+
+The two blocks take 7 mW less at rest (3.4 instead of 10.7); the whole gains 5 of them at rest and 1 at 54 Mb/s, for the rest of the layout, whose logic did not change, came out 2 mW heavier. That much is the spread from one placement to
+another (`co7` against `co8`: 1.7 mW), so the blocks' figures are the measure of the change, not the whole's.

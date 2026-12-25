@@ -160,8 +160,10 @@ module viterbi (
     logic         bb [4];
     logic         va, vb;
 
+    // Each stage is written only for a decision on its way: at rest, and while a block's first
+    // 95 steps fill the window, the registers hold and their clock can stand still.
     always_ff @(posedge clk) begin
-        for (int k = 0; k < 16; k++) begin
+        if (acs_tag) for (int k = 0; k < 16; k++) begin
             logic [M-1:0] lm, rm;
             logic         lb, rb;
             lm = right_wins(metric[4*k], metric[4*k+1]) ? metric[4*k+1] : metric[4*k];
@@ -171,7 +173,7 @@ module viterbi (
             ma[k] <= right_wins(lm, rm) ? rm : lm;
             ba[k] <= right_wins(lm, rm) ? rb : lb;
         end
-        for (int k = 0; k < 4; k++) begin
+        if (va) for (int k = 0; k < 4; k++) begin
             logic [M-1:0] lm, rm;
             logic         lb, rb;
             lm = right_wins(ma[4*k], ma[4*k+1]) ? ma[4*k+1] : ma[4*k];

@@ -182,13 +182,6 @@ module rx_track_n
     smul_alone #(.AW(MA - MAL), .BW(MBL + 1))  u_mhl (.a(ah), .b(bl), .y(mhl_w));
     smul_alone #(.AW(MAL + 1),  .BW(MB - MBL)) u_mlh (.a(al), .b(bh), .y(mlh_w));
     smul_alone #(.AW(MAL + 1),  .BW(MBL + 1))  u_mll (.a(al), .b(bl), .y(mll_w));
-    always_ff @(posedge clk) begin
-        mhh <= MP'(mhh_w);
-        mhl <= MP'(mhl_w);
-        mlh <= MP'(mlh_w);
-        mll <= MP'(mll_w);
-        mp  <= (mhh <<< (MAL + MBL)) + (mhl <<< MAL) + (mlh <<< MBL) + mll;
-    end
 
     // ---- packet state --------------------------------------------------------------------
     logic signed [RB0-1:0]  rate0;
@@ -293,6 +286,18 @@ module rx_track_n
     st_t st;
 
     wire quiet = st == IDLE && !pq_full;
+
+    // Every product is issued and read inside a step (a state other than IDLE), so between
+    // steps the registers hold and their clock can stand still.
+    always_ff @(posedge clk) begin
+        if (st != IDLE) begin
+            mhh <= MP'(mhh_w);
+            mhl <= MP'(mhl_w);
+            mlh <= MP'(mlh_w);
+            mll <= MP'(mll_w);
+            mp  <= (mhh <<< (MAL + MBL)) + (mhl <<< MAL) + (mlh <<< MBL) + mll;
+        end
+    end
     // The symbol block starts a symbol's products only while no set is held here, so that its
     // beats overwrite nothing this step still reads (at T ≥ 5 SIGNAL's step could still be
     // reading when the first data symbol's beats came 48 clocks on; 2026-12-16).
