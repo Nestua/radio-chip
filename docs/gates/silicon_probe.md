@@ -4919,12 +4919,12 @@ for some 25 passes.
 | `off`, the clock alone | 0.117 | 0.088 | **0.072** | 20.0 → 4.5 |
 
 **`co7` does not meet its clock: −0.04 ns, one endpoint.** The path is `u_oct`'s `end_valid` into the symbol block's `drop`; the repair put a chain of 31 buffers into it. The next group has +0.37 ns (`co6` +0.10 at its
-worst). Hold is met at three corners, the blocks' pins included (worst +0.13, at the fast one); no routing or antenna violations, the second run with 160 µm between the blocks and again no lasting short. IR drop on VDD at 54 Mb/s: 0.14 %. So the power above
+worst). Hold is met at three corners, the blocks' pins included (worst +0.13, at the fast one); no routing violations, the second run with 160 µm between the blocks and again no lasting short; one net with an antenna violation is left. IR drop on VDD at 54 Mb/s: 0.14 %. So the power above
 is of a layout 0.04 ns short, and the claim waits for one that closes.
 
-**`co8_rx_all` closes: +0.31 ns, the most any whole has had** (`co7` with the placement's seed 2, nothing else; `co6` +0.10). No setup or hold violation in the flow's report, no routing or antenna violation (0 in 17 passes, after three
-passes in a row at 83). Hold, ns, worst with the blocks' pins: typical +0.16, fast +0.11, slow +0.28; 0 of 5 000 paths between flip-flops and 0 of 1 194 at the blocks' pins fail at each corner. Setup at the slow corner −2.97.
-IR drop on VDD at 54 Mb/s . All 235 938 output values checked are right. Power (`ctsx/wp13`), W:
+**`co8_rx_all` closes: +0.31 ns, the most of the wholes with clock gates and hardened blocks** (`co7` with the placement's seed 2, nothing else; `co6` +0.10, `co1` +0.22; the ungated `fd8` had +0.40). No setup or hold violation in the flow's report, no routing or antenna violation at the end (the first time at 0 after 17 passes,
+three of them in a row at 83). Hold, ns, worst with the blocks' pins: typical +0.16, fast +0.11, slow +0.28; 0 of 5 000 paths between flip-flops and 0 of 1 194 at the blocks' pins fail at each corner. Setup at the slow corner −2.97.
+IR drop on VDD at 54 Mb/s: 0.35 %. All 235 938 output values checked are right. Power (`ctsx/wp13`), W:
 
 | Mode | `co6` | `co7` | `co8` | `co8` against `co6`, mW |
 |---|---|---|---|---|

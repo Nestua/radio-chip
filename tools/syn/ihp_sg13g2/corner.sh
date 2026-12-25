@@ -5,10 +5,10 @@
 # flow extracted with its single RC set: only the cells change corner, not the wires. Prints
 # the worst paths between flip-flops (twelve), from an input, to an output, the worst hold
 # path, the worst hold path between flip-flops (an input's delay is the constraint's and does not
-# slow down with the clock tree), then "@@ tns .. wns .. hold_wns ..". Minutes, two cores. As run for
+# slow down with the clock tree), then "@@ tns .. wns .. hold_wns ..". Minutes, two cores.
 # BLOCK_LIBS="<directory> ..." adds the hardened blocks' views at the corner (hard/corner_lib.sh), without
 # which every path at their pins is left out, and prints the hold there (BLOCKS: their instances).
-# docs/gates/silicon_probe.md, 2026-12-14 and 25. typ reproduces the flow's final report (ec1).
+# As run for docs/gates/silicon_probe.md, 2026-12-14 and 25. typ reproduces the flow's final report (ec1).
 [ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: corner.sh <run> <typ|slow|fast> [top]" >&2; exit 1; }
 r=$1; c=$2; k=/data/radio-chip/asic-${r}_${3:-rx_all}-keep; m=/data/radio-chip/asic-HL1/macros
 [ -f "$k/results/6_final.odb" ] || { echo "no keep copy with a final database: $k" >&2; exit 1; }
