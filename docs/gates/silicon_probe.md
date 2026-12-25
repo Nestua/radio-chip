@@ -4905,7 +4905,11 @@ has 7 012 and takes 6 mW. The products' and the rotation's pipelines wrote every
 - **G3 of the gated netlists,** the whole receiver (`g3.sh rx_top` with `co4`'s netlist, this block's, the tracker's and the Viterbi decoder's): 0 mismatches in 21 runs. With one netlist's gates held open at a time
   each of the four is refused.
 
-@MS5@
+**`ms6_rx_symbol_n`,** the block hardened as `ms4` was, with the placement's seed 2: setup +0.12 ns at the typical corner, hold between flip-flops met at three corners (at the slow one 0.06 ns
+is missing at the block's inputs alone; `ms4` had +0.03 there), 0.813 mm² of cells (`ms4` 0.802), no routing or antenna violations. `ms5`, the same with seed 1, was stopped with one spacing violation left in the sine table
+for some 25 passes.
+
+@CO7@
 
 **Left on the free clock elsewhere:** 1 396 of 31 846 outside the blocks, in groups of 44 and fewer; 230 of 1 303 in the tracker, 208 of them the multiplier's partial products (`mp`, `mll` to `mhh`); 318 of 7 027 in the
 Viterbi decoder, 276 of them `ma`, `mb` and `ba`.
