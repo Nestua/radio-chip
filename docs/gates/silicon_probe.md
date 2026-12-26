@@ -5030,3 +5030,33 @@ blocks' pins, worst, +0.19 typical, +0.12 fast, +0.28 slow; setup at the slow co
 
 **18 to 20 mW less in every mode**, ten times the scatter between two placements (1.7 mW). 758 flip-flops left the free clock outside the blocks, so 22 µW each: their own clock pins and the root tree's buffers over them (2 103 sinks on the root net in `co9`, 1 378 in `co10`). The margin fell
 from +0.34 to +0.07 ns; the lead is within what placements differ by (`co7` −0.04, `co8` +0.31), and was not looked into further than that.
+
+### 2026-12-26 · The clock tree from buffers of half the size (`co11`): 6 to 12 mW less
+
+**Cause.** The flow builds the tree from one buffer, `sg13g2_buf_16`. In `co9` these buffers took 47 of the 105 mW outside the hardened blocks in a noise search.
+
+**Tried first on `co10`'s placement** (clock tree step only, default activity; the report's clock group and the worst slacks before the repair, `ctsx/ctt*`):
+
+| Buffers | Clock, mW | Setup, ns | Hold, ns |
+|---|---|---|---|
+| `buf_16` (the flow's) | 40.6 | −2.87 | −0.94 |
+| **`buf_8`, the root too** | **31.6** | −2.99 | −1.05 |
+| `buf_4`, the root `buf_8` | 29.4 | −3.03 | −1.64 |
+| `buf_4` | 26.5 | −3.07 | −1.76 |
+
+A list of 8 and 16 changed nothing; larger sink clusters (43.0 and 49.5 mW) and gates split at 128 flip-flops instead of 64 (44.7 mW) took more. `buf_4` saves 2 to 5 mW more, but its hold is 0.6 to 0.7 ns worse, to be repaired with delay cells, so `buf_8` went to a layout.
+
+**In the whole, `co11_rx_all`:** the netlist, blocks, seed, constraint and settings of `co10` with `-buf_list sg13g2_buf_8 -root_buf sg13g2_buf_8` and nothing else. It **closes with +0.19 ns** at the typical corner (`co10` +0.07); no setup, hold, routing or
+antenna violations. Hold with the blocks' pins, worst: +0.23 typical, +0.14 fast, +0.38 slow. Setup at the slow corner −3.42 (`co10` −3.16). IR drop on VDD at 54 Mb/s 0.21 % (0.09 %). All 235 938 output values checked are right. Clock buffers: 8 812 on 0.208 mm² instead of
+8 566 on 0.387 mm²; the design's area 13.113 mm² instead of 13.294.
+
+| Mode | Outside the blocks, mW | The whole, `co10` → `co11`, mW |
+|---|---|---|
+| `rate7` | 125.4 → 113.1 | 212.2 → **199.9** |
+| `rate0` | 116.0 → 104.3 | 137.9 → **126.2** |
+| `noise` | 91.0 → 81.6 | 98.1 → **88.7** |
+| `off` | 42.8 → 37.2 | 49.9 → **44.3** |
+
+One layout against one; two placements of the same netlist differ by 1.7 mW. The hardened blocks still have their own trees from `buf_16`.
+
+**Setting.** `SHORT_TREE=1` in `rx_all.sh` now builds the tree from `CTS_BUF`, `sg13g2_buf_8` unless given; `CTS_BUF=""` gives the set-up of `co5` to `co10`. Checked by running the script's own lines for both: the options are those in the two layouts' `config.mk`.
