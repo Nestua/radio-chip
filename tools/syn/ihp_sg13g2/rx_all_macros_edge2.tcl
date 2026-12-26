@@ -56,11 +56,22 @@ row [expr {$y1 - $e}] 1 R0 [list \
   [list $w512 $w512 $w512 $w32 $w32] [list $h512 $h512 $h512 $h $h] $x0 $x1 $g
 # Detector A's store of sums (R0-08c, #157: ram_1w2r of 256, two 512-word macros) has no
 # room in either row (the top one is 3.6 mm of the core's 4.8, the bottom one 4.3): the two
-# stand on the left edge, centred one above the other, pins towards the core (R90 turns the
-# pins from the bottom side to the right).
-set hc [expr {($y0 + $y1 - 2 * $w512 - $g) / 2.0}]
-# (Not there when the store is flip-flops: rx_all.sh's RAM_MID_FLOPS=1.)
-if {[$block findInst u_front.u_det.u_s_mem.u_a.g_macro512.u_m] ne "NULL"} {
-  pm {u_front.u_det.u_s_mem.u_a.g_macro512.u_m} [expr {$x0 + $e}] $hc R90
-  pm {u_front.u_det.u_s_mem.u_b.g_macro512.u_m} [expr {$x0 + $e}] [expr {$hc + $w512 + $g}] R90
+# stand on the left edge, pins towards the core (R90 turns the pins from the bottom side to
+# the right), and with them, above and below, its windows' memories (R0-19: the products,
+# 64 x 54, and the powers, 64 x 26 twice). The column is centred.
+set col {}
+foreach {n w} [list \
+  {u_front.u_det.u_p_mem.g_macros.g32\[0\].u_m} $w32 {u_front.u_det.u_p_mem.g_macros.g22\[0\].u_m} $w22 \
+  {u_front.u_det.u_s_mem.u_a.g_macro512.u_m} $w512 {u_front.u_det.u_s_mem.u_b.g_macro512.u_m} $w512 \
+  {u_front.u_det.u_e_mem.u_a.g_macros.g32\[0\].u_m} $w32 {u_front.u_det.u_e_mem.u_b.g_macros.g32\[0\].u_m} $w32] {
+  # (Not there when the store is flip-flops: rx_all.sh's RAM_MID_FLOPS=1.)
+  if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
+  lappend col $n $w
+}
+set hc [expr {-$g}]
+foreach {n w} $col { set hc [expr {$hc + $w + $g}] }
+set yc [expr {($y0 + $y1 - $hc) / 2.0}]
+foreach {n w} $col {
+  pm $n [expr {$x0 + $e}] $yc R90
+  set yc [expr {$yc + $w + $g}]
 }

@@ -5060,3 +5060,31 @@ antenna violations. Hold with the blocks' pins, worst: +0.23 typical, +0.14 fast
 One layout against one; two placements of the same netlist differ by 1.7 mW. The hardened blocks still have their own trees from `buf_16`.
 
 **Setting.** `SHORT_TREE=1` in `rx_all.sh` now builds the tree from `CTS_BUF`, `sg13g2_buf_8` unless given; `CTS_BUF=""` gives the set-up of `co5` to `co10`. Checked by running the script's own lines for both: the options are those in the two layouts' `config.mk`.
+
+### 2026-12-25 · Detector A computed again what leaves its windows: 10 of its 16 multipliers and 48 of its 64 samples replaced by three small memories
+
+**Found** by the power of each cell of `co9` in a noise search (`ctsx/hot.sh`): of the 105 mW outside the hardened blocks 47 are the clock's buffers, and detector A follows with 17. It kept 64 samples in a shift register (1 664 flip-flops, 2.6 mW) and made, for every sample, the
+products that enter its sums and those that leave them. But what leaves is what came in 48 or 64 samples before: x(n−64)·conj(x(n−48)) is the product sample n−48 brought, |x(n−48)|² and |x(n−64)|² the powers of those samples.
+
+**The RTL** (`det_a.sv`). The products (2 × 27 bits) and the powers (26 bits, read at two places) of the last 64 samples go to `ram_1w1r` and `ram_1w2r` of 64 words; the shift register keeps one lag, 16 samples, for the product that enters and for detector B. The words sample n needs are
+read while sample n−1 is taken and registered beside sample n's own products, so interface, latency and rate (a sample a clock) are as before, and no memory's output is in a long path. The four macros stand on the left edge beside the detector's store of sums (`rx_all_macros_edge2.tcl`).
+
+**G3**: `make -C hw det det_y det_ge det_b front latch rx_top lint`: 0 mismatches, vectors and testbenches unchanged. Mutants: each delay off by one, the two powers swapped, one taken for the other, real and imaginary part swapped, either sign lost, the wrong power written, the
+read a clock late: 11 of 11 refused by `det` and `det_y`; the control (a comment) passes.
+
+**Gated netlist** (`ctsx/cgi/gd1`, on top of the clock gates of the entry before): 12.857 mm² against `gr2`'s 12.893, 30 595 flip-flops against 31 847; four more macros (0.20 mm²) and 0.24 mm² less of cells. `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**In the whole, `co12_rx_all`** (`gd1`, the blocks, seed and settings of `co11`): **closes with +0.08 ns** at the typical corner (`co11` +0.19); no setup, hold or routing violations. Hold with the blocks' pins, worst: +0.20 typical, +0.12 fast, +0.39 slow; setup at the slow corner −3.36.
+IR drop on VDD at 54 Mb/s 0.18 %. All 235 938 output values checked are right. Design area 13.053 mm² against 13.113.
+
+**One antenna violation is left**: a pin with a cumulative metal-to-gate ratio of 216 against the 200 allowed. The flow repairs antennas after routing five times at most (`MAX_REPAIR_ANTENNAS_ITER_DRT`) and the fifth left this one; `co7` ended with one too, `co5`, `co6` and `co8` to `co11` with none. It takes one more
+diode and says nothing of the RTL, but this layout is not one to hand in as it is. The next runs get ten rounds.
+
+| Mode | Outside the blocks, mW | The whole, `co11` → `co12`, mW |
+|---|---|---|
+| `rate7` | 113.1 → 110.1 | 199.9 → **196.9** |
+| `rate0` | 104.3 → 101.4 | 126.2 → **123.3** |
+| `noise` | 81.6 → 79.0 | 88.7 → **86.1** |
+| `off` | 37.2 → 36.9 | 44.3 → **44.0** |
+
+2.6 to 3.0 mW less wherever samples arrive, against 1.7 mW between two placements of one netlist, and nothing at rest, as expected of a change that takes away arithmetic. One layout against one.
