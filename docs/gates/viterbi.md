@@ -434,9 +434,9 @@ Power on recorded activity, method and stimulus of the entry above, 0 wrong outp
   gated.v> <source> SYNTH_NETLIST_FILES=/work/gated.v`; `switching/power.sh <mv3's results> viterbi
   switching/viterbi_stim.py steady third idle`.
 
-## 2026-12-26 · prototype · survivors in blocks of 16 steps: 0.036 W at 54 Mb/s for 0.068 (Q39, waits for the founder)
+## 2026-12-26 · prototype · survivors in blocks of 16 steps: 0.036 W at 54 Mb/s for 0.068 (Q39)
 
-**Not merged: it changes ADR 0010, decision 4 (register exchange), which the founder confirmed on 2026-11-23.** Branch `r0-19-vit-blocks`.
+It changes ADR 0010, decision 4 (register exchange, confirmed on 2026-11-23); the founder agreed to the amendment on 2026-12-26, on the block's figures below.
 
 **Why.** At 54 Mb/s the decoder takes 71 of the receiver's 188 mW (`co13`). Per cell (`mv4`, recorded switching): the 5 760 path flip-flops 24 mW, the multiplexers in front of them 7, the clock tree 14, buffers 9. Every path bit is
 rewritten at every step.

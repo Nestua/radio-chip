@@ -26,7 +26,7 @@ found is at the end.
   (about 0.12 mm² less, through a wrapper in `hw/rtl/lib/` yet to be written) and a
   switching simulation for its power come later. The area table below still says 0.5 to
   0.7: read 0.96.
-  **Proposed amendment, 2026-12-26 (Q39; not in force until the founder agrees):** only the
+  **Amended 2026-12-26 (Q39, the founder agreed that day):** only the
   last 16 steps of the survivors are in register exchange, the older ones stand in five
   stores of 16 steps, written once in 16 and read by look-up. The model's rule (the best
   state at every step, window 96) and every decoded bit stay; a bit comes 7 edges after its
