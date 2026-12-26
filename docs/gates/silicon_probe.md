@@ -5151,3 +5151,19 @@ into the packet's age counter; the next one is at +0.30. Hold with the blocks' p
 
 **Setting.** `hard/block.sh` takes `CTS_BUF`, `sg13g2_buf_8` unless given; `CTS_BUF=""` leaves the choice to the flow, as for the blocks before these. Checked by running the script with a stub in place of `probe_run.sh`: the line it writes is that of the three runs, and without the setting its configuration has only that line less. The three runs
 themselves were started from copies of the older set-ups, not by the script.
+
+### 2026-12-26 · The data path's clock stands still between packets
+
+**Why.** In a noise search `co13`'s clock buffers took 27 mW, 21.9 of them the 946 buffers that stand before any gate and never rest (per cell, shared out among the blocks whose flip-flops they feed). About 6 mW of that feeds `rx_data_n`, which has nothing to do until a packet comes. The synthesis's gates cannot take it: each stands behind those buffers.
+
+**The RTL.** `hw/rtl/lib/clock_gate.sv`, the wrapper ADR 0004 asks for (item 2): a latch and an AND, for the open flow `sg13g2_lgcp_1`. All of `rx_data_n` runs behind one: its clock stops after 255 cycles with no beat offered, no packet open and none waiting for its end; a beat offered starts it in its own cycle, so no output
+moves. An FPGA build puts a wire in its place.
+
+**G3**: `make -C hw rx_data rx_data_n rx_top rx_top_n lint`: 0 mismatches, no event moved. The runs of `rx_data` had no silence long enough for the clock to stop (it ran in every cycle), so `rvec` has three more (`silent-behind-*`: 3 000 clocks behind SIGNAL's window, behind the last data window, between two packets). In `rx_top`'s the
+clock runs in 59 % of the cycles. Mutants: a clock that may stop in an open packet (107 mismatches in `rx_data`) or before a cut packet's end (5 439 in `rx_top`), and one that a beat starts a cycle late (14) are refused; a shorter wait of 60 or 8 cycles passes: the 255 are a margin, and no output is known to need them.
+
+**Review** (an independent reader): the block against itself with the clock always running, in lockstep over 3.4 million cycles with random gaps, cuts, marks and resets, for 1, 2 and 8 chains: no difference. The bench was a temporary one.
+
+**Gated netlist** (`gd5`, with the decoder of `viterbi.md`, 2026-12-26): 346 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**The set-ups.** `rx_all.sh` and `rx_data_n_area.sh` supply the gate's cell (not run yet since; `co16`'s set-up was made by hand). `synth.sh` refuses a set-up whose copies of sources differ from the source: `co15` had an old one. Tried on a right one, that old one, and one with a parameter changed.
