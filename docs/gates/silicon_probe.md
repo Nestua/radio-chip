@@ -5105,11 +5105,22 @@ out singly and 40 at a time. `search` compares the energies from the 142nd sampl
 
 **Gated netlist** (`ctsx/cgi/gd2`): 12.882 mm², 30 598 flip-flops (`gd1` 12.857 and 30 595: the RTL adds three flip-flops, the other 0.02 mm² is the synthesis's own scatter). `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
 
-@CO13@
+**In the whole, `co13_rx_all`** (netlist `gd3`: this change and the gains' sum of the next entry; the blocks, seed and settings of `co12`): **closes with +0.04 ns** at the typical corner (`co12` +0.08); no setup, hold, routing or antenna violations. The worst path is an input of the chip into the DC filter; between
+flip-flops the worst is +0.34. Hold with the blocks' pins, worst: +0.17 typical, +0.08 fast, +0.20 slow; setup at the slow corner −3.07. IR drop on VDD at 54 Mb/s 0.14 %. All 235 938 output values checked are right. Design area 13.056 mm² (`co12` 13.053).
+
+| Mode | Outside the blocks, mW | The whole, `co12` → `co13`, mW |
+|---|---|---|
+| `rate7` | 110.1 → 101.6 | 196.9 → **188.4** |
+| `rate0` | 101.4 → 92.8 | 123.3 → **114.7** |
+| `noise` | 79.0 → 70.7 | 86.1 → **77.9** |
+| `off` | 36.9 → 37.0 | 44.0 → **44.1** |
+
+**8 to 9 mW less wherever samples arrive**, five times what two placements of one netlist differ by. The list had 4.7 mW for the window's own flip-flops; the rest is the logic behind the window, which switched with it, the clock over it and the oscillator's products. How it divides was not measured. One layout
+against one.
 
 ### 2026-12-25 · The channel gains' sum in a module of its own: 40 buffers in series in `co11`
 
 `co11`'s worst path after global routing (−0.21 ns) is `u_chan.gsum` → itself: 40 buffers one behind the other inside the sum of the channel's 52 gains, 21 bits behind the gain's rounding, which stood in the block's body against ADR 0011 (an add of 16 bits or more behind another carry chain). The
 same register led `co10` after placement (−2.00). It is the flow's repair again, as in detector A's `c_re` (2026-12-01).
 
-`rx_channel_n.sv`: the sum is an `add_alone`. No change of function. **G3**: `make -C hw rx_channel rx_channel_n rx_data rx_data_n lint`: 0 mismatches; a wrong lowest bit and a sum one short at the last bin are refused by `rx_channel`.
+`rx_channel_n.sv`: the sum is an `add_alone`. No change of function. **G3**: `make -C hw rx_channel rx_channel_n rx_data rx_data_n lint`: 0 mismatches; a wrong lowest bit and a sum one short at the last bin are refused by `rx_channel`. In the whole: `co13`, the entry before; its clock tree step no longer has this register among its worst paths.
