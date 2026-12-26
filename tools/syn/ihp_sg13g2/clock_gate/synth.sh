@@ -16,7 +16,8 @@ root=${PROBE_ROOT:-/data/radio-chip}; run=$root/asic-$1; top=$2; least=$3; here=
 # The set-up's copies of sources that hold a hardened block (rx_all.sh: hard_in_<file>, the block's
 # parameters taken out) must be SOURCE's files of today: a set-up copied from an older run had an
 # old rx_data_n.sv in it (gd4, 2026-12-26).
-plain() { perl -0pe 's/^( *\w+) +#\((?:[^()]|\([^()]*\))*\)( *\w+ *\()/$1$2/mg' "$1"; }
+hc=$(sed -n 's/^export HARD_CELLS *= *//p' "$run/$top/config.mk" | xargs | tr ' ' '|')
+plain() { HC=${hc:-none} perl -0pe 's/^( *(?:$ENV{HC})) +#\((?:[^()]|\([^()]*\))*\)/$1/mg' "$1"; }
 for f in "$run"/hard_in_*.sv; do [ -e "$f" ] || continue
   cmp -s <(plain "$f") <(plain "$(head -1 "$run/SOURCE")/hw/rtl/${f##*/hard_in_}") ||
     { echo "synth.sh: $f is not a copy of the source's file" >&2; exit 1; }; done
