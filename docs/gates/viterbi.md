@@ -469,3 +469,6 @@ No setup, hold, routing, antenna, slew or load violations; hold is met between f
 | No input, clock running | 0.0013 | 0.0024 |
 
 So 32 mW less at 54 Mb/s and 1 mW more at rest. The cells grow by 0.14 mm², 0.08 of it timing repair buffers. The block's side comes from the synthesis's estimate and the same 40 % setting, so it says little about what either needs. Not measured: the whole receiver with it.
+
+**Review** (an independent reader, before the PR): the old and the new decoder in lockstep on random blocks, about 24 000 blocks and 2.4 million bits, with gaps, ties, full-scale values, blocks at the contract's edge, cut blocks and resets. The only difference: 9 bits at the end of blocks cut without `in_last` and followed a few edges
+later by a block of 1 to 3 steps, which the receiver does not do and whose bits it would ignore; the header says so now. The bench was a temporary one and is not in the repo.

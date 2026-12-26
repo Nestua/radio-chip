@@ -18,7 +18,9 @@
 //   the last step; out_last on the final one. E = 0 for n = 96; else, with 96 − n = 16 q + m
 //   and m in 1 … 16, E = 1 + q + m (13 for the 24 steps of a SIGNAL field).
 // Contract: a block's first step comes no earlier than n + 2 + E edges after the edge that took
-// the previous block's last step. (The data path's blocks are hundreds of clocks apart.)
+// the previous block's last step. (The data path's blocks are hundreds of clocks apart.) Of a block
+// cut short, a new in_first without its in_last, the last bits may be wrong if the new block is
+// shorter than 16 steps; the data path ignores a dropped block's bits.
 //
 // Arithmetic (G0):
 // - path metrics are 13-bit and compared modulo 2^13: the spread of the 64 metrics is at most

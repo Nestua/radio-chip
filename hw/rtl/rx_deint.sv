@@ -38,7 +38,7 @@
 //                          edge to the symbol's end (or the block's);
 //   slot_ok                high again from the edge before the v_valid of a symbol's last step
 //                          (the step that frees its slot), when the other slot is not full.
-// The decoder's contract (viterbi.sv: a block's first step n + 2 edges after the previous
+// The decoder's contract (viterbi.sv: a block's first step n + 2 + E edges after the previous
 // block's last) is the top level's: SIGNAL's verdict comes between the two blocks.
 
 `default_nettype none

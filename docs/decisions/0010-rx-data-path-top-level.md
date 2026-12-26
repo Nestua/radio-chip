@@ -27,7 +27,7 @@ found is at the end.
   switching simulation for its power come later. The area table below still says 0.5 to
   0.7: read 0.96.
   **Amended 2026-12-26 (Q39, the founder agreed that day):** only the
-  last 16 steps of the survivors are in register exchange, the older ones stand in five
+  last 16 steps of the survivors are in register exchange, the older ones stand in six
   stores of 16 steps, written once in 16 and read by look-up. The model's rule (the best
   state at every step, window 96) and every decoded bit stay; a bit comes 7 edges after its
   step instead of 4, SIGNAL's verdict 16 edges later. Measured on the block alone

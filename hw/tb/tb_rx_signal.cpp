@@ -4,7 +4,7 @@
 // agreeing and disagreeing counts, rate, length, data symbols, patience, the data block's steps,
 // code rate and modulation — to equal radio_phy::rx_ofdm::signal_checked,
 // SignalVerdict::of and data_symbols, in its edge: 45 edges after the edge that took SIGNAL's
-// last pair (the decoder's flush: its first bit registered 4 edges after, a bit an edge; the
+// last pair (the decoder's flush: its first bit registered 20 edges after, a bit an edge; the
 // verdict 1 edge after the edge that takes the 24th). The decoder's 24 bits are checked too (they are decode's: viterbi.md's G3).
 // Nothing else may raise sig_valid.
 //
