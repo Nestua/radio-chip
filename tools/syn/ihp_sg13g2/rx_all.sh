@@ -97,12 +97,16 @@ MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
 # SHORT_TREE=1 (HARD only; for a netlist with clock gates, as co5): the clock tree step does not wait for
 # the blocks' inner delay (-no_insertion_delay, added to CTS_ARGS) and first clones every gate with
 # more than CTS_SPLIT_GATES (64 unless given) flip-flops (clock_tree/split_gates.tcl): R0-19.
+# The tree is built from CTS_BUF, sg13g2_buf_8 unless given (as co11); CTS_BUF="" leaves the choice to the
+# flow, which takes sg13g2_buf_16 everywhere (co5 to co10).
 HARD=${HARD:-}
 CTS_ARGS=${CTS_ARGS--sink_clustering_enable -repair_clock_nets -macro_clustering_size 2 -macro_clustering_max_diameter 500 -clustering_exponent 2 -sink_clustering_levels 1}
 case ${SHORT_TREE:-0} in
     0) ;;
     1) [ -n "$HARD" ] || { echo "rx_all: SHORT_TREE needs HARD" >&2; exit 1; }
-       CTS_ARGS="$CTS_ARGS -no_insertion_delay" ;;
+       CTS_ARGS="$CTS_ARGS -no_insertion_delay"
+       CTS_BUF=${CTS_BUF-sg13g2_buf_8}
+       [ -z "$CTS_BUF" ] || CTS_ARGS="$CTS_ARGS -buf_list $CTS_BUF -root_buf $CTS_BUF" ;;
     *) echo "rx_all: SHORT_TREE is 0 or 1" >&2; exit 1 ;;
 esac
 case ${HARD_PLACE:-row} in row|column) ;; *) echo "rx_all: HARD_PLACE is row or column" >&2; exit 1 ;; esac
