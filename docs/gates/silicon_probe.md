@@ -5172,7 +5172,7 @@ clock runs in 59 % of the cycles. Mutants: a clock that may stop in an open pack
 worst: +0.17 typical, +0.12 fast, +0.25 slow; setup at the slow corner −3.70. IR drop on VDD at 54 Mb/s 0.15 % (`co15` 0.25).
 
 The CORDIC alone (`IN_REG = 1`; Yosys with the flow's speed script, placed and repaired at a 3.5 ns clock, no clock tree, wires estimated) has its worst path between registers at 4.0 ns, where `co16`'s path takes 6.1: the block has the room, and that layout did not use it. A tree in place of the ripple over
-the leading-one search was tried and dropped: 4.4 ns, slower than what the synthesis makes of the ripple. Seen on the way, not mended: `cordic_norm_eq.sh` no longer reads `cordic_iter.sv` since that has `IN_REG`.
+the leading-one search was tried and dropped: 4.4 ns, slower than what the synthesis makes of the ripple. Mended on the way: `cordic_norm_eq.sh` could not read `cordic_iter.sv` since that has `IN_REG`; it now proves today's normalisation equal to the one before `95975d9` for every input, and refuses one with a shift changed.
 
 The gate's enable, where the beat offered passes a 17-bit comparison in the hand-off first: the flow made two of the gate, with +2.15 and +2.23 ns of setup at the typical corner, and +1.28 ns of hold there and +0.92 at the fast one, at the worse of the two. At the slow corner, where the whole misses by 3.70, it misses by 0.12: it is not what limits the clock.
 
