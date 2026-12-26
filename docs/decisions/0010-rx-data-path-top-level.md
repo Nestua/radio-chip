@@ -26,6 +26,13 @@ found is at the end.
   (about 0.12 mm² less, through a wrapper in `hw/rtl/lib/` yet to be written) and a
   switching simulation for its power come later. The area table below still says 0.5 to
   0.7: read 0.96.
+  **Proposed amendment, 2026-12-26 (Q39; not in force until the founder agrees):** only the
+  last 16 steps of the survivors are in register exchange, the older ones stand in five
+  stores of 16 steps, written once in 16 and read by look-up. The model's rule (the best
+  state at every step, window 96) and every decoded bit stay; a bit comes 7 edges after its
+  step instead of 4, SIGNAL's verdict 16 edges later. Measured on the block alone
+  (`viterbi.md`, 2026-12-26): 36 mW at 54 Mb/s for 68, +0.47 ns for +0.16, 0.95 mm² of
+  cells for 0.81.
 - **Decision 5:** octets and a status to the MAC; the frame check sequence is the MAC's.
   **Made exact by the founder on 2026-11-24** (the top level's G0, `docs/gates/rx_data.md`):
   the time mark is an **age** on `rx_end`, the ADC samples since the frame's last sample was
