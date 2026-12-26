@@ -114,15 +114,15 @@
 //! | SIGNAL: its bins taken; pilots; θ₀ | 221 … 284; 294; 8 |
 //! | its step: T; outer taken, inner taken; G₁; end | 296; 304, 322; 362; 375 |
 //! | its φ asked, taken, out; first soft value | 352, 353, 371; 379 |
-//! | its 24 steps; **the verdict** (seen in cycle 483) | 429 … 452; **482** |
+//! | its 24 steps; **the verdict** (seen in cycle 499) | 429 … 452; **498** |
 //! | data window (waits for the flush: 207 + 65) | 272 … 335 |
 //! | its bins taken; pilots; T | 349 … 412; 422; 424 |
 //! | outer taken, inner taken; G₁; the fit taken, done; θ | 432, 450; 469; 483, 509; 515 |
 //! | the data's scale taken (after the fit), q_valid | 510; 531 |
 //! | φ asked, out; first soft value | 525, 544; 552 |
 //! | 214 steps | 602 … 815 |
-//! | bit 0 (step 95), bit 117; the flush's 96 bits | 702, 819; 820 … 915 |
-//! | octet 0 (bit 23), 11 (bit 111), 12 (bit 119), **23, the end** | 726, 814, 822, **910** |
+//! | bit 0 (step 95), bit 117; the flush's 96 bits | 705, 822; 823 … 918 |
+//! | octet 0 (bit 23), 11 (bit 111), 12 (bit 119), **23, the end** | 729, 817, 825, **913** |
 //!
 //! # Over T > 1 transceivers (R0-17 gate 4, `docs/gates/rx_data.md` 2026-12-16)
 //!

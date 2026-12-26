@@ -445,7 +445,7 @@ rewritten at every step.
 stores, two a clock. **The rule is the model's as it was**: the best state at every step, window 96, so no G2 is rerun and no decoded bit changes. The traceback memory declined in November is another design; it would have changed the model.
 
 **What it costs.** A bit comes 7 edges after its step instead of 4. A flush of fewer than 96 bits begins later still, SIGNAL's by 13 edges more, so the verdict is 16 edges (0.1 µs) later. The receiver's end after a cut packet waited for the old latency and lost the last octet: `rx_data`'s G3 found it, `rx_data_n.sv` waits
-8 edges now. The timing model (`rx_data.rs`) and the vectors that hold cycles changed with it.
+8 edges now. The timing model (`rx_data.rs`) and the vectors that hold cycles changed with it, and so did the two tables worked by hand in `g2_rx_data_schedule.rs`: 24 octets at 54 Mb/s end 914 cycles after their first sample for 911.
 
 **G3**: `make -C hw viterbi rx_signal rx_data rx_data_n rx_top rx_top_n lint`: 0 mismatches (`viterbi`: 152 blocks, 45 214 bits). The test had the new latencies first and refused the old block (29 684 mismatches). Mutants: 22 of 22 refused, the control passes; one lived at first (state 0's word when a short block ends on a
 boundary), so `rvec` has five more blocks, of 16, 32, 48, 64 and 80 steps. Gated netlist: 0 mismatches; with the gates held open 23 604, refused.

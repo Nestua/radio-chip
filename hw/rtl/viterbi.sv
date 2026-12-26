@@ -1,6 +1,6 @@
 // Soft-decision Viterbi decoder for the 802.11 K = 7, (133, 171)₈ code (IEEE 802.11-2024
 // §17.3.5.6), one trellis step a clock, survivors by register exchange over the last 16 steps
-// and in blocks of 16 steps before them (PROTOTYPE, Q39: a change of ADR 0010, decision 4).
+// and in blocks of 16 steps before them (ADR 0010, decision 4, amended 2026-12-26).
 // Golden model: radio_phy::viterbi::decode_windowed with window TRACEBACK_DEPTH = 96 and
 // Termination::ZeroAfter(steps). Gate G3: make -C hw viterbi. G0: docs/gates/viterbi.md
 // (2026-11-23, the RTL's G0).
