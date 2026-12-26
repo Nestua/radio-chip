@@ -273,7 +273,7 @@ module rx_decide
 
     nco u_nco (
         .clk, .rst_n(rst_n && !acc_valid),
-        .in_valid(ro_dv), .in_re($signed(rq_a[2*Y_BITS-1:Y_BITS])), .in_im($signed(rq_a[Y_BITS-1:0])),
+        .in_valid(ro_dv), .in_en(1'b1), .in_re($signed(rq_a[2*Y_BITS-1:Y_BITS])), .in_im($signed(rq_a[Y_BITS-1:0])),
         .in_step(step),
         .out_valid(z_v), .out_re(z_re), .out_im(z_im)
     );

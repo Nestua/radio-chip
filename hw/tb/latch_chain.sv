@@ -68,7 +68,7 @@ module latch_chain
         .a_valid, .b_valid(b_valid_unused), .angle(a_angle)
     );
     nco u_nco (
-        .clk, .rst_n, .in_valid(s_valid), .in_re(n_re), .in_im(n_im), .in_step(s_step),
+        .clk, .rst_n, .in_valid(s_valid), .in_en(1'b1), .in_re(n_re), .in_im(n_im), .in_step(s_step),
         .out_valid(z_valid), .out_re(z_re), .out_im(z_im)
     );
 

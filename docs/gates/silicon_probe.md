@@ -5088,3 +5088,39 @@ diode and says nothing of the RTL, but this layout is not one to hand in as it i
 | `off` | 37.2 → 36.9 | 44.3 → **44.0** |
 
 2.6 to 3.0 mW less wherever samples arrive, against 1.7 mW between two placements of one netlist, and nothing at rest, as expected of a change that takes away arithmetic. One layout against one.
+
+### 2026-12-25 · The search correlator's window shifted all the time and is read only in a search
+
+**Found** in the same list: `ltf_corr`'s window of 128 samples (2 × 128 × 12 = 3 072 flip-flops) took 4.7 mW in a noise search with no search open. The products behind it already stood still (2026-12-22), the window did not, "so that the first sample is right at once".
+Nobody needs that: the search's first position is `SEARCH_OFFSET` = 24 samples after the event that opens it (`rx_front_fixed.rs`, `Search::first`), and `searching` reaches the correlator about 3 samples after the event.
+
+**The RTL.** `ltf_corr` takes a sample into its window only with `in_en`; `nco` has a new `in_en` that leaves a sample's product out while the phase goes on, and the front ties it to `searching` (the decision's and the latch gate's instances to 1). The contract of `in_en` changed: a
+correlation is the stream's from the 128th sample in a row with it on.
+
+**The tests** follow the new contract, written first: `ltf_corr`'s replay puts samples with `in_en` low among the segment's own (one or two at a time, 150 in a row) and wants the segment's outputs unchanged; the block as it was is refused with 12 312 mismatches. `nco`'s replay leaves samples
+out singly and 40 at a time. `search` compares the energies from the 142nd sample of an open search on, not from the 15th; every energy the search uses is still compared (its first is at the event + 162).
+
+**G3**: `make -C hw nco ltf_corr search search_alone latch decide decide_t1 front rx_top lint`: 0 mismatches, vectors unchanged (`front`: 248 010 samples, 164 acquisitions). Mutants: the window always shifting, or only when it should not, the phase held, a stage's enable a clock late, the window opened
+13 or 26 samples late: refused; two that only cost power (a stage held by `v` in place of `w`, `w` without `in_en`) pass, as they change no output.
+
+**Gated netlist** (`ctsx/cgi/gd2`): 12.882 mm², 30 598 flip-flops (`gd1` 12.857 and 30 595: the RTL adds three flip-flops, the other 0.02 mm² is the synthesis's own scatter). `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**In the whole, `co13_rx_all`** (netlist `gd3`: this change and the gains' sum of the next entry; the blocks, seed and settings of `co12`): **closes with +0.04 ns** at the typical corner (`co12` +0.08); no setup, hold, routing or antenna violations. The worst path is an input of the chip into the DC filter; between
+flip-flops the worst is +0.34. Hold with the blocks' pins, worst: +0.17 typical, +0.08 fast, +0.20 slow; setup at the slow corner −3.07. IR drop on VDD at 54 Mb/s 0.14 %. All 235 938 output values checked are right. Design area 13.056 mm² (`co12` 13.053).
+
+| Mode | Outside the blocks, mW | The whole, `co12` → `co13`, mW |
+|---|---|---|
+| `rate7` | 110.1 → 101.6 | 196.9 → **188.4** |
+| `rate0` | 101.4 → 92.8 | 123.3 → **114.7** |
+| `noise` | 79.0 → 70.7 | 86.1 → **77.9** |
+| `off` | 36.9 → 37.0 | 44.0 → **44.1** |
+
+**8 to 9 mW less wherever samples arrive**, five times what two placements of one netlist differ by. The list had 4.7 mW for the window's own flip-flops; the rest is the logic behind the window, which switched with it, the clock over it and the oscillator's products. How it divides was not measured. One layout
+against one.
+
+### 2026-12-25 · The channel gains' sum in a module of its own: 40 buffers in series in `co11`
+
+`co11`'s worst path after global routing (−0.21 ns) is `u_chan.gsum` → itself: 40 buffers one behind the other inside the sum of the channel's 52 gains, 21 bits behind the gain's rounding, which stood in the block's body against ADR 0011 (an add of 16 bits or more behind another carry chain). The
+same register led `co10` after placement (−2.00). It is the flow's repair again, as in detector A's `c_re` (2026-12-01).
+
+`rx_channel_n.sv`: the sum is an `add_alone`. No change of function. **G3**: `make -C hw rx_channel rx_channel_n rx_data rx_data_n lint`: 0 mismatches; a wrong lowest bit and a sum one short at the last bin are refused by `rx_channel`. In the whole: `co13`, the entry before; its clock tree step no longer has this register among its worst paths.
