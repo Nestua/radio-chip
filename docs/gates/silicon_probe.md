@@ -5124,3 +5124,30 @@ against one.
 same register led `co10` after placement (−2.00). It is the flow's repair again, as in detector A's `c_re` (2026-12-01).
 
 `rx_channel_n.sv`: the sum is an `add_alone`. No change of function. **G3**: `make -C hw rx_channel rx_channel_n rx_data rx_data_n lint`: 0 mismatches; a wrong lowest bit and a sum one short at the last bin are refused by `rx_channel`. In the whole: `co13`, the entry before; its clock tree step no longer has this register among its worst paths.
+
+### 2026-12-26 · The half-size clock buffers inside the hardened blocks too: 6 mW less in the decoder at 54 Mb/s, 2 mW at rest
+
+The entry of `co11` gave the whole's clock tree `sg13g2_buf_8` for the flow's `sg13g2_buf_16`; the three blocks still had the flow's. `mt6`, `mv5` and `msa` are the netlists and settings of `mt5`, `mv4` and `ms8` with `CTS_ARGS = -sink_clustering_enable -repair_clock_nets -buf_list sg13g2_buf_8 -root_buf sg13g2_buf_8`; nothing else in the set-up differs (compared). No RTL change.
+
+| Block | Setup, ns, typical | Area, mm² |
+|---|---|---|
+| Tracker, `mt5` → `mt6` | +0.02 → +0.08 | 0.266 → 0.260 |
+| Decoder, `mv4` → `mv5` | +0.18 → +0.16 | 0.843 → 0.811 |
+| Symbol block, `ms8` → `msa` | +0.15 → +0.15 | 0.811 → 0.801 |
+
+No routing or antenna violations. Hold between flip-flops is met at three corners. `msa` alone shows −0.24 ns at the slow corner on its inputs (`ms8` −0.14), whose assumed arrival does not scale with the corner; in the whole the same pins have +0.43.
+
+**In the whole, `co14_rx_all`** (the netlist, seed and settings of `co13`, the three new blocks, and up to ten rounds of antenna repair after routing where the flow has five): **closes with +0.06 ns** at the typical corner (`co13` +0.04); no setup, hold, routing or antenna violations. The worst path is an input of the chip
+into the packet's age counter; the next one is at +0.30. Hold with the blocks' pins, worst: +0.27 typical, +0.14 fast, +0.43 slow (`co13` +0.17, +0.08, +0.20); setup at the slow corner −3.10. IR drop on VDD at 54 Mb/s 0.15 %. All 235 938 output values checked are right. Design area 13.069 mm² (`co13` 13.056).
+
+| Mode | The three blocks, mW | The whole, `co13` → `co14`, mW |
+|---|---|---|
+| `rate7` | 86.9 → 78.8 | 188.4 → **180.7** |
+| `rate0` | 21.9 → 18.8 | 114.7 → **112.1** |
+| `noise` | 7.0 → 5.0 | 77.9 → **75.8** |
+| `off` | 7.0 → 5.0 | 44.1 → **42.0** |
+
+6 of the 8 mW at 54 Mb/s are the decoder's. Outside the blocks nothing moved (0.5 mW or less). One layout against one.
+
+**Setting.** `hard/block.sh` takes `CTS_BUF`, `sg13g2_buf_8` unless given; `CTS_BUF=""` leaves the choice to the flow, as for the blocks before these. Checked by running the script with a stub in place of `probe_run.sh`: the line it writes is that of the three runs, and without the setting its configuration has only that line less. The three runs
+themselves were started from copies of the older set-ups, not by the script.

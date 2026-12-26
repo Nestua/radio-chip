@@ -22,6 +22,8 @@
 # OUT_TIGHT ("<port pattern>:<share> ...", none unless given): a larger share than IO_OUT for some
 # outputs. cr_* of the tracker and of the symbol block cross a multiplexer and the CORDIC's
 # input stage (4 ns) in the whole; mh7, whose tracker had 0.5, failed there.
+# CTS_BUF (default sg13g2_buf_8, as mt6, mv5 and msa): the clock tree's buffer; CTS_BUF="" leaves the
+# choice to the flow, which takes sg13g2_buf_16 (as the blocks before them).
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; D=$(cd "$(dirname "$0")" && pwd)
 die() { echo "block: $*" >&2; exit 1; }
@@ -78,6 +80,8 @@ set non_clock_inputs [lsearch -inline -all -not -exact [all_inputs] [get_ports c
 set_input_delay  [expr \$clk_period * ${IO_IN:-0.2}] -clock clk \$non_clock_inputs
 set_output_delay [expr \$clk_period * ${IO_OUT:-0.2}] -clock clk [all_outputs]
 EOT
+    b=${CTS_BUF-sg13g2_buf_8}
+    [ -z "$b" ] || echo "export CTS_ARGS = -sink_clustering_enable -repair_clock_nets -buf_list $b -root_buf $b" >> "$tp/$m/config.mk"
     if [ -n "$(srams "$m")" ]; then
         from=$R/asic-${MACROS_FROM:-HL1}; lef=""; gds=""; typ=""; slow=""; fast=""
         mkdir -p "$tp/macros"; cp "$from/ram_1w1r_ihp.sv" "$tp/"
