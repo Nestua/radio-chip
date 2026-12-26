@@ -204,6 +204,28 @@ module rx_data_n
     logic [K_W:0]    ow_q;          // FFT output windows (0 T1, 1 T2, then symbols)
     logic [5:0]      ob_q;          // bins of the current output window
 
+    // ------------------------------------------------------------------ the clock
+    // Everything here runs on gclk, which stands still between packets: with no beat offered, no
+    // packet open or waiting for its end, for QUIET cycles (longer than what a dropped packet leaves
+    // in the pipelines, the decoder's flush of 106 cycles; a margin, no output is known to need it). An enable a register does not do: it leaves
+    // the buffers before the synthesis's own gates running (ADR 0004, item 2). A beat starts the clock in
+    // its own cycle, so no cycle of the stream or of an event changes.
+    localparam int QUIET = 255;
+    logic [7:0] quiet_q;            // on clk: cycles left before the clock stops
+    logic       awake_q;            // quiet_q != 0
+    logic       gclk;
+    wire        busy = in_valid || open_q && !ended_q || mark_q;
+    always_ff @(posedge clk) begin
+        if (!rst_n || busy) begin
+            quiet_q <= 8'(QUIET);
+            awake_q <= 1'b1;
+        end else if (awake_q) begin
+            quiet_q <= quiet_q - 8'd1;
+            awake_q <= quiet_q != 8'd1;
+        end
+    end
+    clock_gate u_clk (.clk, .en(!rst_n || in_valid || awake_q), .gclk);
+
     // ------------------------------------------------------------------ the take
     wire take   = in_valid && ready_q;
     wire t_mark = take && in_end;
@@ -457,7 +479,7 @@ module rx_data_n
         ready_d = win_last ? ready_1 : ready_0;
     end
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         if (!rst_n) begin
             open_q   <= 1'b0;
             mark_q   <= 1'b0;
@@ -527,7 +549,7 @@ module rx_data_n
     // stand for all.
     for (genvar c = 0; c < NCH; c++) begin : g_fft
         fft64 u_fft (
-            .clk, .rst_n, .drop,
+            .clk(gclk), .rst_n, .drop,
             .in_valid(fft_in_valid), .in_next(fft_in_next),
             .in_re(fft_in_re[c]), .in_im(fft_in_im[c]), .in_ready(fft_in_ready[c]),
             .out_valid(fft_ov[c]), .out_bin(fft_ob[c]),
@@ -549,7 +571,7 @@ module rx_data_n
     wire to_sym  = fft_out_valid && ow_q >= (K_W+1)'(2);
 
     rx_channel_n #(.NCH(NCH), .NTX(NTX)) u_chan (
-        .clk, .rst_n, .drop,
+        .clk(gclk), .rst_n, .drop,
         .bin_valid(to_chan), .bin_t2(ow_q == (K_W+1)'(1)), .bin_idx(fft_out_bin),
         .bin_re(fft_out_re), .bin_im(fft_out_im), .xcvr, .pilot_g,
         .chan_valid, .shift(chan_shift), .gsum(chan_gsum), .gsum_n(chan_n),
@@ -564,7 +586,7 @@ module rx_data_n
     wire scale_valid = q_valid && (q_job == 3'd0 || q_job[2]);
 
     rx_symbol_n #(.NCH(NCH), .NTX(NTX)) u_sym (
-        .clk, .rst_n, .drop,
+        .clk(gclk), .rst_n, .drop,
         .bin_valid(to_sym), .bin_idx(fft_out_bin), .bin_re(fft_out_re), .bin_im(fft_out_im),
         .bins_ok, .xcvr,
         .chan_valid, .chan_shift, .chan_n,
@@ -579,7 +601,7 @@ module rx_data_n
     );
 
     rx_track_n #(.NTX(NTX)) u_track (
-        .clk, .rst_n, .drop, .start(start_q), .cfo_word(cfo_q), .ratio,
+        .clk(gclk), .rst_n, .drop, .start(start_q), .cfo_word(cfo_q), .ratio,
         .q_valid, .q_job, .q_value, .pil_valid, .pil_t, .ntx_m1, .pil_ready, .pil_re, .pil_im,
         .theta_valid, .theta, .move_early, .move_late, .fit_delta,
         .cr_valid(tr_cr_valid), .cr_re(tr_cr_re), .cr_im(tr_cr_im), .cr_take(tr_cr_take),
@@ -589,7 +611,7 @@ module rx_data_n
     );
 
     cordic_share u_cshare (
-        .clk, .rst_n, .drop,
+        .clk(gclk), .rst_n, .drop,
         .a_valid(sy_cr_valid), .a_re(sy_cr_re), .a_im(sy_cr_im), .a_take(sy_cr_take),
         .out_a(sy_ca_valid),
         .b_valid(tr_cr_valid), .b_re(tr_cr_re), .b_im(tr_cr_im), .b_take(tr_cr_take),
@@ -600,7 +622,7 @@ module rx_data_n
     // Its requesters are across the chip (rx_symbol_n is a hardened block): the operands go into a
     // register first (silicon_probe.md, 2026-12-24).
     cordic_iter #(.IN_REG(1'b1)) u_cordic (
-        .clk, .rst_n, .drop,
+        .clk(gclk), .rst_n, .drop,
         .in_valid(c_valid), .in_re(c_re), .in_im(c_im),
         .busy(c_busy), .out_valid(c_out), .out_angle(angle)
     );
@@ -609,7 +631,7 @@ module rx_data_n
         .A_NUM_W(48), .A_DEN_W(24), .B_NUM_W(FIT_NUM_BITS), .B_DEN_W(FIT_DEN_BITS),
         .NUM_W(FIT_NUM_BITS), .DEN_W(FIT_DEN_BITS), .QB_W(5)
     ) u_dshare (
-        .clk, .rst_n, .drop,
+        .clk(gclk), .rst_n, .drop,
         .a_start(ch_div_start), .a_num(ch_div_num), .a_den(ch_div_den), .a_qbits(ch_div_qbits),
         .a_done(ch_div_done),
         .b_req(tr_dv_req), .b_num(tr_dv_num), .b_den(tr_dv_den), .b_qbits(5'(FIT_QBITS)),
@@ -618,13 +640,13 @@ module rx_data_n
     );
 
     div_serial #(.NUM_W(FIT_NUM_BITS), .DEN_W(FIT_DEN_BITS), .Q_W(28)) u_div (
-        .clk, .rst_n, .drop,
+        .clk(gclk), .rst_n, .drop,
         .start(d_start), .num(d_num), .den(d_den), .qbits(d_qbits),
         .busy(d_busy), .done(d_done), .quot
     );
 
     rx_deint u_deint (
-        .clk, .rst_n, .drop,
+        .clk(gclk), .rst_n, .drop,
         .blk_valid(start_q || sig_ok),
         .blk_rate(start_q ? 2'd0 : s_code),
         .blk_steps(start_q ? 16'd24 : s_steps),
@@ -633,12 +655,12 @@ module rx_data_n
     );
 
     viterbi u_vit (
-        .clk, .rst_n, .in_valid(v_valid), .in_first(v_first), .in_last(v_last),
+        .clk(gclk), .rst_n, .in_valid(v_valid), .in_first(v_first), .in_last(v_last),
         .in_a(v_a), .in_b(v_b), .out_valid(dec_valid), .out_bit(dec_bit), .out_last(dec_last)
     );
 
     rx_signal u_sig (
-        .clk, .rst_n, .drop, .v_valid, .v_first, .v_last, .v_a, .v_b,
+        .clk(gclk), .rst_n, .drop, .v_valid, .v_first, .v_last, .v_a, .v_b,
         .dec_valid, .dec_bit, .dec_last,
         .sig_valid(s_valid), .sig_fail(s_fail), .sig_why(s_why), .sig_agree(s_agree),
         .sig_disagree(s_disagree), .sig_rate(s_rate), .sig_length(s_length),
@@ -647,7 +669,7 @@ module rx_data_n
     );
 
     rx_octets u_oct (
-        .clk, .rst_n, .start(sig_ok), .length(s_length), .drop,
+        .clk(gclk), .rst_n, .start(sig_ok), .length(s_length), .drop,
         .in_valid(dec_valid), .in_bit(dec_bit),
         .oct_valid, .oct_data, .oct_first, .oct_last, .oct_seed, .oct_service,
         .end_valid(o_end_valid), .end_seed(o_end_seed)
@@ -671,7 +693,7 @@ module rx_data_n
     // The contracts the schedule assumes and this level can see (radio_phy::rx_data's
     // violations): a stream's first beat only with no packet open; a flushed window's sample
     // never into the FFT's skid. (A soft pass into a full slot stops rx_deint itself.)
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         if (rst_n) begin
             if (t_new && open_q) begin
                 $display("rx_data: a first beat with no mark before it");

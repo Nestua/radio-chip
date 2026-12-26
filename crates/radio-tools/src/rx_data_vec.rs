@@ -736,6 +736,18 @@ pub fn vectors(out: &mut impl Write) -> io::Result<Cover> {
             break;
         }
     }
+    // The stream silent for 3 000 clocks: behind SIGNAL's window (the verdict comes some 290 clocks
+    // later), behind the last data window (its octets some 330 later), and between two
+    // packets. The clock of the data path stops in a silence (rx_data_n.sv), and may not before
+    // the packet has given all it owes.
+    let mut beats = next.clone();
+    beats.extend_from_slice(&next);
+    let last = 144 + 80 * 4 + 64 + 2; // four data symbols, and the window's moves
+    for (label, from) in [("signal", 208), ("window", last), ("packet", next.len())] {
+        let label = format!("silent-behind-{label}");
+        let later = Some((from, 1, 3000));
+        run_split(out, &mut c, &label, ratio, Stream::One(&beats), 1, 0, later)?;
+    }
     // Data window 1 complete in the verdict's own cycle, then a mark inside the data: the
     // steps expected at the mark count that window (a pace search; the generator requires a
     // hit). Each try is written to a buffer and kept only when it hits.
