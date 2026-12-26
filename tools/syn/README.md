@@ -82,6 +82,7 @@ than once to runs that were larger, slower or later-read than the question neede
   the space between the blocks, 160 where 80 left shorts (`docs/gates/silicon_probe.md`, 2026-12-24).
   With it the tree is built from `sg13g2_buf_8` (`CTS_BUF`), not the flow's `sg13g2_buf_16`:
   6 to 12 mW less again (2026-12-26).
+  `hard/block.sh` does the same for the blocks: 2 to 8 mW less on the whole (2026-12-26).
 - The repair's setup margin: `rx_all.sh` takes `SETUP_SLACK_MARGIN` (ns), 0.3 unless
   given, empty for the flow's zero. The flow's last setup repair works against the
   estimate after global routing, and the final report has differed from it by 0.3 ns
