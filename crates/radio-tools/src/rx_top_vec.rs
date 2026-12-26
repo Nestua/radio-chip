@@ -36,6 +36,8 @@ struct Cover {
     octets: usize,
     ages: usize,
     holds: usize,
+    /// Packets cut by a mark whose end waited for the decoder: an octet in the cycle before it.
+    cut_waits: usize,
 }
 
 fn one(out: &mut impl Write, c: &mut Cover, label: &str, x: &[(i16, i16)]) -> io::Result<()> {
@@ -115,6 +117,7 @@ fn one_link(
     }
     let ages: std::collections::HashMap<usize, Option<u16>> =
         rx_end_ages(&run, &s).into_iter().collect();
+    let mut last_octet = 0;
     for &(cy, e) in s.events() {
         match e {
             RxDataEvent::Verdict {
@@ -129,6 +132,7 @@ fn one_link(
             }
             RxDataEvent::Octet { octet, first } => {
                 c.octets += 1;
+                last_octet = cy;
                 let (f, seed, service) = first.map_or((0, 0, 0), |f| (1, f.seed, f.service));
                 writeln!(out, "O {cy} {octet:02x} {f} {seed:02x} {service:04x}")?;
             }
@@ -141,6 +145,7 @@ fn one_link(
                     RxDataEnd::Aborted(k) => (4, kind(k)),
                 };
                 c.ends[status] += 1;
+                c.cut_waits += usize::from(status >= 3 && last_octet > 0 && last_octet + 1 == cy);
                 let (valid, age) = ages.get(&cy).copied().flatten().map_or((0, 0), |a| (1, a));
                 c.ages += valid;
                 writeln!(out, "E {cy} {status} {info} {valid} {age}")?;
@@ -219,14 +224,29 @@ pub fn write(out: &mut impl Write) -> io::Result<()> {
     // and the second decoded.
     let a = adc(Rate::R6, 200, 30.0, 0.0, 0x70_0400)?;
     let b = adc(Rate::R24, 40, 30.0, 5.0, 0x70_0401)?;
+    let hit = |at: usize| {
+        let mut x: Vec<(i16, i16)> = a.iter().map(|&(re, im)| (re / 10, im / 10)).collect();
+        x.resize(x.len().max(at + b.len() - 400), (0, 0));
+        for (k, &(re, im)) in b[400..].iter().enumerate() {
+            let y = &mut x[at + k];
+            *y = (y.0.saturating_add(re), y.1.saturating_add(im));
+        }
+        x
+    };
     let at = 400 + 320 + 80 * 20;
-    let mut x: Vec<(i16, i16)> = a.iter().map(|&(re, im)| (re / 10, im / 10)).collect();
-    x.resize(x.len().max(at + b.len() - 400), (0, 0));
-    for (k, &(re, im)) in b[400..].iter().enumerate() {
-        let y = &mut x[at + k];
-        *y = (y.0.saturating_add(re), y.1.saturating_add(im));
+    one(out, &mut c, "stronger_inside", &hit(at))?;
+    // The same, moved within a symbol until the mark comes while the decoder still owes the
+    // first frame's last octets: its end waits for them (rx_data_n's `mend_of`; a netlist with
+    // a wait of the decoder before it passed without this run, 2026-12-26).
+    for shift in (4..80).step_by(4) {
+        let mut trial = Cover::default();
+        let x = hit(at + shift);
+        one(&mut io::sink(), &mut trial, "probe", &x)?;
+        if trial.cut_waits > 0 {
+            one(out, &mut c, &format!("stronger_inside_waits{shift}"), &x)?;
+            break;
+        }
     }
-    one(out, &mut c, "stronger_inside", &x)?;
     // A long frame with a large clock offset (the tracker starts from the CFO word and moves
     // the windows along the frame).
     let x = adc(Rate::R6, 1200, 30.0, 30.0, 0x70_0500)?;
@@ -243,6 +263,11 @@ pub fn write(out: &mut impl Write) -> io::Result<()> {
         "# cover: {} runs, {} samples, ends {:?}, {} octets, {} ages",
         c.runs, c.samples, c.ends, c.octets, c.ages
     )?;
+    if c.cut_waits == 0 {
+        return Err(io::Error::other(
+            "rx_top: no cut packet's end waits for the decoder",
+        ));
+    }
     if c.ends[0] < 9 || c.ends[2] == 0 || c.ends[3] + c.ends[4] == 0 || c.ages < 9 || c.octets == 0
     {
         return Err(io::Error::other(format!(
