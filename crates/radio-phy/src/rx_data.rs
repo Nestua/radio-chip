@@ -85,9 +85,9 @@
 //!   v_valid on max(its last soft value + 1, the block's take, the last step − 1) + 2, then a
 //!   step an edge.
 //! - **The Viterbi decoder**: step t taken on e(t) (= v_valid + 1); the bit of step t − 95
-//!   registered on e(t) + 4 for 95 ≤ t < steps − 1; at the last step the min(96, steps) bits not
-//!   yet out from e(last) + 4, one an edge.
-//! - **`rx_signal`**: the verdict registered on V = e(SIGNAL's 24th step) + 29.
+//!   registered on e(t) + 7 for 95 ≤ t < steps − 1; at the last step the min(96, steps) bits not
+//!   yet out from e(last) + 7 + E, one an edge, E = 0 for 96 of them and `flush_extra` for fewer.
+//! - **`rx_signal`**: the verdict registered on V = e(SIGNAL's 24th step) + 45.
 //! - **The octets** (`hw/rtl/rx_octets.sv`, [`DataTiming::octet`] = 1): an octet registered on
 //!   the edge that takes its last bit, one edge after the decoder registered that bit; the
 //!   frame's end with its last octet, and a seed of zero ends where the last octet would have
@@ -208,10 +208,19 @@ const FIT_QBITS: usize = 26;
 /// `rx_deint`: the first step after its triggers.
 const DEINT: usize = 2;
 /// `viterbi.sv`: a bit after its step's take; the traceback window.
-const VITERBI: usize = 4;
+const VITERBI: usize = 7;
+/// `viterbi.sv`: how much later the flush of a block of `n` < 96 steps begins.
+const fn flush_extra(n: usize) -> usize {
+    if n >= DEPTH {
+        return 0;
+    }
+    let rest = DEPTH - n;
+    let skipped = (rest - 1) / 16;
+    1 + skipped + (rest - 16 * skipped)
+}
 const DEPTH: usize = 96;
 /// `rx_signal` behind `viterbi.sv`: the verdict after SIGNAL's last step's take.
-const VERDICT: usize = 29;
+const VERDICT: usize = VITERBI + flush_extra(24) + 25;
 
 /// The latencies kept as parameters (every other rule is fixed by the RTL as built).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1075,7 +1084,7 @@ impl RxDataSchedule {
         if b < regular {
             Some(Self::step_take(p, b + DEPTH - 1)? + VITERBI)
         } else {
-            Some(Self::step_take(p, anchor - 1)? + VITERBI + (b - regular))
+            Some(Self::step_take(p, anchor - 1)? + VITERBI + flush_extra(anchor) + (b - regular))
         }
     }
 

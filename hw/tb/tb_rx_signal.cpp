@@ -3,7 +3,7 @@
 // hw/vectors/rx_signal.txt and requires every verdict — decoded or which check failed, the
 // agreeing and disagreeing counts, rate, length, data symbols, patience, the data block's steps,
 // code rate and modulation — to equal radio_phy::rx_ofdm::signal_checked,
-// SignalVerdict::of and data_symbols, in its edge: 29 edges after the edge that took SIGNAL's
+// SignalVerdict::of and data_symbols, in its edge: 45 edges after the edge that took SIGNAL's
 // last pair (the decoder's flush: its first bit registered 4 edges after, a bit an edge; the
 // verdict 1 edge after the edge that takes the 24th). The decoder's 24 bits are checked too (they are decode's: viterbi.md's G3).
 // Nothing else may raise sig_valid.
@@ -34,8 +34,14 @@
 namespace {
 
 constexpr long WATCHDOG = 20'000'000;
-constexpr long VIT_LAT = 4;      // viterbi.sv: a flushed bit's first edge after the last step
-constexpr long VERDICT = 29;     // the header: 4 + 23, taken an edge later, + 1
+constexpr long VIT_LAT = 7 + 13;   // viterbi.sv: SIGNAL's first bit after its last step, LAT + E(24)
+// The same block's contract: E for a flush of n bits (the next first step n + 2 + E after).
+long extra(long n) {
+    if (n >= 96) return 0;
+    const long q = (96 - n - 1) / 16;
+    return 1 + q + (96 - n - 16 * q);
+}
+constexpr long VERDICT = 45;     // the header: 20 + 23, taken an edge later, + 1
 
 struct Case {
     std::vector<int> soft;       // 48
@@ -261,13 +267,13 @@ struct Gate {
                     (cut == 2 ? cut_verdict : cut_flush) += 1;
                 }
                 // The flush goes on (not after a reset): the next SIGNAL waits for it.
-                earliest = cut == 3 ? edge + 1 : last + 26;
+                earliest = cut == 3 ? edge + 1 : last + 26 + extra(24);
                 continue;
             }
             // A data block, from the earliest the contract allows or later.
             long data_last = -1, data_n = 0;
             if (rnd() % 4 != 0) {
-                long start = last + 26 + (rnd() % 3 == 0 ? 0 : rnd() % 60);
+                long start = last + 26 + extra(24) + (rnd() % 3 == 0 ? 0 : rnd() % 60);
                 while (edge + 1 < start) idle(1);
                 data_n = 1 + rnd() % 300;
                 for (long t = 0; t < data_n; ++t) {
@@ -281,7 +287,7 @@ struct Gate {
             long end_at = last + VERDICT + 1 + rnd() % 20;
             const long nd = data_n < 96 ? data_n : 96;
             if (data_last >= 0) {
-                const long flush = data_last + VIT_LAT + nd;
+                const long flush = data_last + 7 + extra(nd) + nd;
                 if (rnd() % 2) {
                     end_at = std::max(end_at, data_last + 1 + static_cast<long>(rnd() % (nd + 4)));
                     ++late_drops;
@@ -291,7 +297,7 @@ struct Gate {
             }
             while (edge + 1 < end_at) idle(1);
             drop_now();
-            earliest = data_last >= 0 ? data_last + nd + 2 : flush_end + 1;
+            earliest = data_last >= 0 ? data_last + nd + 2 + extra(nd) : flush_end + 1;
             earliest = std::max(earliest, edge + 1);
         }
         idle(400);

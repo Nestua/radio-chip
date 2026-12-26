@@ -340,6 +340,15 @@ module viterbi (
         end
         if (v4) out_bit <= bit_c;
     end
+
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) begin
+        if (rst_n && in_valid && fl_busy) begin
+            $error("viterbi: a step before the last block's flush is through (the header's contract)");
+            $stop;
+        end
+    end
+`endif
 endmodule
 
 `default_nettype wire

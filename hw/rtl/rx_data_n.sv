@@ -196,7 +196,7 @@ module rx_data_n
     logic [ST_W-1:0] exp_q;         // trellis steps of the data windows complete (real ones)
     logic [ST_W-1:0] got_q;         // data trellis steps seen
     logic            sigblk_q;      // SIGNAL's 24 steps are past
-    logic [2:0]      since_q;       // edges since the last data step, saturating
+    logic [3:0]      since_q;       // edges since the last data step, saturating
     logic            mend_q;        // the end by a mark, registered
     logic            ready_q;
     logic            fft_v_q, fft_next_q;
@@ -256,7 +256,7 @@ module rx_data_n
     logic [K_W-1:0]  symbols_d, wd_d;
     logic [7:0]      ndbps_d;
     logic [ST_W-1:0] exp_d, got_d;
-    logic [2:0]      since_d;
+    logic [3:0]      since_d;
     logic            win_last, fft_v_d, fft_next_d, dstep;
     logic [N_W-1:0]  start_cur, base_w, free_w;
     logic [K_W:0]    idx_w;
@@ -293,7 +293,7 @@ module rx_data_n
         if (exp == '0)
             return !(s_valid && mark_q);
         else
-            return got_d == exp && since_d >= 3'd5;
+            return got_d == exp && since_d >= 4'd8;
     endfunction
 
     always_comb begin
@@ -388,7 +388,7 @@ module rx_data_n
         dstep = v_valid && sigblk_q;
         if (dstep) got_d = got_q + 1'b1;
         if (v_valid && v_last && !sigblk_q) sigblk_d = 1'b1;
-        since_d = dstep ? 3'd0 : (since_q == 3'd7 ? 3'd7 : since_q + 3'd1);
+        since_d = dstep ? 4'd0 : (since_q == 4'd15 ? 4'd15 : since_q + 4'd1);
 
         // The tail: the frame's last window, or a failed SIGNAL (0 symbols), once the verdict
         // is seen. For a window complete and for none, and the one that holds.

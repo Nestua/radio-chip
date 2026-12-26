@@ -3649,6 +3649,12 @@ fn viterbi_vectors(out: &mut impl Write) -> io::Result<()> {
         )));
     }
 
+    // Short blocks whose last step fills a word of 16 (`viterbi.sv`'s flush moves whole words).
+    for n in [16, 32, 48, 64, 80] {
+        let bits = message(n, false, &mut rng);
+        blocks.push(noisy(&bits, 0.4, CodeRate::R1_2, &mut rng));
+    }
+
     let (mut widest, mut short, mut exact, mut long) = (0i64, false, false, false);
     for soft in &blocks {
         let steps = soft.len() / 2;

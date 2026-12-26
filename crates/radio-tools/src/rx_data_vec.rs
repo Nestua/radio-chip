@@ -714,22 +714,23 @@ pub fn vectors(out: &mut impl Write) -> io::Result<Cover> {
         let label = format!("signal-fails-pace{pace}");
         run(out, &mut c, &label, ratio, &beats, pace, 0)?;
     }
-    // At the antenna's pace the verdict comes while data window 1 fills: with each phase of
-    // the pace, one run takes a sample in the drop's own cycle (it must not reach the FFT).
-    // Paces from 5 to 12 clocks a sample until one does (the generator requires it).
+    // At the antenna's pace the verdict comes while data window 1 fills: with one phase of the
+    // pace the drop's own cycle takes a sample (it must not reach the FFT). The samples behind
+    // SIGNAL's window are shifted by 0 to 7 clocks until it does (the generator requires it).
     let fails = failing_noise(&mut rng, 9)?;
-    for pace in 5..=12 {
+    for gap in 0..8 {
         let mut beats = fails.clone();
         beats.extend_from_slice(&next);
         let before = c.drop_takes;
-        run(
+        run_split(
             out,
             &mut c,
-            &format!("signal-fails-pace{pace}x"),
+            &format!("signal-fails-shift{gap}"),
             ratio,
-            &beats,
-            pace,
+            Stream::One(&beats),
+            8,
             0,
+            Some((226, 8, gap)),
         )?;
         if c.drop_takes > before {
             break;
