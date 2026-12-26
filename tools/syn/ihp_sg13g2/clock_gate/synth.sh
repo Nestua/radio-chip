@@ -13,6 +13,13 @@ set -euo pipefail
 [ $# -eq 4 ] || { echo "usage: synth.sh <run> <top> <least flip-flops> <out directory>" >&2; exit 1; }
 root=${PROBE_ROOT:-/data/radio-chip}; run=$root/asic-$1; top=$2; least=$3; here=$(cd "$(dirname "$0")" && pwd)
 [ -s "$run/$top/config.mk" ] && [ -s "$run/SOURCE" ] || { echo "no set-up in $run" >&2; exit 1; }
+# The set-up's copies of sources that hold a hardened block (rx_all.sh: hard_in_<file>, the block's
+# parameters taken out) must be SOURCE's files of today: a set-up copied from an older run had an
+# old rx_data_n.sv in it (gd4, 2026-12-26).
+plain() { perl -0pe 's/^( *\w+) +#\((?:[^()]|\([^()]*\))*\)( *\w+ *\()/$1$2/mg' "$1"; }
+for f in "$run"/hard_in_*.sv; do [ -e "$f" ] || continue
+  cmp -s <(plain "$f") <(plain "$(head -1 "$run/SOURCE")/hw/rtl/${f##*/hard_in_}") ||
+    { echo "synth.sh: $f is not a copy of the source's file" >&2; exit 1; }; done
 mkdir "$4" || exit 1; o=$(cd "$4" && pwd); flow=/OpenROAD-flow-scripts/flow
 for f in "$run"/*; do [ "$f" = "$run/$top" ] || [ ! -e "$f" ] || case $f in *.log|*.out|*.ends|*/DONE) ;; *) cp -r "$f" "$o/";; esac; done
 cp "$here/reset_enable.v" "$o/"
