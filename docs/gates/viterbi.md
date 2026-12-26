@@ -433,3 +433,39 @@ Power on recorded activity, method and stimulus of the entry above, 0 wrong outp
 - Commands (`viterbi.sv` as on main a1f90d2): `clock_gate/synth.sh mv2_viterbi viterbi 8 <out>`; `probe_run.sh start mv3_viterbi <mv2's set-up with
   gated.v> <source> SYNTH_NETLIST_FILES=/work/gated.v`; `switching/power.sh <mv3's results> viterbi
   switching/viterbi_stim.py steady third idle`.
+
+## 2026-12-26 · prototype · survivors in blocks of 16 steps: 0.036 W at 54 Mb/s for 0.068 (Q39, waits for the founder)
+
+**Not merged: it changes ADR 0010, decision 4 (register exchange), which the founder confirmed on 2026-11-23.** Branch `r0-19-vit-blocks`.
+
+**Why.** At 54 Mb/s the decoder takes 71 of the receiver's 188 mW (`co13`). Per cell (`mv4`, recorded switching): the 5 760 path flip-flops 24 mW, the multiplexers in front of them 7, the clock tree 14, buffers 9. Every path bit is
+rewritten at every step.
+
+**What.** Only the word of the last 16 steps is in register exchange, and of it only the slots already filled. At each 16th step the 64 words move into a store, and the five stores behind it move on by one. A decision takes the best state's state at the last boundary with it through the tree, then looks it up in the
+stores, two a clock. **The rule is the model's as it was**: the best state at every step, window 96, so no G2 is rerun and no decoded bit changes. The traceback memory declined in November is another design; it would have changed the model.
+
+**What it costs.** A bit comes 7 edges after its step instead of 4. A flush of fewer than 96 bits begins later still, SIGNAL's by 13 edges more, so the verdict is 16 edges (0.1 µs) later. The receiver's end after a cut packet waited for the old latency and lost the last octet: `rx_data`'s G3 found it, `rx_data_n.sv` waits
+8 edges now. The timing model (`rx_data.rs`) and the vectors that hold cycles changed with it.
+
+**G3**: `make -C hw viterbi rx_signal rx_data rx_data_n rx_top rx_top_n lint`: 0 mismatches (`viterbi`: 152 blocks, 45 214 bits). The test had the new latencies first and refused the old block (29 684 mismatches). Mutants: 22 of 22 refused, the control passes; one lived at first (state 0's word when a short block ends on a
+boundary), so `rvec` has five more blocks, of 16, 32, 48, 64 and 80 steps. Gated netlist: 0 mismatches; with the gates held open 23 604, refused.
+
+**Hardened** (`mvb`, against `mv5`: the same settings and clock buffers; typical corner, one layout each):
+
+| | `mv5`, register exchange | `mvb`, blocks of 16 |
+|---|---|---|
+| Setup, ns | +0.16 | **+0.47** |
+| Setup at the slow corner, ns | −3.36 | −3.02 |
+| Flip-flops | 7 012 | 8 514 |
+| Area of cells, mm² | 0.811 | 0.948 |
+| Side of the block at the same settings, mm | 1.81 | 1.50 |
+
+No setup, hold, routing, antenna, slew or load violations; hold is met between flip-flops at three corners.
+
+| W, recorded activity (`switching/power.sh`, 0 wrong outputs in each mode) | `mv5` | `mvb` |
+|---|---|---|
+| A step every cycle | 0.196 | **0.099** |
+| A step every third cycle (54 Mb/s) | 0.068 | **0.036** |
+| No input, clock running | 0.0013 | 0.0024 |
+
+So 32 mW less at 54 Mb/s and 1 mW more at rest. The cells grow by 0.14 mm², 0.08 of it timing repair buffers. The block's side comes from the synthesis's estimate and the same 40 % setting, so it says little about what either needs. Not measured: the whole receiver with it.
