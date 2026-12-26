@@ -5,7 +5,7 @@
 # (hw/tb/tb_viterbi.cpp has the contract), nothing in any other.
 import random, sys
 mode, stim = sys.argv[1:3]
-DEPTH, LAT = 96, 4
+DEPTH, LAT = 96, 7
 gap = {"steady": 0, "third": 2, "idle": 0}[mode]; warm = {"steady": 320, "third": 920, "idle": 340}[mode]
 r = random.Random(1); sr = 0; bits = []; due = {}
 row = lambda rst, v, f, a, b: [rst, v, f, 0] + [a >> i & 1 for i in range(8)] + [b >> i & 1 for i in range(8)]
