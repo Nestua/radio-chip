@@ -5074,4 +5074,17 @@ read a clock late: 11 of 11 refused by `det` and `det_y`; the control (a comment
 
 **Gated netlist** (`ctsx/cgi/gd1`, on top of the clock gates of the entry before): 12.857 mm² against `gr2`'s 12.893, 30 595 flip-flops against 31 847; four more macros (0.20 mm²) and 0.24 mm² less of cells. `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
 
-@CO12@
+**In the whole, `co12_rx_all`** (`gd1`, the blocks, seed and settings of `co11`): **closes with +0.08 ns** at the typical corner (`co11` +0.19); no setup, hold or routing violations. Hold with the blocks' pins, worst: +0.20 typical, +0.12 fast, +0.39 slow; setup at the slow corner −3.36.
+IR drop on VDD at 54 Mb/s 0.18 %. All 235 938 output values checked are right. Design area 13.053 mm² against 13.113.
+
+**One antenna violation is left**: a pin with a cumulative metal-to-gate ratio of 216 against the 200 allowed. The flow repairs antennas after routing five times at most (`MAX_REPAIR_ANTENNAS_ITER_DRT`) and the fifth left this one; `co7` ended with one too, `co5`, `co6` and `co8` to `co11` with none. It takes one more
+diode and says nothing of the RTL, but this layout is not one to hand in as it is. The next runs get ten rounds.
+
+| Mode | Outside the blocks, mW | The whole, `co11` → `co12`, mW |
+|---|---|---|
+| `rate7` | 113.1 → 110.1 | 199.9 → **196.9** |
+| `rate0` | 104.3 → 101.4 | 126.2 → **123.3** |
+| `noise` | 81.6 → 79.0 | 88.7 → **86.1** |
+| `off` | 37.2 → 36.9 | 44.3 → **44.0** |
+
+2.6 to 3.0 mW less wherever samples arrive, against 1.7 mW between two placements of one netlist, and nothing at rest, as expected of a change that takes away arithmetic. One layout against one.
