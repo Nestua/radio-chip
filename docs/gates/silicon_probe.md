@@ -5167,3 +5167,19 @@ clock runs in 59 % of the cycles. Mutants: a clock that may stop in an open pack
 **Gated netlist** (`gd5`, with the decoder of `viterbi.md`, 2026-12-26): 346 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
 
 **The set-ups.** `rx_all.sh` and `rx_data_n_area.sh` supply the gate's cell (not run yet since; `co16`'s set-up was made by hand). `synth.sh` refuses a set-up whose copies of sources differ from the source: `co15` had an old one. Tried on a right one, that old one, and one with a parameter changed.
+
+**In the whole, `co16_rx_all`** (netlist `gd5`; the blocks, seed and settings of `co15`): **does not close, −0.03 ns** at the typical corner, one endpoint: inside `rx_data_n`'s CORDIC, `n_im[5]` to `x[14]`. `co15`'s worst path in the CORDIC had +0.49, with the same source of that block. No hold, routing or antenna violations; hold with the blocks' pins,
+worst: +0.17 typical, +0.12 fast, +0.25 slow; setup at the slow corner −3.70. IR drop on VDD at 54 Mb/s 0.15 % (`co15` 0.25).
+
+The gate's enable, where the beat offered passes a 17-bit comparison in the hand-off first: the flow made two of the gate, with +2.15 and +2.23 ns of setup at the typical corner, and +1.28 ns of hold there and +0.92 at the fast one, at the worse of the two. At the slow corner, where the whole misses by 3.70, it misses by 0.12: it is not what limits the clock.
+
+Power from recorded switching on `co16`'s wires, all 235 968 output values checked right:
+
+| Mode | `co15` → `co16`, mW |
+|---|---|
+| `rate7` | 147.6 → 148.8 |
+| `rate0` | 106.9 → 108.6 |
+| `noise` | 74.3 → **66.6** |
+| `off` | 40.6 → **33.0** |
+
+About 8 mW less where no packet is, the 6 expected and a little more; 1 to 2 mW more in a packet. One layout against one, so how much of either is the placement is not known.
