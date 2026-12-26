@@ -4993,3 +4993,40 @@ taken away in each of 22 states in which a product is under way. The two control
 
 The two blocks take 7 mW less at rest (3.4 instead of 10.7); the whole gains 5 of them at rest and 1 at 54 Mb/s, for the rest of the layout, whose logic did not change, came out 2 mW heavier. That much is the spread from one placement to
 another (`co7` against `co8`: 1.7 mW), so the blocks' figures are the measure of the change, not the whole's.
+
+### 2026-12-25 · Clock gates for registers with a synchronous reset: 1 396 always clocked flip-flops outside the blocks become 638
+
+**Cause of half of them.** Of the 1 396, 727 have an enable in the RTL already and a reset that acts without it (`if (!rst_n) ... else if (en)`, Yosys `$_SDFFE_`). `clockgate` takes an enable only when it stands over the reset
+(`$_SDFFCE_`), and left them on the free clock.
+
+**The tool.** `clock_gate/reset_enable.v`, applied by `synth.sh` before `clockgate`, raises the enable by the reset also, which is the same flip-flop. Proved for all eight kinds (Yosys `equiv_induct`, original against
+replacement); with the reset's sense broken in four of them, those four are refused and the other four still pass. The first try gained nothing, 315 gates as before, with every test green: `clockgate` compares enables by wire
+name, and without `opt_clean` each bit has its own. On a 32-bit register with reset and enable: 0 gates without it, 1 with it. So the count of gates is read after a change here, not only the tests.
+
+**The RTL.** Three groups that had no enable: `dc_block`'s output (52, with the sample), `rx_hand_slice`'s word (24, a cycle after a read) and `dc_estimate`'s angle (71, with the new input `pre`, the cycle before start,
+and until done). G3: `make -C hw dc_estimate front handoff handoff_n rx_top rx_top_n lint`, 0 mismatches. Mutants: 8 refused by the gates (each enable late, early or tied off), two controls pass. A ninth lived: `start` in the
+estimate's enable changed nothing, so it was taken out.
+
+| Netlist (`synth.sh`, least 8) | Clock gates | On the free clock | Cells and SRAMs, mm² |
+|---|---|---|---|
+| before, the whole without the blocks | 315 | 1 396 of 31 846 | 12.906 |
+| `cgi/gr1`, the tool | 340 | 785 | 12.913 |
+| `cgi/gr2`, the tool and the RTL | 343 | **638** | 12.893 |
+| symbol block, `cgi/gs1`, the tool | 30 → 32 | 143 → **98** of 1 619 | 0.800 → 0.799 |
+
+`g3.sh rx_top` with `gr2`, `mt5`, `mv4` and `gs1`: 0 mismatches in 21 runs; each of the four with its clock gates held open is refused.
+
+What is left is the tags and counters that move every cycle or every sample, in groups of 21 and fewer.
+
+**In the whole, `co10_rx_all`** (`gr2` with `mt5`, `mv4` and `ms8`, the symbol block hardened again from `gs1`, +0.15 ns alone; the seed and settings of `co9`): **closes with +0.07 ns** at the typical corner; no setup, hold, routing or antenna violations; hold with the
+blocks' pins, worst, +0.19 typical, +0.12 fast, +0.28 slow; setup at the slow corner −3.16. IR drop on VDD at 54 Mb/s: 0.09 %. All 235 938 output values checked are right. Power (`ctsx/wp15`), mW:
+
+| Mode | Symbol block | Outside the blocks | The whole, `co9` → `co10` |
+|---|---|---|---|
+| `rate7` | 13.5 → 12.7 | 144.2 → 125.4 | 231.9 → **212.2** |
+| `rate0` | 10.6 → 9.7 | 134.7 → 116.0 | 157.5 → **137.9** |
+| `noise` | 4.5 → 3.6 | 109.4 → 91.0 | 117.4 → **98.1** |
+| `off` | 4.5 → 3.6 | 59.8 → 42.8 | 67.8 → **49.9** |
+
+**18 to 20 mW less in every mode**, ten times the scatter between two placements (1.7 mW). 758 flip-flops left the free clock outside the blocks, so 22 µW each: their own clock pins and the root tree's buffers over them (2 103 sinks on the root net in `co9`, 1 378 in `co10`). The margin fell
+from +0.34 to +0.07 ns; the lead is within what placements differ by (`co7` −0.04, `co8` +0.31), and was not looked into further than that.

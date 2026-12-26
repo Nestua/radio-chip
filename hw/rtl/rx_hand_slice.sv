@@ -54,8 +54,13 @@ module rx_hand_slice
         .clk, .we(in_valid), .waddr(wr_cnt), .wdata({in_re, in_im}),
         .re(rd_en), .raddr(rd_ptr), .rdata(rd_word)
     );
-    // The word where logic may use it, a cycle after the memory gives it.
-    always_ff @(posedge clk) rq_word <= rd_word;
+    // The word where logic may use it, a cycle after the memory gives it; the register holds
+    // between reads, so that the synthesis can stop its clock (ADR 0004).
+    logic rd_q;
+    always_ff @(posedge clk) begin
+        rd_q <= rd_en;
+        if (rd_q) rq_word <= rd_word;
+    end
 
     // ---------------------------------------------------------------- the offset
     localparam int S_W = X_W + 6;                     // 18
@@ -86,11 +91,12 @@ module rx_hand_slice
     add_alone #(.W(S_W)) u_s2_im (.a(s2_im), .b(S_W'(w_im)), .y(s2n_im));
 
     // The offset from the sums (dc_estimate.sv): started when both are registered, in
-    // t + 131; registered 17 cycles later, in EST_LEN.
+    // t + 131; registered 17 cycles later, in EST_LEN. The last word of the sums is the cycle
+    // before start's.
     logic est_done;
     logic signed [X_W-1:0] dc_re, dc_im;
     dc_estimate u_est (
-        .clk, .rst_n, .start(est_start), .cfo, .s1_re, .s1_im, .s2_re, .s2_im,
+        .clk, .rst_n, .pre(w_v), .start(est_start), .cfo, .s1_re, .s1_im, .s2_re, .s2_im,
         .done(est_done), .dc_re, .dc_im
     );
 
