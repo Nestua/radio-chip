@@ -8204,3 +8204,22 @@ The reader found a gap in the gate: without the reset of `bank`, `make -C hw det
 
 **Review** (an independent reader): no fault. Gated against ungated in lockstep over 180 million clocks, 22.3 million samples (5.42 million correlations abandoned) and 1.52 million resets: outputs, window, stages and sum the same; nine mutants of the enable are caught.
 Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` … `w[4]`, or closed in reset. They differ only in values the header calls meaningless (what is left of an abandoned correlation; samples offered in reset), so the gate stays as it is.
+
+## 2026-12-27 · R0-19 · `co20`: the whole with `det_b`'s new history and the correlator's clock gate
+
+`co19`'s recipe and seed with the netlist `gd9`; checks and power as for `co18` (`silicon_probe.md`).
+
+| | `co19` | `co20` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.13 / −3.43 ns | **+0.18** / −3.25 ns |
+| Hold, typical / fast / slow, with the pins | +0.15 / +0.13 / +0.21 | +0.28 / +0.18 / +0.48 |
+| 54 Mb/s | 144.8 mW | **138.2** |
+| 6 Mb/s | 104.5 | **97.9** |
+| Noise search | 61.4 | **54.8** |
+| Only the clock running | 27.4 | **24.2** |
+| IR drop, 54 Mb/s | 0.09 % | 0.10 % |
+
+- No routing or antenna violations. In each mode's replay every output value is right (235 968 in all).
+- **Where it went**, noise search, against `co18` (`co19` was not split): `det_b`'s cells but its clock buffers 5.53 → 3.62 mW and its buffers behind gates 1.33 → 0.21; the correlator's buffers before gates 1.89 → 0.47.
+- The enables of the gates behind the correlator's `w`: setup +2.55 / +3.79 / +0.18 ns (typical / fast / slow), hold +0.57 / +0.36 / +0.98. Behind the decision's `busy`: +1.96 / +3.21 / −0.25. Behind `awake_q`: +1.83 / +3.20 / −0.61. Two of the three miss at the slow corner, where 160 MHz is not met anyway; a lower clock there has to count them too.
+- **Left before the gates** in a noise search, 11.7 mW (`co18`: 15.0): search 2.1, hand-off 2.0, latch 1.5, detectors 2.3. These blocks work at every sample, so a gate over a block would save only part of it.
