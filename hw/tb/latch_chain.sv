@@ -47,7 +47,7 @@ module latch_chain
         .out_h_re(), .out_h_im()                // the decision's copy (gates: front, rx_top)
     );
     det_a u_det (
-        .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(clr[3]),
+        .clk, .rst_n, .in_next(in_valid), .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(clr[3]),
         .search_en(1'b1), .theta(THETA_BITS'(THETA_NUM)),
         .c_valid, .c_re, .c_im,
         .w_re(), .w_im(), .s_sum(),             // det_b's (gate: make -C hw det_b)

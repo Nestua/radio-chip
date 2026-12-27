@@ -104,7 +104,7 @@ module rx_front
     logic [STF_PERIOD-1:0][DET_BITS-1:0] w_re, w_im;
     logic [2*DET_BITS+4:0]        s_sum;
     det_a u_det (
-        .clk, .rst_n, .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(acquired),
+        .clk, .rst_n, .in_next(in_valid), .in_valid(y_valid), .in_re(y_re), .in_im(y_im), .clear(acquired),
         .search_en(s_en), .theta,
         .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .w_re(w_re), .w_im(w_im), .s_sum(s_sum),
         .out_valid(d_valid), .fire, .rise, .event_o(event_d)

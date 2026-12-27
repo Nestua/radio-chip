@@ -99,12 +99,17 @@ struct Gate {
         dut.in_valid = 0;
         dut.clear = 0;
         dut.theta = static_cast<uint32_t>(seg.theta);
+        dut.in_next = 0;  // in_valid of the next cycle (det_a)
         tick();
+        dut.in_next = !seg.s.empty();
         tick();
         dut.rst_n = 1;
         for (size_t n = 0; n < seg.s.size(); ++n) {
             Sample x = seg.s[n];
             x.cycle = cycle + 1;
+            const int idle = (n % 5 == 4 ? 1 : 0) + (n % 13 == 12 ? 2 : 0);
+            const bool more = n + 1 < seg.s.size();
+            dut.in_next = more && idle == 0;
             dut.in_valid = 1;
             dut.in_re = static_cast<uint32_t>(x.yr) & ((1u << kYBits) - 1);
             dut.in_im = static_cast<uint32_t>(x.yi) & ((1u << kYBits) - 1);
@@ -116,14 +121,16 @@ struct Gate {
             dut.in_re = 0xfff;  // garbage while idle
             dut.in_im = 0x1000;
             dut.search_en = static_cast<uint8_t>(!x.search);  // garbage while idle
-            if (n % 5 == 4) tick();
-            if (n % 13 == 12) {
-                tick();
+            for (int i = 0; i < idle; ++i) {
+                dut.in_next = more && i == idle - 1;
                 tick();
             }
         }
         dut.in_valid = 0;
-        for (int i = 0; i < 32; ++i) tick();
+        for (int i = 0; i < 32; ++i) {
+            dut.in_next = i == 31;  // the junk below
+            tick();
+        }
         if (!want_y.empty() || !want_d.empty()) {
             std::fprintf(stderr, "%s: %zu C and %zu fire outputs missing\n", seg.label.c_str(),
                          want_y.size(), want_d.size());
@@ -133,6 +140,7 @@ struct Gate {
         junk = true;
         for (int k = 0; k < 3; ++k) {
             dut.in_valid = 1;
+            dut.in_next = k < 2;
             dut.in_re = 0xfff;
             dut.in_im = 0x1000;
             tick();
