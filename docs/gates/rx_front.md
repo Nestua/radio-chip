@@ -8172,3 +8172,19 @@ extracted, 160 MHz, seed 1. `corner.sh` now also prints the worst hold path betw
 - IR drop 3.30 % (`ir_drop.sh`). 673 antenna cells, 6 287 clock buffers, as `fg1`'s tree.
 - Commands: `corner.sh fg3 typ|fast|slow rx_front`, `ir_drop.sh fg3_rx_front`, `switching/power.sh`
   as in the entry of `fg2`.
+
+## 2026-12-27 · R0-19 · `det_b` writes one word of its history a sample, not 48
+
+**Why.** `det_b` kept |m|² of the last 48 samples in a shift register: 1 728 flip-flops, all of which moved at every sample. In a noise search of `co18` they took 2.28 mW, and the clock buffers behind the block's gates 1.33 mW more. The detectors run in a packet too.
+
+**The RTL.** num is a *sum* of the words 16, 32 and 48 samples back, so their order does not matter. The history is now three banks of 16 words. The three words at one address are the three wanted, and the new one takes the oldest's place: 36 flip-flops are written a sample. A count of the address and of the bank is new (6 flip-flops), and a choice of one in 16 in each bank stands before the sum. No latency or output changes.
+
+**G3**: `make -C hw det_b front rx_top lint`: 0 mismatches, vectors unchanged.
+
+**Mutants of `det_b`:**
+- Refused, six: the bank never past the second (45 135 mismatches), one bank only (45 864), a bank read twice (44 955), the address by 2 (46 732), the count running without a sample (47 620), the bank not turning back to the first (34 025).
+- Pass, four, because they are the same function: the bank turned at address 14 or twice a lap, the address by 3, the count one stage earlier. Each still puts the three words at one address and overwrites the oldest.
+
+**Alone** (`ONLY=det_b tools/syn/ihp_sg13g2/front_mem_blocks.sh db3 <src>`): 0.368 mm² in synthesis (`db2`: 0.337, +9 %, the three choices); 160 MHz met with +0.86 ns, the worst path from the address to num.
+
+**Gated netlist** (`gd8`: the whole with this and the decision's clock gate): 396 clock gates (`gd7`: 348, one more for each word of the history); `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
