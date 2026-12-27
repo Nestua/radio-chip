@@ -8241,3 +8241,5 @@ Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` â€
 
 **Review** (an independent reader): no fault. Old and new in lockstep over 720 million clocks from 60 seeds, directly and behind the DC blocker: 561 million samples, 671 000 resets, gaps of 0 to over 32 clocks, full scale included, no difference.
 The bench also covers what the repository's gates do not: a sample offered in the DC blocker's reset (`in_next` with no sample after it) and gaps of more than three clocks in `det_a` alone. In the whole, `in_next` puts the enable of 26 flip-flops on the pin `in_valid`: its timing is to be read in the layout.
+
+**Gated netlist** (`gd10`: the whole of `gd9` with this): 413 clock gates (`gd9`: 397, one more for each of the 16 words); `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
