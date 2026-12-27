@@ -474,7 +474,7 @@ So 32 mW less at 54 Mb/s and 1 mW more at rest. The cells grow by 0.14 mm², 0.0
 later by a block of 1 to 3 steps, which the receiver does not do and whose bits it would ignore; the header says so now. The bench was a temporary one and is not in the repo.
 
 **In the whole, `co15_rx_all`: 0.148 W at 54 Mb/s for 0.181.** `co14`'s netlist, seed and settings with `mvb` in place of `mv5`. **It is not the layout of this RTL:** the set-up held an old copy of `rx_data_n.sv`, without the longer wait at a cut packet's end, so that chip would lose such a packet's last octet. The vectors of the whole had
-no such case and did not show it; `rvec` has one now (`stronger_inside_waits12`): the netlist of `co15` is refused with 28 mismatches, that of `co16` passes with 0. The difference is one 4-bit counter and its comparison: the figures stand for the decoder's share, not as evidence that the RTL closes. The layout of the RTL as it is comes next (`co16`). The copies in `co1` to `co14` were compared with their sources and are right.
+no such case and did not show it; `rvec` has one now (`stronger_inside_waits12`): the netlist of `co15` is refused with 28 mismatches, that of `co16` passes with 0. The difference is one 4-bit counter and its comparison: the figures stand for the decoder's share, not as evidence that the RTL closes. The layouts of the RTL as it is are below. The copies in `co1` to `co14` were compared with their sources and are right.
 
 Typical corner: closes with +0.10 ns (`co14` +0.06); no setup, hold, routing or antenna violations. Hold with the blocks' pins, worst: +0.11 typical, +0.04 fast, +0.31 slow; setup at the slow corner −3.20. IR drop on VDD at 54 Mb/s 0.25 % (`co14` 0.15). The flow's design area is 12.009 mm² for 13.069: the decoder's block has a shorter side.
 
@@ -486,3 +486,6 @@ Typical corner: closes with +0.10 ns (`co14` +0.06); no setup, hold, routing or 
 | `off` | 1.2 → 2.4 | 42.0 → **40.6** |
 
 All 235 968 output values checked are right. About 3 mW of each whole's difference lie outside the blocks; why was not looked into. One layout against one.
+
+**2026-12-27: the RTL as it is, in the whole, closes: `co18_rx_all`, +0.11 ns** at the typical corner; no setup, hold, routing or antenna violations; hold with the blocks' pins, worst: +0.34 typical, +0.21 fast, +0.41 slow; setup at the slow corner −3.65. It has the same decoder block (`mvb`), the CORDIC's shorter path of the same day
+(`rx_data.md`) and the data path's clock gate. Before the CORDIC's change it missed on that one path: `co16` −0.03, `co17` (another seed) −0.05. No layout was made with this decoder and without the clock gate, except `co15`.
