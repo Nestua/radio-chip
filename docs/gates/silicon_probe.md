@@ -5196,3 +5196,13 @@ About 8 mW less where no packet is, the 6 expected and a little more; 1 to 2 mW 
 Its power is in the table above. Against `co14`, the last whole on `main` before the decoder's memory, the CORDIC and this gate: 180.7 → 148.6 mW at 54 Mb/s, 112.1 → 108.2 at 6 Mb/s, 75.8 → 64.9 in a noise search, 42.0 → 31.4 with only the clock running.
 
 After the clock tree the flow reported −2.53 ns, at a register behind two gates in a row; with the wires of the global route it was −0.04. The figure of that step is the placement's estimate and says little here either.
+
+### 2026-12-27 · The acquisition decision's clock stands still outside a decision
+
+**Why.** In a noise search of `co13`, 3.7 mW of the clock buffers before any gate fed `rx_decide`, which works only from an accepted candidate's strobe to its result. The registers of its arithmetic already hold then; the buffers in front of the synthesis's gates did not rest.
+
+**The RTL.** A `clock_gate` (`hw/rtl/lib/`) over the block but the history's memory and its write address: on from the strobe's own cycle to `dec_valid`'s, and in reset. No output moves. `front_mem_blocks.sh` takes the gate's cell (not run since).
+
+**G3**: `make -C hw decide decide_t1 front handoff rx_top lint`: 0 mismatches, vectors unchanged. Mutants, each refused: the strobe not starting the clock (829 mismatches in `decide`, 480 in `decide_t1`), the clock not kept through the decision and stopped two cycles before its end (the blocks' own checks stop both gates), no clock in reset (stopped by a check in `decide`; `decide_t1` passes).
+
+**Gated netlist** (`gd7`: `gd6` with this change): 348 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
