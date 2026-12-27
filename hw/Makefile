@@ -115,7 +115,7 @@ SRC_rx_data   := $(GEN_RTL) $(GEN_FFT) $(GEN_CHAN) $(GEN_SYM) $(GEN_TRK) rtl/rou
                  rtl/cordic_share.sv rtl/lib/addround_alone.sv rtl/lib/shclip_alone.sv rtl/nco_table.sv rtl/rx_sym_slice.sv rtl/rx_symbol_n.sv rtl/rx_symbol.sv rtl/rx_track_n.sv rtl/rx_track.sv rtl/rx_deint.sv rtl/viterbi.sv \
                  rtl/conv_encoder.sv rtl/rx_signal.sv rtl/rx_octets.sv rtl/rx_data_n.sv rtl/rx_data.sv
 SRC_round_sat := rtl/round_sat.sv tb/round_sat_bank.sv
-SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/ltf_corr.sv
+SRC_ltf_corr  := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/clock_gate.sv rtl/ltf_corr.sv
 SRC_cordic_arb := $(GEN_RTL) rtl/cordic_iter.sv rtl/cordic_arb.sv
 SRC_cordic_iter := $(GEN_RTL) rtl/cordic_iter.sv
 SRC_nco       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/nco.sv
@@ -125,7 +125,7 @@ SRC_latch     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/li
                  rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv tb/latch_chain.sv
 SRC_search    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
                  rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
-                 tb/search_chain.sv
+                 rtl/lib/clock_gate.sv tb/search_chain.sv
 SRC_search_alone := $(GEN_RTL) $(ALONE) rtl/lib/ram_1w1r.sv rtl/rx_search.sv
 SRC_decide   := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
                  rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
@@ -418,6 +418,8 @@ det_b: vectors/det_b.txt
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det_b --top-module det_b_chain \
 		$(SRC_det_b) tb/tb_det_b.cpp -o sim_det_b
 	./obj_dir/det_b/sim_det_b vectors/det_b.txt
+	@# 16 power-up states: the count of its history's banks has one value that only a reset clears
+	for s in $$(seq 1 16); do ./obj_dir/det_b/sim_det_b vectors/det_b.txt +verilator+rand+reset+2 +verilator+seed+$$s || exit 1; done
 
 # Three builds: D_SAMPLES = 3 at R = 9 and R = 16 (the 10 MHz mode), D_SAMPLES = 4 at R = 7 and
 # at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 5 and 6, the only ones with two

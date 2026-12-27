@@ -60,11 +60,22 @@ module ltf_corr
     // Full width of the model's sum, Z + T + 8 bits (|c| ≤ 128·2^(Z−1)·2^(T−1)·2).
     localparam int FULL  = Z_BITS + TAP_BITS + 8;
 
+    // ---- the data's clock -------------------------------------------------------------------
+    // The window and the stages up to the sum stand still outside a search, clock buffers and
+    // all: gclk runs from the taking of a sample with in_en to the last of its clocks in stage 6.
+    // The marks (a sample left out has some too, for its out_valid) and the
+    // result stay on clk.
+    logic       run;
+    logic       act;        // the sample in hand is to be correlated (in_en)
+    logic [5:1] w;          // stage 1 … 5 holds a clock of a sample to be correlated
+    logic       gclk;
+    clock_gate u_clk (.clk, .en((in_valid && in_en) || (run && act) || w != '0), .gclk);
+
     // ---- window: win[0] oldest, win[N-1] newest --------------------------------------------
     logic signed [Z_BITS-1:0] win_re [N];
     logic signed [Z_BITS-1:0] win_im [N];
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         if (in_valid && in_en) begin
             for (int k = 0; k < N - 1; k++) begin
                 win_re[k] <= win_re[k+1];
@@ -78,8 +89,6 @@ module ltf_corr
     // ---- control: the clock p of the sample in hand ----------------------------------------
     logic [7:0] filled;   // valid samples since reset, saturating at N
     logic       full;     // the window of the sample in hand holds N samples
-    logic       run;
-    logic       act;      // the sample in hand is to be correlated (in_en)
     logic [2:0] ph;
 
     always_ff @(posedge clk) begin
@@ -110,10 +119,9 @@ module ltf_corr
     logic signed [Z_BITS-1:0] d_re [SLOTS], d_im [SLOTS];   // z(m + 64)
     logic [2:0] ph1;
     logic       last1;
-    logic [5:1] w;          // stage 1 … 5 holds a clock of a sample to be correlated
 
     for (genvar s = 0; s < SLOTS; s++) begin : g_sel
-        always_ff @(posedge clk) begin
+        always_ff @(posedge gclk) begin
             if (run && act) begin
                 for (int p = 0; p < R; p++) begin
                     if (ph == 3'(p)) begin
@@ -151,7 +159,7 @@ module ltf_corr
             k    = {ph1, 2'(s)};
             real_taps = k == 5'd0;
         end
-        always_ff @(posedge clk) begin
+        always_ff @(posedge gclk) begin
             if (w[1]) begin
                 if (real_taps) begin
                     // t(0)·u(0) + t(32)·u(32): both taps real.
@@ -187,7 +195,7 @@ module ltf_corr
         smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ia (.a(xi_a[gs]), .b(t_a[gs]), .y(wi_a[gs]));
         smul_alone #(.AW(S_W), .BW(TAP_BITS)) u_ib (.a(xi_b[gs]), .b(t_b[gs]), .y(wi_b[gs]));
     end
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         if (w[2]) begin
             for (int s = 0; s < SLOTS; s++) begin
                 pr_a[s] <= wr_a[s];
@@ -202,7 +210,7 @@ module ltf_corr
     logic signed [Q_W-1:0] q_re [SLOTS], q_im [SLOTS];
     logic                  first4, last4;
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         if (w[3]) begin
             for (int s = 0; s < SLOTS; s++) begin
                 q_re[s] <= Q_W'(pr_a[s]) + Q_W'(pr_b[s]);
@@ -215,7 +223,7 @@ module ltf_corr
     logic signed [G_W-1:0] g_re, g_im;
     logic                  first5, last5;
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         if (w[4]) begin
             g_re <= (G_W'(q_re[0]) + G_W'(q_re[1])) + (G_W'(q_re[2]) + G_W'(q_re[3]));
             g_im <= (G_W'(q_im[0]) + G_W'(q_im[1])) + (G_W'(q_im[2]) + G_W'(q_im[3]));
@@ -226,7 +234,7 @@ module ltf_corr
     logic signed [FULL-1:0] acc_re, acc_im;
     logic                   last6;
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         if (w[5]) begin
             acc_re <= first5 ? FULL'(g_re) : acc_re + FULL'(g_re);
             acc_im <= first5 ? FULL'(g_im) : acc_im + FULL'(g_im);

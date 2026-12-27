@@ -28,7 +28,7 @@
 //
 // Stream: one sample per in_valid, never stalls. Pipeline: the tap terms and their half-sums
 // (stage 1), m, with E beside it in det_a (2), the squares of m and B_TAP_ENERGY·E (3),
-// |m|² into a 48-deep history and num (4), the compare (5). Counted from the edge that takes
+// |m|² into a history of 48 samples and num (4), the compare (5). Counted from the edge that takes
 // the sample: m_valid 1 edge after it, s_valid (num, E) 3, out_valid (fire, event) 4. The history of |m|² has no reset: a
 // saturating sample counter decides what of it is used, as in the model.
 
@@ -67,7 +67,6 @@ module det_b
     localparam int E_W    = 2 * D + 5;
     localparam int K_W    = 2 * D + 12;                // B_TAP_ENERGY·E
     localparam int CMP_W  = 2 * D + 13 + THETA_B_BITS;
-    localparam int DL     = LAG * (MATCHED_PERIODS - 1); // |m|² of the 48 samples before
     if (MATCHED_PERIODS != 4 || LAG != 16 || B_TAP_ENERGY >= 128) begin : g_shape
         $error("det_b: built for four periods of 16 and ‖q‖² below 128");
     end
@@ -184,25 +183,38 @@ module det_b
     // ---- stage 4: |m|² into the history, num
     logic [M2_W-1:0]  m2_n;
     logic [NUM_W-1:0] num_n;
-    logic [M2_W-1:0]  dl [0:DL-1];                     // |m|² of the 48 samples before
+    // |m|² of the 48 samples before: three banks of 16 words. At address `at` they hold the
+    // samples 16, 32 and 48 before this one, in an order that turns with `bank`; num is their
+    // sum, so the order does not matter. The new word takes the oldest's place: one word's clock
+    // runs a sample, where a shift register runs all 48.
+    localparam int BANKS = MATCHED_PERIODS - 1;
+    logic [M2_W-1:0]          dl [0:BANKS-1][0:LAG-1];
+    logic [$clog2(LAG)-1:0]   at;
+    logic [$clog2(BANKS)-1:0] bank;                    // the bank with the oldest word
     sum_alone #(.W(M2_W), .NA(2), .NB(0)) u_m2
         (.a({M2_W'(sq_re3), M2_W'(sq_im3)}), .b('0), .y(m2_n));
     sum_alone #(.W(NUM_W), .NA(2 + MATCHED_PERIODS - 1), .NB(0)) u_num
-        (.a({NUM_W'(sq_re3), NUM_W'(sq_im3), NUM_W'(dl[LAG-1]), NUM_W'(dl[2*LAG-1]),
-             NUM_W'(dl[3*LAG-1])}), .b('0), .y(num_n));
+        (.a({NUM_W'(sq_re3), NUM_W'(sq_im3), NUM_W'(dl[0][at]), NUM_W'(dl[1][at]),
+             NUM_W'(dl[2][at])}), .b('0), .y(num_n));
     logic [K_W-1:0]          ke4;
     logic                    ok4, en4, v4;
     logic [THETA_B_BITS-1:0] th4;                      // theta_b, registered once
     always_ff @(posedge clk) begin
         if (v3) begin
-            dl[0] <= m2_n;
-            for (int i = 1; i < DL; i++) dl[i] <= dl[i-1];
+            dl[bank][at] <= m2_n;
             num <= full3 ? num_n : '0;
             e   <= e3;
             ke4 <= ke3;
             ok4 <= full3 && nz3;
             en4 <= en3;
             th4 <= theta_b;
+        end
+        if (!rst_n) begin
+            at   <= '0;
+            bank <= '0;
+        end else if (v3) begin
+            at <= at + 1'b1;                           // LAG = 16: wraps
+            if (int'(at) == LAG - 1) bank <= int'(bank) == BANKS - 1 ? '0 : bank + 1'b1;
         end
         if (!rst_n) v4 <= 1'b0;
         else        v4 <= v3;

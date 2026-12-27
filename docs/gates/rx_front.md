@@ -8172,3 +8172,54 @@ extracted, 160 MHz, seed 1. `corner.sh` now also prints the worst hold path betw
 - IR drop 3.30 % (`ir_drop.sh`). 673 antenna cells, 6 287 clock buffers, as `fg1`'s tree.
 - Commands: `corner.sh fg3 typ|fast|slow rx_front`, `ir_drop.sh fg3_rx_front`, `switching/power.sh`
   as in the entry of `fg2`.
+
+## 2026-12-27 · R0-19 · `det_b` writes one word of its history a sample, not 48
+
+**Why.** `det_b` kept |m|² of the last 48 samples in a shift register: 1 728 flip-flops, all of which moved at every sample. In a noise search of `co18` they took 2.28 mW, and the clock buffers behind the block's gates 1.33 mW more. The detectors run in a packet too.
+
+**The RTL.** num is a *sum* of the words 16, 32 and 48 samples back, so their order does not matter. The history is now three banks of 16 words. The three words at one address are the three wanted, and the new one takes the oldest's place: 36 flip-flops are written a sample. A count of the address and of the bank is new (6 flip-flops), and a choice of one in 16 in each bank stands before the sum. No latency or output changes.
+
+**G3**: `make -C hw det_b front rx_top lint`: 0 mismatches, vectors unchanged.
+
+**Mutants of `det_b`:**
+- Refused, six: the bank never past the second (45 135 mismatches), one bank only (45 864), a bank read twice (44 955), the address by 2 (46 732), the count running without a sample (47 620), the bank not turning back to the first (34 025).
+- Pass, four, because they are the same function: the bank turned at address 14 or twice a lap, the address by 3, the count one stage earlier. Each still puts the three words at one address and overwrites the oldest.
+
+**Alone** (`ONLY=det_b tools/syn/ihp_sg13g2/front_mem_blocks.sh db3 <src>`): 0.368 mm² in synthesis (`db2`: 0.337, +9 %, the three choices); 160 MHz met with +0.86 ns, the worst path from the address to num.
+
+**Gated netlist** (`gd8`: the whole with this and the decision's clock gate): 396 clock gates (`gd7`: 348, one more for each word of the history); `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**Review** (an independent reader): no fault. The new and the old block in lockstep over 173 million clocks, 1.41 million resets and 20 120 power-ups: every output equal from its first valid on; the reader's bench refuses the six mutants.
+The reader found a gap in the gate: without the reset of `bank`, `make -C hw det_b` passed. `bank` has two bits and three values, and only a power-up can give the fourth. The gate now runs the vectors from 16 random power-up states as well, and that mutant fails (2 mismatches with seed 2).
+
+## 2026-12-27 · R0-19 · The search correlator's data behind a clock gate
+
+**Why.** `ltf_corr` works only while a search is open; its registers hold otherwise. The clock buffers in front of their gates took 1.89 mW of `co18` all the same, in every mode.
+
+**The RTL.** The window and the stages up to the sum run on a `clock_gate`'s clock, on from the taking of a sample with `in_en` to its last clock in stage 6. The marks and the result stay on `clk`: `out_valid` comes for samples outside a search too. No output moves.
+
+**G3**: `make -C hw ltf_corr search front rx_top lint`: 0 mismatches, vectors unchanged. Mutants of the enable, each refused by `ltf_corr`: without the taking (12 323 mismatches), without the sample's eight clocks (4 925), without the stages (9 456), without the last stage, `w[5]` (8 398).
+
+**Gated netlist** (`gd9`: `gd8` with this): 397 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**Review** (an independent reader): no fault. Gated against ungated in lockstep over 180 million clocks, 22.3 million samples (5.42 million correlations abandoned) and 1.52 million resets: outputs, window, stages and sum the same; nine mutants of the enable are caught.
+Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` … `w[4]`, or closed in reset. They differ only in values the header calls meaningless (what is left of an abandoned correlation; samples offered in reset), so the gate stays as it is.
+
+## 2026-12-27 · R0-19 · `co20`: the whole with `det_b`'s new history and the correlator's clock gate
+
+`co19`'s recipe and seed with the netlist `gd9`; checks and power as for `co18` (`silicon_probe.md`).
+
+| | `co19` | `co20` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.13 / −3.43 ns | **+0.18** / −3.25 ns |
+| Hold, typical / fast / slow, with the pins | +0.15 / +0.13 / +0.21 | +0.28 / +0.18 / +0.48 |
+| 54 Mb/s | 144.8 mW | **138.2** |
+| 6 Mb/s | 104.5 | **97.9** |
+| Noise search | 61.4 | **54.8** |
+| Only the clock running | 27.4 | **24.2** |
+| IR drop, 54 Mb/s | 0.09 % | 0.10 % |
+
+- No routing or antenna violations. In each mode's replay every output value is right (235 968 in all).
+- **Where it went**, noise search, against `co18` (`co19` was not split): `det_b`'s cells but its clock buffers 5.53 → 3.62 mW and its buffers behind gates 1.33 → 0.21; the correlator's buffers before gates 1.89 → 0.47.
+- The enables of the gates behind the correlator's `w`: setup +2.55 / +3.79 / +0.18 ns (typical / fast / slow), hold +0.57 / +0.36 / +0.98. Behind the decision's `busy`: +1.96 / +3.21 / −0.25. Behind `awake_q`: +1.83 / +3.20 / −0.61. Two of the three miss at the slow corner, where 160 MHz is not met anyway; a lower clock there has to count them too.
+- **Left before the gates** in a noise search, 11.7 mW (`co18`: 15.0): search 2.1, hand-off 2.0, latch 1.5, detectors 2.3. These blocks work at every sample, so a gate over a block would save only part of it.

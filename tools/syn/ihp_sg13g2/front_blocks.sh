@@ -37,6 +37,6 @@ EOC
 }
 mk nco       nco.sv
 mk det_a     det_a.sv
-mk ltf_corr  ltf_corr.sv
+mk ltf_corr  ../../tools/syn/ihp_sg13g2/clock_gate.sv ltf_corr.sv
 mk ltf_corr1 ltf_corr1.sv
 date +%H:%M
