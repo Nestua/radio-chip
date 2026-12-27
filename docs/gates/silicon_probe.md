@@ -5151,3 +5151,48 @@ into the packet's age counter; the next one is at +0.30. Hold with the blocks' p
 
 **Setting.** `hard/block.sh` takes `CTS_BUF`, `sg13g2_buf_8` unless given; `CTS_BUF=""` leaves the choice to the flow, as for the blocks before these. Checked by running the script with a stub in place of `probe_run.sh`: the line it writes is that of the three runs, and without the setting its configuration has only that line less. The three runs
 themselves were started from copies of the older set-ups, not by the script.
+
+### 2026-12-26 · The data path's clock stands still between packets
+
+**Why.** In a noise search `co13`'s clock buffers took 27 mW, 21.9 of them the 946 buffers that stand before any gate and never rest (per cell, shared out among the blocks whose flip-flops they feed). About 6 mW of that feeds `rx_data_n`, which has nothing to do until a packet comes. The synthesis's gates cannot take it: each stands behind those buffers.
+
+**The RTL.** `hw/rtl/lib/clock_gate.sv`, the wrapper ADR 0004 asks for (item 2): a latch and an AND, for the open flow `sg13g2_lgcp_1`. All of `rx_data_n` runs behind one: its clock stops after 255 cycles with no beat offered, no packet open and none waiting for its end; a beat offered starts it in its own cycle, so no output
+moves. An FPGA build puts a wire in its place.
+
+**G3**: `make -C hw rx_data rx_data_n rx_top rx_top_n lint`: 0 mismatches, no event moved. The runs of `rx_data` had no silence long enough for the clock to stop (it ran in every cycle), so `rvec` has three more (`silent-behind-*`: 3 000 clocks behind SIGNAL's window, behind the last data window, between two packets). In `rx_top`'s the
+clock runs in 59 % of the cycles. Mutants: a clock that may stop in an open packet (107 mismatches in `rx_data`) or before a cut packet's end (5 439 in `rx_top`), and one that a beat starts a cycle late (14) are refused; a shorter wait of 60 or 8 cycles passes: the 255 are a margin, and no output is known to need them.
+
+**Review** (an independent reader): the block against itself with the clock always running, in lockstep over 3.4 million cycles with random gaps, cuts, marks and resets, for 1, 2 and 8 chains: no difference. The bench was a temporary one.
+
+**Gated netlist** (`gd5`, with the decoder of `viterbi.md`, 2026-12-26): 346 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**The set-ups.** `rx_all.sh` and `rx_data_n_area.sh` supply the gate's cell (not run yet since; `co16`'s set-up was made by hand). `synth.sh` refuses a set-up whose copies of sources differ from the source: `co15` had an old one. Tried on a right one, that old one, and one with a parameter changed.
+
+**In the whole, `co16_rx_all`** (netlist `gd5`; the blocks, seed and settings of `co15`): **does not close, −0.03 ns** at the typical corner, one endpoint: inside `rx_data_n`'s CORDIC, `n_im[5]` to `x[14]`. `co15`'s worst path in the CORDIC had +0.49, with the same source of that block. No hold, routing or antenna violations; hold with the blocks' pins,
+worst: +0.17 typical, +0.12 fast, +0.25 slow; setup at the slow corner −3.70. IR drop on VDD at 54 Mb/s 0.15 % (`co15` 0.25).
+
+The CORDIC alone (`IN_REG = 1`; Yosys with the flow's speed script, placed and repaired at a 3.5 ns clock, no clock tree, wires estimated) has its worst path between registers at 4.0 ns, where `co16`'s path takes 6.1.
+
+**A second seed misses too: `co17_rx_all`** (`co16` with placement seed 1): **−0.05 ns**, one endpoint, the same path's (`n_re[34]` to `x[12]`). So it is not one unlucky placement. No hold, routing or antenna violations; hold with the blocks' pins, worst: +0.22 typical, +0.13 fast, +0.37 slow; setup at the slow corner −3.74. The path is made shorter in the RTL: `rx_data.md`, 2026-12-27.
+The last antenna violation went in the seventh round of repair: the flow's five would have left it.
+
+A tree in place of the ripple over
+the leading-one search was tried and dropped: 4.4 ns, slower than what the synthesis makes of the ripple. Mended on the way: `cordic_norm_eq.sh` could not read `cordic_iter.sv` since that has `IN_REG`; it now proves today's normalisation equal to the one before `95975d9` for every input, and refuses one with a shift changed.
+
+The gate's enable, where the beat offered passes a 17-bit comparison in the hand-off first, read at every gate its register `awake_q` reaches (the flow copies the gate; 12 in `co16`, 14 in `co18` below), worst in ns: setup +1.87 typical, +3.41 fast, −0.85 slow, where the whole misses by 3.70; hold +0.62, +0.43, +0.96. In `co18`: setup +2.47, +3.68, +0.25; hold +0.67, +0.45, +1.07. It is not what limits the clock.
+
+Power from recorded switching on each layout's wires, all 235 968 output values checked right in each:
+
+| Mode | `co15` → `co16`, mW | `co17`, mW | `co18`, mW |
+|---|---|---|---|
+| `rate7` | 147.6 → 148.8 | 149.2 | 148.6 |
+| `rate0` | 106.9 → 108.6 | 109.0 | 108.2 |
+| `noise` | 74.3 → **66.6** | 66.5 | 64.9 |
+| `off` | 40.6 → **33.0** | 32.7 | 31.4 |
+
+About 8 mW less where no packet is, the 6 expected and a little more; 1 to 2 mW more in a packet. `co16` and `co17`, two seeds of one netlist, agree within 0.4 mW; `co15` is one layout, so how much of the rise in a packet is the gate is not known.
+
+**2026-12-27: with the CORDIC's path shortened the whole closes: `co18_rx_all`, +0.11 ns** (netlist `gd6`, the seed and settings of `co16`; `g3.sh rx_top` 0 mismatches). No setup, hold, routing or antenna violations; hold with the blocks' pins, worst: +0.34 typical, +0.21 fast, +0.41 slow; setup at the slow corner −3.65; the flow's design area 12.011 mm²; IR drop on VDD at 54 Mb/s 0.11 %.
+Its power is in the table above. Against `co14`, the last whole on `main` before the decoder's memory, the CORDIC and this gate: 180.7 → 148.6 mW at 54 Mb/s, 112.1 → 108.2 at 6 Mb/s, 75.8 → 64.9 in a noise search, 42.0 → 31.4 with only the clock running.
+
+After the clock tree the flow reported −2.53 ns, at a register behind two gates in a row; with the wires of the global route it was −0.04. The figure of that step is the placement's estimate and says little here either.

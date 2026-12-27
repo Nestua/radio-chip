@@ -30,7 +30,7 @@ module $top (input wire clk, input wire rst_n, input wire [15:0] ratio,
 endmodule
 \`default_nettype wire
 EOV
-  files="$common /work/ram_1w1r_ihp.sv"
+  files="$common /work/ram_1w1r_ihp.sv /work/clock_gate_ihp.sv"
   for f in $rtl; do files="$files /repo/hw/rtl/$f"; done
   files="$files /work/$top.sv"
   cat > "$d/$top/config.mk" <<EOC
@@ -45,7 +45,7 @@ export PLACE_DENSITY ?= 0.60
 export TNS_END_PERCENT = 100
 export SYNTH_MEMORY_MAX_BITS = 16384
 EOC
-  cp -r "$M/macros" "$d/"; cp "$M/ram_1w1r_ihp.sv" "$d/"
+  cp -r "$M/macros" "$d/"; cp "$M/ram_1w1r_ihp.sv" "$d/"; cp "$(dirname "$0")/clock_gate.sv" "$d/clock_gate_ihp.sv"
   grep -E '^export ADDITIONAL_' "$M/rx_data/config.mk" >> "$d/$top/config.mk"
   cat > "$d/$top/constraint.sdc" <<EOC
 current_design $top

@@ -15,6 +15,9 @@ for name, path in (("old", sys.argv[1]), ("new", sys.argv[2])):
     s = open(path).read()
     body = s[s.index("    // ---- block normalisation"):s.index("    // ---- the registers")]
     zero = re.search(r"^\s*zero\s*<=\s*(.*?);", s, re.M).group(1)
+    if zero == "n_zero":                     # since IN_REG: the operands and the condition have names
+        zero = re.search(r"wire n_zero = (.*?);", s).group(1)
+        body = "    wire logic signed [IN-1:0] n_re = in_re, n_im = in_im;\n" + body
     open(f"{sys.argv[3]}/{name}.sv", "w").write(f"""module norm_{name} import rx_front_rom_pkg::*; (
     input  logic signed [CORDIC_IN_BITS-1:0] in_re, in_im,
     output logic signed [CORDIC_BITS-1:0] x, y, output logic zero);

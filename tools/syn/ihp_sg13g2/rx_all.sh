@@ -129,6 +129,7 @@ if [ "${RAM_MID_FLOPS:-}" = 1 ]; then
 else
     cp "$M/ram_1w1r_ihp.sv" "$t/"
 fi
+cp "$D/clock_gate.sv" "$t/clock_gate_ihp.sv"   # hw/rtl/lib/clock_gate.sv as the library's cell
 cp "$D/rx_all.sv" "$t/"; cp "$D/$MACROS_TCL" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
 if [ -n "$DECIDE_CHANNEL" ]; then
@@ -137,7 +138,7 @@ if [ -n "$DECIDE_CHANNEL" ]; then
            -e "s|\[expr {\$ym + 10.0}\] MX|[expr {\$ym + $hc}] R0|" "$t/rx_all/macros.tcl"
     grep -c "ym [-+] $hc" "$t/rx_all/macros.tcl" | grep -qx 2 || { echo "rx_all: DECIDE_CHANNEL not applied" >&2; exit 1; }
 fi
-front=""
+front=""; [ ! -f "$SRC/hw/rtl/lib/clock_gate.sv" ] || front=" /work/clock_gate_ihp.sv"
 for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
          narrow_rd.sv rx_decide.sv rx_front.sv \
