@@ -1002,3 +1002,17 @@ octets block is shared and unchanged, and `rx_data`'s gate covers it.
 - The 8-chain probe through the open flow (area; ADR 0013's consequence).
 - Q12, the front over N chains.
 - A map changed between packets.
+
+## 2026-12-27 · G3 · `cordic_iter`: the half turn inside the first micro-rotation
+
+**Why.** The cycle after a request is taken did three things to the operands: the normalisation (a leading one over 35 bits and two shifters), the half turn (two negations, a carry chain each) and the choice of what x and y take. In two layouts of the whole with this source, `co16` (−0.03 ns at 160 MHz) and `co17`
+(−0.05, the same netlist with another placement seed), the one path that missed was this one, each time the only endpoint.
+
+**What.** The normalised operands go into x and y as they are. Only in the first micro-rotation can x be negative; there the shift is 0, so the turned vector's sums are ±x ± y of the vector not turned, and the angle's top bit is flipped. No output and no clock moves; ADR 0010 and 0012 stand.
+
+**Evidence.**
+- `make -C hw cordic_iter cordic_arb lint`: 0 mismatches over the committed vectors (6 196 cases; 2 951 and 3 038 angles).
+- SAT (Yosys): the new first step equals the old half turn and first step for every x, y and table angle, −2^17 left out, which a normalised operand (at most 2^15 in magnitude) never is. The miter was a temporary one.
+- Mutants, each refused by `cordic_iter`: no turn (2 127 mismatches), the angle's bit not flipped (2 981), the turned y's sign read the wrong way (2 076), each of the two carries of a double negation left out (345, 4 633).
+
+**Speed,** the block alone (the flow's speed script, placed and repaired at a 3.5 ns clock, no clock tree, wires estimated), worst path between registers: 4.02 → 3.57 ns with `IN_REG = 1` (the data path's), 4.08 → 3.57 with 0 (the front's two). Cells 0.0436 → 0.0411 mm² and 0.0344 → 0.0363. The whole with it is not laid out yet.
