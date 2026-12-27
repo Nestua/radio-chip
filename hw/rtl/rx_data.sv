@@ -33,7 +33,7 @@
 // rx_end status: 0 decoded, 1 seed zero (rx_octets), 2 SIGNAL failed (rx_end_info: rx_signal's
 // sig_why), 3 truncated (a mark of kind 0 or 1 before the frame's end), 4 aborted (rx_end_info
 // the mark's kind, 2 or 3). An end by a mark comes in the cycle after the mark, or once the data
-// windows complete have been decoded (their last trellis step + 7 cycles), and never before the
+// windows complete have been decoded (their last trellis step + 10 cycles), and never before the
 // verdict when SIGNAL's window was complete. The drop to every block is the end itself.
 //
 // The age (the founder, 2026-11-25; docs/gates/rx_data.md): rx_age is age, a register

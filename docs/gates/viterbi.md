@@ -433,3 +433,59 @@ Power on recorded activity, method and stimulus of the entry above, 0 wrong outp
 - Commands (`viterbi.sv` as on main a1f90d2): `clock_gate/synth.sh mv2_viterbi viterbi 8 <out>`; `probe_run.sh start mv3_viterbi <mv2's set-up with
   gated.v> <source> SYNTH_NETLIST_FILES=/work/gated.v`; `switching/power.sh <mv3's results> viterbi
   switching/viterbi_stim.py steady third idle`.
+
+## 2026-12-26 · prototype · survivors in blocks of 16 steps: 0.036 W at 54 Mb/s for 0.068 (Q39)
+
+It changes ADR 0010, decision 4 (register exchange, confirmed on 2026-11-23); the founder agreed to the amendment on 2026-12-26, on the block's figures below.
+
+**Why.** At 54 Mb/s the decoder takes 71 of the receiver's 188 mW (`co13`). Per cell (`mv4`, recorded switching): the 5 760 path flip-flops 24 mW, the multiplexers in front of them 7, the clock tree 14, buffers 9. Every path bit is
+rewritten at every step.
+
+**What.** Only the word of the last 16 steps is in register exchange, and of it only the slots already filled. At each 16th step the 64 words move into a store, and the five stores behind it move on by one. A decision takes the best state's state at the last boundary with it through the tree, then looks it up in the
+stores, two a clock. **The rule is the model's as it was**: the best state at every step, window 96, so no G2 is rerun and no decoded bit changes. The traceback memory declined in November is another design; it would have changed the model.
+
+**What it costs.** A bit comes 7 edges after its step instead of 4. A flush of fewer than 96 bits begins later still, SIGNAL's by 13 edges more, so the verdict is 16 edges (0.1 µs) later. The receiver's end after a cut packet waited for the old latency and lost the last octet: `rx_data`'s G3 found it, `rx_data_n.sv` waits
+8 edges now. The timing model (`rx_data.rs`) and the vectors that hold cycles changed with it, and so did the two tables worked by hand in `g2_rx_data_schedule.rs`: 24 octets at 54 Mb/s end 914 cycles after their first sample for 911.
+
+**G3**: `make -C hw viterbi rx_signal rx_data rx_data_n rx_top rx_top_n lint`: 0 mismatches (`viterbi`: 152 blocks, 45 214 bits). The test had the new latencies first and refused the old block (29 684 mismatches). Mutants: 22 of 22 refused, the control passes; one lived at first (state 0's word when a short block ends on a
+boundary), so `rvec` has five more blocks, of 16, 32, 48, 64 and 80 steps. Gated netlist: 0 mismatches; with the gates held open 23 604, refused.
+
+**Hardened** (`mvb`, against `mv5`: the same settings and clock buffers; typical corner, one layout each):
+
+| | `mv5`, register exchange | `mvb`, blocks of 16 |
+|---|---|---|
+| Setup, ns | +0.16 | **+0.47** |
+| Setup at the slow corner, ns | −3.36 | −3.02 |
+| Flip-flops | 7 012 | 8 514 |
+| Area of cells, mm² | 0.811 | 0.948 |
+| Side of the block at the same settings, mm | 1.81 | 1.50 |
+
+No setup, hold, routing, antenna, slew or load violations; hold is met between flip-flops at three corners.
+
+| W, recorded activity (`switching/power.sh`, 0 wrong outputs in each mode) | `mv5` | `mvb` |
+|---|---|---|
+| A step every cycle | 0.196 | **0.099** |
+| A step every third cycle (54 Mb/s) | 0.068 | **0.036** |
+| No input, clock running | 0.0013 | 0.0024 |
+
+So 32 mW less at 54 Mb/s and 1 mW more at rest. The cells grow by 0.14 mm², 0.08 of it timing repair buffers. The block's side comes from the synthesis's estimate and the same 40 % setting, so it says little about what either needs.
+
+**Review** (an independent reader, before the PR): the old and the new decoder in lockstep on random blocks, about 24 000 blocks and 2.4 million bits, with gaps, ties, full-scale values, blocks at the contract's edge, cut blocks and resets. The only difference: 9 bits at the end of blocks cut without `in_last` and followed a few edges
+later by a block of 1 to 3 steps, which the receiver does not do and whose bits it would ignore; the header says so now. The bench was a temporary one and is not in the repo.
+
+**In the whole, `co15_rx_all`: 0.148 W at 54 Mb/s for 0.181.** `co14`'s netlist, seed and settings with `mvb` in place of `mv5`. **It is not the layout of this RTL:** the set-up held an old copy of `rx_data_n.sv`, without the longer wait at a cut packet's end, so that chip would lose such a packet's last octet. The vectors of the whole had
+no such case and did not show it; `rvec` has one now (`stronger_inside_waits12`): the netlist of `co15` is refused with 28 mismatches, that of `co16` passes with 0. The difference is one 4-bit counter and its comparison: the figures stand for the decoder's share, not as evidence that the RTL closes. The layouts of the RTL as it is are below. The copies in `co1` to `co14` were compared with their sources and are right.
+
+Typical corner: closes with +0.10 ns (`co14` +0.06); no setup, hold, routing or antenna violations. Hold with the blocks' pins, worst: +0.11 typical, +0.04 fast, +0.31 slow; setup at the slow corner −3.20. IR drop on VDD at 54 Mb/s 0.25 % (`co14` 0.15). The flow's design area is 12.009 mm² for 13.069: the decoder's block has a shorter side.
+
+| Mode | The decoder, mW | The whole, `co14` → `co15`, mW |
+|---|---|---|
+| `rate7` | 65.4 → 35.2 | 180.7 → **147.6** |
+| `rate0` | 8.4 → 6.1 | 112.1 → **106.9** |
+| `noise` | 1.2 → 2.4 | 75.8 → **74.3** |
+| `off` | 1.2 → 2.4 | 42.0 → **40.6** |
+
+All 235 968 output values checked are right. About 3 mW of each whole's difference lie outside the blocks; why was not looked into. One layout against one.
+
+**2026-12-27: the RTL as it is, in the whole, closes: `co18_rx_all`, +0.11 ns** at the typical corner; no setup, hold, routing or antenna violations; hold with the blocks' pins, worst: +0.34 typical, +0.21 fast, +0.41 slow; setup at the slow corner −3.65. It has the same decoder block (`mvb`), the CORDIC's shorter path of the same day
+(`rx_data.md`) and the data path's clock gate. Before the CORDIC's change it missed on that one path: `co16` −0.03, `co17` (another seed) −0.05. No layout was made with this decoder and without the clock gate, except `co15`.

@@ -4,13 +4,14 @@
 //
 // The cycle contract (the module's header): a bit decided by the best state at step t comes
 // out LAT edges after the edge that took step t; at a block's last step the bits not yet
-// decided (min(96, steps) of them) come out of state 0's path a bit an edge from LAT edges
-// after the edge that took that step, the last one with out_last. Nothing else comes out.
+// decided (n = min(96, steps) of them) come out of state 0's path a bit an edge from
+// LAT + extra(n) edges after the edge that took that step, the last one with out_last. Nothing
+// else comes out.
 //
 // Steps are fed with idle cycles inside the blocks (none, every fifth, or random), and the
-// next block starts either at the earliest the contract allows (n + 2 edges after the last
-// step, n the bits flushed) or later. Resets are pulsed with a block in flight: while its
-// decisions are coming out, during its flush, and with their first edge 1 to 5 edges after its
+// next block starts either at the earliest the contract allows (n + 2 + extra(n) edges after
+// the last step) or later. Resets are pulsed with a block in flight: while its
+// decisions are coming out, during its flush, and with their first edge 1 to 8 edges after its
 // last step; nothing due from the reset on may come out (what was due before it must), and
 // the next block must decode. Registers start from random values
 // (+verilator+rand+reset+2). Exit code 0 = gate passed.
@@ -30,7 +31,15 @@
 namespace {
 
 constexpr int DEPTH = 96;
-constexpr long LAT = 4;
+constexpr long LAT = 7;
+
+// Edges a short block's flush begins later: n < 96 bits, whose first is found 96 - n steps on
+// (an idle edge, whole blocks of 16 steps skipped an edge each, the rest a step an edge).
+long extra(long n) {
+    if (n >= DEPTH) return 0;
+    const long rest = DEPTH - n, q = (rest - 1) / 16;
+    return 1 + q + (rest - 16 * q);
+}
 constexpr long WATCHDOG = 4'000'000;
 
 struct Block {
@@ -122,7 +131,7 @@ struct Gate {
             if (t == steps - 1) {
                 for (long k = 0; k < n; ++k) {
                     const long i = steps - n + k;
-                    expect[taken + LAT + k] = {blk.bits[i] == '1', k == n - 1, index, i};
+                    expect[taken + LAT + extra(n) + k] = {blk.bits[i] == '1', k == n - 1, index, i};
                 }
                 last_edge = taken;
             }
@@ -200,10 +209,10 @@ int main(int argc, char** argv) {
         const long n = steps < DEPTH ? steps : DEPTH;
         // Every other block is followed at once by the next, as early as the contract allows.
         if (k % 2 == 0) {
-            g.idle(n + 1);
+            g.idle(n + 1 + extra(n));
             ++tight;
         } else {
-            g.idle(n + static_cast<long>(g.rnd() % 50));
+            g.idle(n + 1 + extra(n) + static_cast<long>(g.rnd() % 50));
         }
     }
     g.drain();
@@ -229,7 +238,7 @@ int main(int argc, char** argv) {
     g.feed(blocks[1], 1, 0);
     g.drain();
 
-    // A reset whose first edge is 1 to 5 edges after the edge that took a last step (before,
+    // A reset whose first edge is 1 to 8 edges after the edge that took a last step (before,
     // while and after the flush is started): no flush may come out. A short block (all of it
     // flushed) and a long one (its last decisions are due before the reset and must come).
     size_t shortb = 0;
@@ -237,25 +246,25 @@ int main(int argc, char** argv) {
         if (blocks[k].a.size() == 24) shortb = k;
     long resets = 0;
     for (size_t which : {shortb, mid}) {
-        for (long o = 1; o <= 5; ++o) {
+        for (long o = 1; o <= LAT + 1; ++o) {
             g.feed(blocks[which], which, 0);
             g.idle(o - 1);
             g.reset();
             ++resets;
-            g.idle(LAT + DEPTH + 2);
+            g.idle(LAT + DEPTH + 32);
         }
     }
     g.feed(blocks[2], 2, 1);
     g.drain();
 
-    // The case the contract's n + 2 is for: a block of one step exactly n + 2 edges after a
-    // long block's last step, then one-step blocks each 3 edges after the one before.
+    // The contract's edge: a block of one step exactly n + 2 edges after a long block's last
+    // step, then one-step blocks each 3 + extra(1) edges after the one before.
     long chained = 0;
     g.feed(blocks[mid], mid, 0);
     g.idle(DEPTH + 1);
     for (int r = 0; r < 8; ++r) {
         g.feed(blocks[0], 0, 0);
-        g.idle(2);
+        g.idle(2 + extra(1));
         ++chained;
     }
     g.drain();

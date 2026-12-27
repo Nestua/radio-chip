@@ -153,9 +153,9 @@ fn the_table_of_one_symbol_at_54_mbps_worked_by_hand() {
     assert!(s.violations().is_empty(), "{:?}", s.violations());
     let rel = |c: usize| c - c0;
     // The tail: up to the next window's old place less one (302) at once, the rest from the
-    // cycle after the reader has seen the verdict (482 + 2), the frame's last window known.
+    // cycle after the reader has seen the verdict (498 + 2), the frame's last window known.
     assert_eq!((rel(taken[288]), rel(taken[302])), (336, 350));
-    assert_eq!(rel(taken[303]), 484);
+    assert_eq!(rel(taken[303]), 500);
 
     // T1 and T2 chained (their bins pushed out by the next window's samples), SIGNAL and the
     // data symbol flushed; the data window waits for SIGNAL's flush (207 + 65).
@@ -174,7 +174,7 @@ fn the_table_of_one_symbol_at_54_mbps_worked_by_hand() {
         ]
     );
     // chan_valid on 220 + 63 = 283; the four quotients 18 + 2, 14 + 2, 14 + 2, 12 + 2 apart;
-    // the fit before the data's scale (asked at the verdict, 481 + 3).
+    // the fit before the data's scale (asked at the verdict, 497 + 3).
     let d: Vec<_> = s
         .divisions()
         .iter()
@@ -188,7 +188,7 @@ fn the_table_of_one_symbol_at_54_mbps_worked_by_hand() {
             (Division::Inner, 321, 321, 335),
             (Division::Variance, 337, 337, 349),
             (Division::Fit(1), 483, 483, 509),
-            (Division::Scale(Modulation::Qam64), 485, 510, 530),
+            (Division::Scale(Modulation::Qam64), 501, 510, 530),
         ]
     );
     let sig = s.symbols()[0];
@@ -226,13 +226,14 @@ fn the_table_of_one_symbol_at_54_mbps_worked_by_hand() {
     let (a, b) = data.steps.unwrap();
     assert_eq!((rel(a), rel(b)), (602, 815));
 
-    // The events (in the cycle after their register): the verdict and the start at 483, the
-    // octets, the end with the last.
+    // The events (in the cycle after their register): the verdict and the start at 499
+    // (SIGNAL's last step on 452, taken a cycle later, + 45, seen a cycle later), the octets,
+    // the end with the last.
     let ev = s.events();
     assert!(matches!(ev[0].1, RxDataEvent::Verdict { .. }));
-    assert_eq!(rel(ev[0].0), 483);
+    assert_eq!(rel(ev[0].0), 499);
     assert!(matches!(ev[1].1, RxDataEvent::Start { .. }));
-    assert_eq!(rel(ev[1].0), 483);
+    assert_eq!(rel(ev[1].0), 499);
     let octets: Vec<(usize, u8)> = ev
         .iter()
         .filter_map(|e| match e.1 {
@@ -241,10 +242,10 @@ fn the_table_of_one_symbol_at_54_mbps_worked_by_hand() {
         })
         .collect();
     assert_eq!(octets.iter().map(|o| o.1).collect::<Vec<_>>(), psdus[0]);
-    assert_eq!(octets[0].0, 727);
-    assert_eq!(octets[11].0, 815);
-    assert_eq!(octets[12].0, 823);
-    assert_eq!(octets[23].0, 911);
+    assert_eq!(octets[0].0, 730);
+    assert_eq!(octets[11].0, 818);
+    assert_eq!(octets[12].0, 826);
+    assert_eq!(octets[23].0, 914);
     // Bits 0 … 117 a step apart, the flush's 96 bits from the edge after the last regular
     // one: octets eight clocks apart throughout.
     for j in 1..24 {
@@ -254,7 +255,7 @@ fn the_table_of_one_symbol_at_54_mbps_worked_by_hand() {
         .iter()
         .find(|e| e.1 == RxDataEvent::End(RxDataEnd::Decoded))
         .unwrap();
-    assert_eq!(rel(end.0), 911);
+    assert_eq!(rel(end.0), 914);
 }
 
 #[test]
@@ -656,7 +657,7 @@ fn a_stream_cut_after_a_window_waits_for_the_last_ones_octets() {
         "the end waits for the octets: {} {mark}",
         ends[0].0
     );
-    // Exactly when the complete windows are decoded: the last step's bit (+ 1 + 4), an
+    // Exactly when the complete windows are decoded: the last step's bit (+ 1 + 7), an
     // octet's latency (+ 1), seen a cycle later; not the last octet's cycle.
     // A's symbols: up to B's SIGNAL (both streams carry the same tag here).
     let b_signal = s
@@ -672,7 +673,7 @@ fn a_stream_cut_after_a_window_waits_for_the_last_ones_octets() {
         .map(|st| st.1)
         .max()
         .unwrap();
-    assert_eq!(ends[0].0, last_step + 7);
+    assert_eq!(ends[0].0, last_step + 10);
     let last_octet = s
         .events()
         .iter()

@@ -19,11 +19,11 @@
 // v_last on the 24th: simulation stops otherwise), later ones are ignored; the decoder's bits
 // count only once those 24 pairs are in, the first 24 of them (dec_last on the 24th) — so the
 // flush of a block cut by a drop is ignored: by the decoder's contract (the next block's first
-// step n + 2 edges after the last) it ends before the next SIGNAL's 24th pair. A pair in a
+// step n + 2 + E edges after the last) it ends before the next SIGNAL's 24th pair. A pair in a
 // drop's own cycle is not kept. The top level drops at the end of every packet, a failed SIGNAL
 // and an abort included: until a drop the block takes nothing more.
-// Out, for one cycle, 1 edge after the edge that took the 24th bit (with viterbi.sv: 29 edges
-// after the edge that took SIGNAL's last step: its 24th bit registered 4 + 23 edges after, taken
+// Out, for one cycle, 1 edge after the edge that took the 24th bit (with viterbi.sv: 45 edges
+// after the edge that took SIGNAL's last step: its 24th bit registered 20 + 23 edges after, taken
 // an edge later): sig_valid; sig_why 0 decoded, 1 parity, 2 rate,
 // 3 length, sig_fail = sig_why ≠ 0; sig_agree and sig_disagree (also when it failed); when it
 // decoded: sig_rate (0 … 7 for 6 … 54 Mb/s), sig_length, sig_symbols, sig_patient, and the data
