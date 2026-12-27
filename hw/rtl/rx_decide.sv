@@ -163,7 +163,8 @@ module rx_decide
     // ---- the decision's clock (lib/clock_gate.sv, ADR 0004): everything below but the memory
     // stands still outside a decision. `busy` is up from the strobe's edge to dec_valid's, and
     // the result's sample is the last thing a decision waits for, so nothing is on its way
-    // when it falls. The strobe starts the clock in its own cycle. An enable for each register
+    // when it falls: this rests on the result being registered by its sample (CHECK_TIMING) and on
+    // no strobe before `busy` is down (rx_search's are 64 + W samples apart or more; checked). The strobe starts the clock in its own cycle. An enable for each register
     // does not do: the synthesis's gates stand behind the clock tree's buffers.
     logic gclk, busy;
     clock_gate u_clk (.clk, .en(!rst_n || acc_valid || busy), .gclk);

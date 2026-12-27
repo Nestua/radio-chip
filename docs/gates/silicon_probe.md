@@ -5203,6 +5203,9 @@ After the clock tree the flow reported −2.53 ns, at a register behind two gate
 
 **The RTL.** A `clock_gate` (`hw/rtl/lib/`) over the block but the history's memory and its write address: on from the strobe's own cycle to `dec_valid`'s, and in reset. No output moves. `front_mem_blocks.sh` takes the gate's cell (not run since).
 
-**G3**: `make -C hw decide decide_t1 front handoff rx_top lint`: 0 mismatches, vectors unchanged. Mutants, each refused: the strobe not starting the clock (829 mismatches in `decide`, 480 in `decide_t1`), the clock not kept through the decision and stopped two cycles before its end (the blocks' own checks stop both gates), no clock in reset (stopped by a check in `decide`; `decide_t1` passes).
+**G3**: `make -C hw decide decide_t1 front handoff rx_top lint`: 0 mismatches, vectors unchanged. Mutants, each refused by at least one gate: the strobe not starting the clock (829 mismatches in `decide`, 480 in `decide_t1`), the clock not kept through the decision and stopped two cycles before its end (the blocks' own checks stop both gates), no clock in reset (stopped by a check in `decide`; `decide_t1` passes).
 
 **Gated netlist** (`gd7`: `gd6` with this change): 348 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**Review** (an independent reader): no fault. Gated against ungated in lockstep, every output each cycle: two `rx_front` over 180 million cycles (24 576 acceptances, 7 724 resets inside a decision) and two `rx_decide` with the CORDIC's arbiter over 80 million (58 564 and 18 239), W 4, 12 and 16: no difference; five mutants of the enable are caught.
+The one input that would tell them apart, a strobe in `dec_valid`'s own cycle, the front cannot give, and the block's check stops on it. The bench was a temporary one.
