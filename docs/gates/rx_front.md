@@ -8188,3 +8188,6 @@ extracted, 160 MHz, seed 1. `corner.sh` now also prints the worst hold path betw
 **Alone** (`ONLY=det_b tools/syn/ihp_sg13g2/front_mem_blocks.sh db3 <src>`): 0.368 mm² in synthesis (`db2`: 0.337, +9 %, the three choices); 160 MHz met with +0.86 ns, the worst path from the address to num.
 
 **Gated netlist** (`gd8`: the whole with this and the decision's clock gate): 396 clock gates (`gd7`: 348, one more for each word of the history); `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**Review** (an independent reader): no fault. The new and the old block in lockstep over 173 million clocks, 1.41 million resets and 20 120 power-ups: every output equal from its first valid on; the reader's bench refuses the six mutants.
+The reader found a gap in the gate: without the reset of `bank`, `make -C hw det_b` passed. `bank` has two bits and three values, and only a power-up can give the fourth. The gate now runs the vectors from 16 random power-up states as well, and that mutant fails (2 mismatches with seed 2).

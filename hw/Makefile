@@ -418,6 +418,8 @@ det_b: vectors/det_b.txt
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/det_b --top-module det_b_chain \
 		$(SRC_det_b) tb/tb_det_b.cpp -o sim_det_b
 	./obj_dir/det_b/sim_det_b vectors/det_b.txt
+	@# 16 power-up states: the count of its history's banks has one value that only a reset clears
+	for s in $$(seq 1 16); do ./obj_dir/det_b/sim_det_b vectors/det_b.txt +verilator+rand+reset+2 +verilator+seed+$$s || exit 1; done
 
 # Three builds: D_SAMPLES = 3 at R = 9 and R = 16 (the 10 MHz mode), D_SAMPLES = 4 at R = 7 and
 # at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 5 and 6, the only ones with two
