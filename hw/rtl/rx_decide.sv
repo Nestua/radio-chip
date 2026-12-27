@@ -159,6 +159,14 @@ module rx_decide
         if (!rst_n)       hw <= '0;
         else if (y_valid) hw <= hw + 1'b1;
     end
+
+    // ---- the decision's clock (lib/clock_gate.sv, ADR 0004): everything below but the memory
+    // stands still outside a decision. `busy` is up from the strobe's edge to dec_valid's, and
+    // the result's sample is the last thing a decision waits for, so nothing is on its way
+    // when it falls. The strobe starts the clock in its own cycle. An enable for each register
+    // does not do: the synthesis's gates stand behind the clock tree's buffers.
+    logic gclk, busy;
+    clock_gate u_clk (.clk, .en(!rst_n || acc_valid || busy), .gclk);
     ram_1w2r #(.W(HV_W), .DEPTH(HISTORY)) u_hist (
         .clk,
         .we(y_valid), .waddr(hw),
@@ -169,7 +177,7 @@ module rx_decide
 
     // ---- the candidate, as registered at the strobe
     logic [POS_W-1:0] imax, due;
-    logic             lapped, busy;
+    logic             lapped;
     logic [RA_W-1:0]  ring0;
     logic [E_W-1:0]   keep;                       // 7/8 of the maximum
 
@@ -272,13 +280,13 @@ module rx_decide
     logic [GW:0]              oc;                          // correlation at ltf_corr1's output
 
     nco u_nco (
-        .clk, .rst_n(rst_n && !acc_valid),
+        .clk(gclk), .rst_n(rst_n && !acc_valid),
         .in_valid(ro_dv), .in_en(1'b1), .in_re($signed(rq_a[2*Y_BITS-1:Y_BITS])), .in_im($signed(rq_a[Y_BITS-1:0])),
         .in_step(step),
         .out_valid(z_v), .out_re(z_re), .out_im(z_im)
     );
     ltf_corr1 u_corr (
-        .clk, .rst_n,
+        .clk(gclk), .rst_n,
         .in_valid(z_v), .in_corr(correlated(mz)), .in_re(z_re), .in_im(z_im),
         .out_valid(c_v), .out_re(c_re), .out_im(c_im)
     );
@@ -345,7 +353,7 @@ module rx_decide
     assign res_coherence    = coh;
     assign res_energy       = en;
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge gclk) begin
         // The registers under `busy` are the decision's own arithmetic, read only from its strobe to
         // dec_valid: they hold outside it, so the clock gates the synthesis inserts
         // (ADR 0004) stop them between decisions.
