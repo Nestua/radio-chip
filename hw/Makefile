@@ -129,10 +129,10 @@ SRC_search    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/li
 SRC_search_alone := $(GEN_RTL) $(ALONE) rtl/lib/ram_1w1r.sv rtl/rx_search.sv
 SRC_decide   := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
                  rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
-                 rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
+                 rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/lib/clock_gate.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
 SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
 SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic_iter.sv rtl/cordic_arb.sv \
-                 rtl/nco.sv rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv tb/decide_alone.sv
+                 rtl/nco.sv rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/lib/clock_gate.sv rtl/rx_decide.sv tb/decide_alone.sv
 SRC_dc_estimate := $(GEN_RTL) $(ALONE) rtl/dc_estimate.sv
 SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv \
                  tb/handoff_alone.sv

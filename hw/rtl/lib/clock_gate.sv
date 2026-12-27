@@ -8,7 +8,7 @@
 // en is taken by the latch while clk is low: a register's output, or logic after one, that settles
 // before the rising edge of clk less the clock's delay from the gate on.
 //
-// Gate: the tests of the blocks that hold one (rx_data_n).
+// Gate: the tests of the blocks that hold one (rx_data_n, rx_decide).
 
 `default_nettype none
 
