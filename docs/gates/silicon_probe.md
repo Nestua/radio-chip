@@ -5209,3 +5209,19 @@ After the clock tree the flow reported −2.53 ns, at a register behind two gate
 
 **Review** (an independent reader): no fault. Gated against ungated in lockstep, every output each cycle: two `rx_front` over 180 million cycles (24 576 acceptances, 7 724 resets inside a decision) and two `rx_decide` with the CORDIC's arbiter over 80 million (58 564 and 18 239), W 4, 12 and 16: no difference; five mutants of the enable are caught.
 The one input that would tell them apart, a strobe in `dec_valid`'s own cycle, the front cannot give, and the block's check stops on it. The bench was a temporary one.
+
+**The whole, `co19`** (`co18`'s recipe and seed with the netlist `gd7`; checks and power as for `co18`):
+
+| | `co18` | `co19` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.11 / −3.65 ns | **+0.13** / −3.43 ns |
+| Hold, typical / fast / slow, with the pins | +0.34 / +0.21 / +0.41 | +0.15 / +0.13 / +0.21 |
+| 54 Mb/s | 148.6 mW | **144.8** |
+| 6 Mb/s | 108.2 | **104.5** |
+| Noise search | 64.9 | **61.4** |
+| Only the clock running | 31.4 | **27.4** |
+| IR drop, 54 Mb/s | 0.11 % | 0.09 % |
+
+- No routing or antenna violations. In each mode's replay every output value is right (235 968 in all).
+- 3.5 to 4.0 mW less in every mode; the estimate from `co13`'s buffers was 3.7. The decision hardly works in any of the four, so the saving is the same in all.
+- The enables at the gates behind `busy` (22 of them): setup +3.15 / +4.18 / +1.32 ns (typical / fast / slow), hold +0.63 / +0.40 / +1.04. The data path's gates, behind `awake_q`: +2.03 / +3.37 / **−0.26**. At the slow corner `co18` had +0.25 there; 160 MHz is not met at that corner in either layout, by far more on other paths.
