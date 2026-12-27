@@ -8223,3 +8223,18 @@ Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` �
 - **Where it went**, noise search, against `co18` (`co19` was not split): `det_b`'s cells but its clock buffers 5.53 → 3.62 mW and its buffers behind gates 1.33 → 0.21; the correlator's buffers before gates 1.89 → 0.47.
 - The enables of the gates behind the correlator's `w`: setup +2.55 / +3.79 / +0.18 ns (typical / fast / slow), hold +0.57 / +0.36 / +0.98. Behind the decision's `busy`: +1.96 / +3.21 / −0.25. Behind `awake_q`: +1.83 / +3.20 / −0.61. Two of the three miss at the slow corner, where 160 MHz is not met anyway; a lower clock there has to count them too.
 - **Left before the gates** in a noise search, 11.7 mW (`co18`: 15.0): search 2.1, hand-off 2.0, latch 1.5, detectors 2.3. These blocks work at every sample, so a gate over a block would save only part of it.
+
+## 2026-12-27 · R0-19 · `det_a` makes its products once a sample, with two multipliers less
+
+**Why.** In a noise search of `co20` detector A takes 9.5 mW besides its clock, 6.6 of it logic. Two parts of that work were not needed:
+- x(n) comes to the input with `in_valid`, but x(n−16) was read straight from the history, which shifts a clock later. So the four products of x(n−16)·conj(x(n)) switched twice a sample.
+- |x(n−16)|² was computed with two multipliers, though it is the |x(n)|² of 16 samples before.
+
+**The RTL.**
+- x(n−16) has a register of its own, loaded at the edge that brings x(n). For that `det_a` takes `in_next`, `in_valid` a cycle early: in the front, the DC blocker's `in_valid`. A check in simulation stops on a sample without it.
+- The last 16 powers are kept in 16 words, one written a sample.
+- No output moves.
+
+**G3**: `make -C hw det det_y det_ge det_b latch search front rx_top lint`: 0 mismatches, vectors unchanged.
+
+**Mutants** (`det_y`): refused, three: x(n−16) a sample late when samples follow each other (67 707 mismatches), a sample early after a gap (57 953), the power read at the wrong place (4 633). Pass, two, because the values are the same: the register loaded with `in_valid` instead of `in_next` (that is the old double switching, seen only in power) and the power written a stage later.
