@@ -8191,3 +8191,13 @@ extracted, 160 MHz, seed 1. `corner.sh` now also prints the worst hold path betw
 
 **Review** (an independent reader): no fault. The new and the old block in lockstep over 173 million clocks, 1.41 million resets and 20 120 power-ups: every output equal from its first valid on; the reader's bench refuses the six mutants.
 The reader found a gap in the gate: without the reset of `bank`, `make -C hw det_b` passed. `bank` has two bits and three values, and only a power-up can give the fourth. The gate now runs the vectors from 16 random power-up states as well, and that mutant fails (2 mismatches with seed 2).
+
+## 2026-12-27 · R0-19 · The search correlator's data behind a clock gate
+
+**Why.** `ltf_corr` works only while a search is open; its registers hold otherwise. The clock buffers in front of their gates took 1.89 mW of `co18` all the same, in every mode.
+
+**The RTL.** The window and the stages up to the sum run on a `clock_gate`'s clock, on from the taking of a sample with `in_en` to its last clock in stage 6. The marks that every sample has, and the result, stay on `clk`: `out_valid` comes for samples outside a search too. No output moves.
+
+**G3**: `make -C hw ltf_corr search front rx_top lint`: 0 mismatches, vectors unchanged. Mutants of the enable, each refused by `ltf_corr`: without the taking (12 323 mismatches), without the sample's eight clocks (4 925), without the stages (9 456), a stage short (8 398).
+
+**Gated netlist** (`gd9`: `gd8` with this): 397 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
