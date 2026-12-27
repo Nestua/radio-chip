@@ -5179,15 +5179,20 @@ The last antenna violation went in the seventh round of repair: the flow's five 
 A tree in place of the ripple over
 the leading-one search was tried and dropped: 4.4 ns, slower than what the synthesis makes of the ripple. Mended on the way: `cordic_norm_eq.sh` could not read `cordic_iter.sv` since that has `IN_REG`; it now proves today's normalisation equal to the one before `95975d9` for every input, and refuses one with a shift changed.
 
-The gate's enable, where the beat offered passes a 17-bit comparison in the hand-off first: the flow made two of the gate, with +2.15 and +2.23 ns of setup at the typical corner, and +1.28 ns of hold there and +0.92 at the fast one, at the worse of the two. At the slow corner, where the whole misses by 3.70, it misses by 0.12: it is not what limits the clock.
+The gate's enable, where the beat offered passes a 17-bit comparison in the hand-off first, read at every gate its register `awake_q` reaches (the flow copies the gate; 12 in `co16`, 14 in `co18` below), worst in ns: setup +1.87 typical, +3.41 fast, −0.85 slow, where the whole misses by 3.70; hold +0.62, +0.43, +0.96. In `co18`: setup +2.47, +3.68, +0.25; hold +0.67, +0.45, +1.07. It is not what limits the clock.
 
 Power from recorded switching on each layout's wires, all 235 968 output values checked right in each:
 
-| Mode | `co15` → `co16`, mW | `co17`, mW |
-|---|---|---|
-| `rate7` | 147.6 → 148.8 | 149.2 |
-| `rate0` | 106.9 → 108.6 | 109.0 |
-| `noise` | 74.3 → **66.6** | 66.5 |
-| `off` | 40.6 → **33.0** | 32.7 |
+| Mode | `co15` → `co16`, mW | `co17`, mW | `co18`, mW |
+|---|---|---|---|
+| `rate7` | 147.6 → 148.8 | 149.2 | 148.6 |
+| `rate0` | 106.9 → 108.6 | 109.0 | 108.2 |
+| `noise` | 74.3 → **66.6** | 66.5 | 64.9 |
+| `off` | 40.6 → **33.0** | 32.7 | 31.4 |
 
-About 8 mW less where no packet is, the 6 expected and a little more; 1 to 2 mW more in a packet. The two seeds agree within 0.4 mW; `co15` is one layout, so how much of the rise in a packet is the gate is not known.
+About 8 mW less where no packet is, the 6 expected and a little more; 1 to 2 mW more in a packet. `co16` and `co17`, two seeds of one netlist, agree within 0.4 mW; `co15` is one layout, so how much of the rise in a packet is the gate is not known.
+
+**2026-12-27: with the CORDIC's path shortened the whole closes: `co18_rx_all`, +0.11 ns** (netlist `gd6`, the seed and settings of `co16`; `g3.sh rx_top` 0 mismatches). No setup, hold, routing or antenna violations; hold with the blocks' pins, worst: +0.34 typical, +0.21 fast, +0.41 slow; setup at the slow corner −3.65; the flow's design area 12.011 mm²; IR drop on VDD at 54 Mb/s 0.11 %.
+Its power is in the table above. Against `co14`, the last whole on `main` before the decoder's memory, the CORDIC and this gate: 180.7 → 148.6 mW at 54 Mb/s, 112.1 → 108.2 at 6 Mb/s, 75.8 → 64.9 in a noise search, 42.0 → 31.4 with only the clock running.
+
+After the clock tree the flow reported −2.53 ns, at a register behind two gates in a row; with the wires of the global route it was −0.04. The figure of that step is the placement's estimate and says little here either.
