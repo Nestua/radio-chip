@@ -8,8 +8,8 @@
 // vectors, hw/vectors/cordic.txt).
 //
 // Datapath, exactly the pipelined block's: the block normalisation into the edge that takes the
-// input (IN_REG = 1: into the next one, with the half turn), the half turn on the next edge, then CORDIC_ITERS edges of micro-rotations (shift i by
-// a counter, atan(i) from the package's table).
+// input (IN_REG = 1: into the next one), then CORDIC_ITERS edges of micro-rotations (shift i by
+// a counter, atan(i) from the package's table), the half turn within the first.
 //
 // Protocol: in_valid only while busy is low (simulation stops otherwise); out_valid for one
 // cycle CORDIC_ITERS + 1 clock edges after the edge that took the input (17, as the pipelined
@@ -22,7 +22,7 @@
 module cordic_iter
     import rx_front_rom_pkg::*;
 #(
-    // 1: the taking edge only stores the operands, and the normalisation goes with the half turn
+    // 1: the taking edge only stores the operands, and the normalisation goes
     // into the next one. The clocks are the same; for a requester far away on the chip.
     parameter bit IN_REG = 1'b0
 ) (
@@ -114,14 +114,29 @@ module cordic_iter
             if (int'(i) == k) atan_i = cordic_atan(k);
     end
 
-    // what the half turn works on
-    wire signed [CW-1:0] h_x = IN_REG ? CW'(sh_re) : x;
-    wire signed [CW-1:0] h_y = IN_REG ? CW'(sh_im) : y;
     wire n_zero = (n_re == '0) && (n_im == '0);
 
-    wire y_pos = !y[CW-1] && (y != '0);
+    // The half turn goes into the first micro-rotation: only there can x be negative (each adds
+    // |y >> i| to an x that is not), and there the shift is 0, so that turning the operands and
+    // turning the results are the same integers. Turned: x' = −x and y' = −y in the sums below,
+    // y_pos of y', and the angle's top bit flipped.
+    wire turn  = x[CW-1];
+    wire y_pos = turn ? y[CW-1] : !y[CW-1] && (y != '0);
     wire signed [CW-1:0] ys = y >>> i;
     wire signed [CW-1:0] xs = x >>> i;
+
+    // ±p ± q in one carry chain: the complements' first one enters at the free place of the
+    // carries saved, the second as the chain's own carry in.
+    function automatic logic signed [CW-1:0] pm(input logic signed [CW-1:0] p, q,
+                                                input logic neg_p, neg_q);
+        logic [CW-1:0] a, b, c;
+        logic          low;
+        a = p ^ {CW{neg_p}};
+        b = q ^ {CW{neg_q}};
+        c = {a[CW-2:0] & b[CW-2:0], neg_p};
+        {pm, low} = {a ^ b, 1'b1} + {c, neg_q};
+        if (low) begin end                    // the place that makes the carry in
+    endfunction
 
     assign busy = state != IDLE;
 
@@ -142,27 +157,18 @@ module cordic_iter
                     state <= HALF;
                 end
                 HALF: begin
-                    if (IN_REG) zero <= n_zero;
-                    if (IN_REG || h_x[CW-1]) begin
-                        x <= h_x[CW-1] ? -h_x : h_x;
-                        y <= h_x[CW-1] ? -h_y : h_y;
-                    end
-                    if (h_x[CW-1]) begin
-                        z <= {1'b1, {(A-1){1'b0}}};   // 2^(A−1), the half turn
+                    if (IN_REG) begin
+                        x    <= CW'(sh_re);
+                        y    <= CW'(sh_im);
+                        zero <= n_zero;
                     end
                     i     <= '0;
                     state <= ITER;
                 end
                 ITER: begin
-                    if (y_pos) begin
-                        x <= x + ys;
-                        y <= y - xs;
-                        z <= z + atan_i;
-                    end else begin
-                        x <= x - ys;
-                        y <= y + xs;
-                        z <= z - atan_i;
-                    end
+                    x <= pm(x, ys, turn, y_pos == turn);
+                    y <= pm(y, xs, turn, y_pos != turn);
+                    z <= (y_pos ? z + atan_i : z - atan_i) ^ {turn, {(A-1){1'b0}}};
                     i <= i + 1'b1;
                     if (int'(i) == N - 1) begin
                         state     <= IDLE;
