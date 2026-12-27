@@ -8196,8 +8196,11 @@ The reader found a gap in the gate: without the reset of `bank`, `make -C hw det
 
 **Why.** `ltf_corr` works only while a search is open; its registers hold otherwise. The clock buffers in front of their gates took 1.89 mW of `co18` all the same, in every mode.
 
-**The RTL.** The window and the stages up to the sum run on a `clock_gate`'s clock, on from the taking of a sample with `in_en` to its last clock in stage 6. The marks that every sample has, and the result, stay on `clk`: `out_valid` comes for samples outside a search too. No output moves.
+**The RTL.** The window and the stages up to the sum run on a `clock_gate`'s clock, on from the taking of a sample with `in_en` to its last clock in stage 6. The marks and the result stay on `clk`: `out_valid` comes for samples outside a search too. No output moves.
 
-**G3**: `make -C hw ltf_corr search front rx_top lint`: 0 mismatches, vectors unchanged. Mutants of the enable, each refused by `ltf_corr`: without the taking (12 323 mismatches), without the sample's eight clocks (4 925), without the stages (9 456), a stage short (8 398).
+**G3**: `make -C hw ltf_corr search front rx_top lint`: 0 mismatches, vectors unchanged. Mutants of the enable, each refused by `ltf_corr`: without the taking (12 323 mismatches), without the sample's eight clocks (4 925), without the stages (9 456), without the last stage, `w[5]` (8 398).
 
 **Gated netlist** (`gd9`: `gd8` with this): 397 clock gates; `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**Review** (an independent reader): no fault. Gated against ungated in lockstep over 180 million clocks, 22.3 million samples (5.42 million correlations abandoned) and 1.52 million resets: outputs, window, stages and sum the same; nine mutants of the enable are caught.
+Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` … `w[4]`, or closed in reset. They differ only in values the header calls meaningless (what is left of an abandoned correlation; samples offered in reset), so the gate stays as it is.

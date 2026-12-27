@@ -63,7 +63,8 @@ module ltf_corr
     // ---- the data's clock -------------------------------------------------------------------
     // The window and the stages up to the sum stand still outside a search, clock buffers and
     // all: gclk runs from the taking of a sample with in_en to the last of its clocks in stage 6.
-    // The marks, which every sample has, and the result stay on clk.
+    // The marks (a sample left out has some too, for its out_valid) and the
+    // result stay on clk.
     logic       run;
     logic       act;        // the sample in hand is to be correlated (in_en)
     logic [5:1] w;          // stage 1 … 5 holds a clock of a sample to be correlated
