@@ -1015,4 +1015,7 @@ octets block is shared and unchanged, and `rx_data`'s gate covers it.
 - SAT (Yosys): the new first step equals the old half turn and first step for every x, y and table angle, −2^17 left out, which a normalised operand (at most 2^15 in magnitude) never is. The miter was a temporary one.
 - Mutants, each refused by `cordic_iter`: no turn (2 127 mismatches), the angle's bit not flipped (2 981), the turned y's sign read the wrong way (2 076), each of the two carries of a double negation left out (345, 4 633).
 
-**Speed,** the block alone (the flow's speed script, placed and repaired at a 3.5 ns clock, no clock tree, wires estimated), worst path between registers: 4.02 → 3.57 ns with `IN_REG = 1` (the data path's), 4.08 → 3.57 with 0 (the front's two). Cells 0.0436 → 0.0411 mm² and 0.0344 → 0.0363. The whole with it is not laid out yet.
+**Speed,** the block alone (the flow's speed script, placed and repaired at a 3.5 ns clock, no clock tree, wires estimated), worst path between registers: 4.02 → 3.57 ns with `IN_REG = 1` (the data path's), 4.08 → 3.57 with 0 (the front's two). Cells 0.0436 → 0.0411 mm² and 0.0344 → 0.0363.
+
+**In the whole, `co18_rx_all`** (`co16` with this block and nothing else, the same seed; with the decoder of blocks of 16 and the data path's clock gate, both merged after this): **closes with +0.11 ns** at the typical corner. The CORDIC is not among its twelve worst paths. No setup, hold, routing or antenna violations; hold with the
+blocks' pins, worst: +0.34 typical, +0.21 fast, +0.41 slow; setup at the slow corner −3.65. Its netlist (`gd6`): `g3.sh rx_top` 0 mismatches. One seed: `co16` and `co17` missed without the change. A layout with this change alone was not made.
