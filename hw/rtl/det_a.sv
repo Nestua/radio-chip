@@ -20,7 +20,9 @@
 // n−48 brought in, |x(n−16)|², |x(n−48)|² and |x(n−64)|² are the powers of those samples. The products and
 // the powers of the last 64 samples are kept in memories (lib/ram_1w1r.sv, ram_1w2r.sv), so
 // the samples themselves are kept for one lag only. The words sample n needs are read while
-// sample n−1 is taken, and registered with sample n's own products.
+// sample n−1 is taken, and registered with sample n's own products. |x(n−16)|² alone comes from
+// 16 words of registers (e16), read with sample n at the input: sample m's word is written the
+// clock after m is taken, when the read is at m+1's place or a later one.
 //
 // The rise's sums: S(n) = S(n−1) + |x(n)|² − |x(n−64)|², the two terms P2 adds and P1
 // subtracts (stage 1); the reference window y(n−207) … y(n−80) is S(n−80) + S(n−144), the S
@@ -205,7 +207,7 @@ module det_a
     logic [DA-1:0]     na;                         // the next sample's number
     logic [2*PR_W-1:0] prod_o;                     // the product of sample n−48
     logic [E_W-1:0]    e48, e64;                   // |x(n−48)|², |x(n−64)|²
-    logic [E_W-1:0]    e16 [0:LAG-1];              // |x|² of the last 16, by the number mod 16
+    logic [E_W-1:0]    e16 [0:LAG-1];              // |x|² of the last 16, by the number mod 16 (registers)
     assign na = ni[DA-1:0] + 1'b1;
     ram_1w1r #(.W(2 * PR_W), .DEPTH(DEPTH)) u_p_mem (
         .clk, .we(v1), .waddr(i1[DA-1:0]), .wdata({a_re1[PR_W-1:0], a_im1[PR_W-1:0]}),

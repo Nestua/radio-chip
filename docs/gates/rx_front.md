@@ -8226,15 +8226,18 @@ Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` �
 
 ## 2026-12-27 · R0-19 · `det_a` makes its products once a sample, with two multipliers less
 
-**Why.** In a noise search of `co20` detector A takes 9.5 mW besides its clock, 6.6 of it logic. Two parts of that work were not needed:
+**Why.** In a noise search of `co20` detector A takes 9.5 mW besides its clock, 6.6 of it logic (`report_power -instances` on `co20`'s layout with the replay's switching, summed over `u_front.u_det`). Two parts of that work were not needed:
 - x(n) comes to the input with `in_valid`, but x(n−16) was read straight from the history, which shifts a clock later. So the four products of x(n−16)·conj(x(n)) switched twice a sample.
 - |x(n−16)|² was computed with two multipliers, though it is the |x(n)|² of 16 samples before.
 
 **The RTL.**
-- x(n−16) has a register of its own, loaded at the edge that brings x(n). For that `det_a` takes `in_next`, `in_valid` a cycle early: in the front, the DC blocker's `in_valid`. A check in simulation stops on a sample without it.
+- x(n−16) has a register of its own, loaded at the edge that brings x(n). For that `det_a` takes `in_next`, `in_valid` a cycle early: in the front, the DC blocker's `in_valid`. A check in simulation stops on a sample without it (not in reset).
 - The last 16 powers are kept in 16 words, one written a sample.
 - No output moves.
 
 **G3**: `make -C hw det det_y det_ge det_b latch search front rx_top lint`: 0 mismatches, vectors unchanged.
 
-**Mutants** (`det_y`): refused, three: x(n−16) a sample late when samples follow each other (67 707 mismatches), a sample early after a gap (57 953), the power read at the wrong place (4 633). Pass, two, because the values are the same: the register loaded with `in_valid` instead of `in_next` (that is the old double switching, seen only in power) and the power written a stage later.
+**Mutants** (`det_y`): refused, three: x(n−16) a sample late when samples follow each other (67 707 mismatches), a sample early after a gap (57 953), the power read at the place of the sample last taken, `i1` (4 633). Pass, two, because the values are the same: the register loaded with `in_valid` instead of `in_next` (that is the old double switching, seen only in power) and the power written a stage later.
+
+**Review** (an independent reader): no fault. Old and new in lockstep over 720 million clocks from 60 seeds, directly and behind the DC blocker: 561 million samples, 671 000 resets, gaps of 0 to over 32 clocks, full scale included, no difference.
+The bench also covers what the repository's gates do not: a sample offered in the DC blocker's reset (`in_next` with no sample after it) and gaps of more than three clocks in `det_a` alone. In the whole, `in_next` puts the enable of 26 flip-flops on the pin `in_valid`: its timing is to be read in the layout.
