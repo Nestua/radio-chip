@@ -5306,4 +5306,21 @@ For the present settings the step alone gives 12.0 to 12.1 mW before the gates, 
 
 - The first row's 26.6 mW stand against 26.3 in `co23`'s finished layout.
 - Behind the gates there is one such buffer in this layout.
-- `CTS_JOIN_SINGLE` in `clock_tree/split_gates.tcl`; the whole with 1 000 µm, `co27`, is in the flow.
+- `CTS_JOIN_SINGLE` in `clock_tree/split_gates.tcl`.
+
+**The whole with 1 000 µm (`co27`)**, all else as `co23`:
+
+| | `co23` | `co27` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow | +0.20 / −3.29 ns | +0.17 / −3.25 ns |
+| Hold with the blocks' pins, typical / fast / slow | +0.04 / +0.04 / +0.04 | +0.03 / **−0.01** / +0.02 |
+| 54 Mb/s | 137.6 mW | **134.9** |
+| 6 Mb/s | 97.3 | **94.5** |
+| Noise search | 54.7 | **51.9** |
+| Only the clock running | 24.5 | **21.8** |
+| IR drop, 54 Mb/s | 0.15 % | 0.20 % |
+
+- 2.7 to 2.8 mW less in every mode, as the estimate said. No routing or antenna violations; all 235 968 output values right.
+- **Not good enough yet: hold misses by 5 ps at the fast corner**, at one pin, `u_chan.shift[3]` into the symbol block. The same pin has the worst hold in `co23` (+0.04), and an input of that block is the worst one in most layouts so far: its clock is late inside, so its inputs must hold 0.7 to 0.8 ns (typical). The repair after the global route leaves the 0.5 ns it is asked for, and the finished layout has 0.03 left.
+- `CTS_HOLD_EXTRA` asks for more at a block's clock pin only (a hold uncertainty, kept in the run's SDC). On `co27`'s finished layout 0.2 ns there moves the hold of that block's inputs by 0.2 ns, and no setup path or other block's hold. `corner.sh` takes it off before it measures.
+- `co28`, `co27` with 0.2 ns more at `u_sym`, is in the flow.

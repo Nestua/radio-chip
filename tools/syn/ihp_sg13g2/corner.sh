@@ -24,6 +24,8 @@ echo "set blocks {$([ -z "${BLOCK_LIBS:-}" ] || echo "${BLOCKS:-u_data.u_n.u_sym
 cat <<'EOT'
 read_db /work/results/6_final.odb
 read_sdc /work/results/6_final.sdc
+# the margin asked for during the layout (CTS_HOLD_EXTRA, clock_tree/split_gates.tcl) is not part of the measure
+foreach b {u_data.u_n.u_sym u_data.u_n.u_track u_data.u_n.u_vit} { if {[llength [get_pins -quiet $b/clk]]} { unset_clock_uncertainty -hold [get_pins $b/clk] } }
 source /OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2/setRC.tcl
 read_spef /work/results/6_final.spef
 set ins [lsearch -inline -all -not -exact [all_inputs] [get_ports clk]]

@@ -83,3 +83,10 @@ if {[info exists ::env(CTS_JOIN_SINGLE)] && $::env(CTS_JOIN_SINGLE) ne ""} {
   rename clock_tree_synthesis cts_step
   proc clock_tree_synthesis {args} { cts_step {*}$args; join_single $::env(CTS_JOIN_SINGLE) clk }
 }
+
+# $::env(CTS_HOLD_EXTRA), "<pin> <ns> ...": more hold margin at these clock pins than HOLD_SLACK_MARGIN gives, for a
+# hardened block whose clock is late inside: its inputs must hold longest, and most of the margin the repair
+# leaves after the global route is gone in the finished layout. It stays in the run's SDC; corner.sh takes it off.
+if {[info exists ::env(CTS_HOLD_EXTRA)]} {
+  foreach {pin ns} $::env(CTS_HOLD_EXTRA) { set_clock_uncertainty -hold $ns [get_pins $pin]; puts "HOLD $ns ns more at $pin" }
+}
