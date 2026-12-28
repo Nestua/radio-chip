@@ -8254,6 +8254,7 @@ The bench also covers what the repository's gates do not: a sample offered in th
 | 6 Mb/s | 97.9 | 99.6 |
 | Noise search | 54.8 | 54.8 |
 | Only the clock running | 24.2 | 24.8 |
+| IR drop, 54 Mb/s | 0.10 % | 0.18 % |
 
 - No setup, hold, routing or antenna violations; in each mode's replay every output value is right (235 968 in all).
 - **Where it went** (per cell, `co20` → `co21`): the detector's own cells 9.51 → 8.97 mW in a noise search and 10.06 → 9.53 at 54 Mb/s. The clock buffers outside the hardened blocks 13.16 → 13.88 and 23.45 → 25.64: the tree is another one in each layout, and takes back more than the detector gives.
