@@ -8,6 +8,7 @@
 #   gated.v       the netlist; place and route it with SYNTH_NETLIST_FILES=/work/gated.v
 #   gated_sim.v   the same with functional models of the cells, for a block's own G3 gate
 #                 (g3.sh), which it must pass before the first is used.
+#   free_clock.txt  the flip-flops left on the free clock, by register: compare with the last netlist's.
 # Needs docker with openroad/orfs. docs/gates/rx_front.md, 2026-12-22.
 set -euo pipefail
 [ $# -eq 4 ] || { echo "usage: synth.sh <run> <top> <least flip-flops> <out directory>" >&2; exit 1; }
@@ -51,4 +52,8 @@ Y
 docker run --rm --cpus 2 -v "$o":/work openroad/orfs:latest bash -lc "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; yosys -q -s /work/sim.ys" > "$o/sim.log" 2>&1 || { tail -5 "$o/sim.log" >&2; exit 1; }
 cat "$here/cells_sim.v" >> "$o/gated_sim.v"
 n=$(grep -c "sg13g2_lgcp_1 " "$o/gated.v" || true); [ "$n" -gt 0 ] || { echo "synth.sh: no clock gate in the netlist" >&2; exit 1; }
-echo "$o/gated.v: $n clock gates, $(grep -c "sg13g2_dfrbpq_[12] " "$o/gated.v") flip-flops"
+# The flip-flops no gate stops, by register: a register that is here and was not in the netlist before
+# has lost its enable, which G3 cannot see (det_a's last history word, 2026-12-28).
+awk '/^ *sg13g2_dfrbpq_[12] /{ n = $2; sub(/^\\/, "", n); sub(/\$_.*/, "", n); gsub(/\[[0-9]+\]$/, "", n); sub(/^_[0-9]+_$/, "(no name)", n) } /\.CLK\(clk\)/ && n != "" { c[n]++ } /\);/{ n = "" }
+     END { for (k in c) print c[k], k }' "$o/gated.v" | sort -k2 > "$o/free_clock.txt"
+echo "$o/gated.v: $n clock gates, $(grep -c "sg13g2_dfrbpq_[12] " "$o/gated.v") flip-flops, $(awk '{ s += $1 } END { print s + 0 }' "$o/free_clock.txt") of them always clocked (free_clock.txt)"
