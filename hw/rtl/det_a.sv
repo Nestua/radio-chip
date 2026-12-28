@@ -17,10 +17,12 @@
 // its range), det_ge (the threshold over any operands); `clear` in make -C hw latch.
 //
 // What leaves the windows is not computed again: x(n−64)·conj(x(n−48)) is the product sample
-// n−48 brought in, |x(n−48)|² and |x(n−64)|² are the powers of those samples. The products and
+// n−48 brought in, |x(n−16)|², |x(n−48)|² and |x(n−64)|² are the powers of those samples. The products and
 // the powers of the last 64 samples are kept in memories (lib/ram_1w1r.sv, ram_1w2r.sv), so
 // the samples themselves are kept for one lag only. The words sample n needs are read while
-// sample n−1 is taken, and registered with sample n's own products.
+// sample n−1 is taken, and registered with sample n's own products. |x(n−16)|² alone comes from
+// 16 words of registers (e16), read with sample n at the input: sample m's word is written the
+// clock after m is taken, when the read is at m+1's place or a later one.
 //
 // The rise's sums: S(n) = S(n−1) + |x(n)|² − |x(n−64)|², the two terms P2 adds and P1
 // subtracts (stage 1); the reference window y(n−207) … y(n−80) is S(n−80) + S(n−144), the S
@@ -55,6 +57,11 @@
 // own: w_re/w_im[k] = x(n−k) for k < STF_PERIOD, combinational with the sample at the input
 // (w[0] is it), and s_sum = S(n), registered with c_valid.
 //
+// The products are made once a sample: x(n) appears at the input with in_valid, so x(n−16) is
+// put into a register of its own at the edge that brings x(n) (in_next, a cycle ahead of
+// in_valid). Read straight from the history it would change a cycle after x(n), at the shift,
+// and the four products of the pair would switch twice.
+//
 // c_valid/c_re/c_im expose C(n) of the sample in stage 2 (exact, C_W bits) for the provisional
 // latch (rx_latch): C is updated at the edge that registers v2, so c_valid = v2 holds it.
 
@@ -65,6 +72,7 @@ module det_a
 (
     input  wire logic                     clk,
     input  wire logic                     rst_n,     // synchronous, active low
+    input  wire logic                     in_next,   // in_valid of the next cycle
     input  wire logic                     in_valid,
     input  wire logic signed [Y_BITS-1:0] in_re,
     input  wire logic signed [Y_BITS-1:0] in_im,
@@ -149,19 +157,30 @@ module det_a
     end
 
     logic signed [D-1:0] k_re, k_im;
-    assign k_re = h_re[LAG-1];
-    assign k_im = h_im[LAG-1];
+    always_ff @(posedge clk) begin
+        if (in_next) begin                         // at a shift the history is one sample behind
+            // in_valid ? h[LAG-2] : h[LAG-1], as gates: written as a choice, the synthesis shares it
+            // with the last history word's own hold and leaves that word without a clock gate
+            k_re <= (h_re[LAG-2] & {D{in_valid}}) | (h_re[LAG-1] & {D{!in_valid}});
+            k_im <= (h_im[LAG-2] & {D{in_valid}}) | (h_im[LAG-1] & {D{!in_valid}});
+        end
+    end
+`ifndef SYNTHESIS
+    logic next_q;
+    always_ff @(posedge clk) begin
+        next_q <= in_next;
+        if (rst_n && in_valid && !next_q) $error("det_a: a sample without in_next before it");
+    end
+`endif
 
     // Each product in a module of its own (lib/smul_alone.sv, ADR 0011): D x D signed, exact
     // in 2D bits, sign-extended where they are summed.
     logic signed [2*D-1:0] m_kr_xr, m_ki_xi, m_ki_xr, m_kr_xi,
-                           m_kr_kr, m_ki_ki, m_xr_xr, m_xi_xi;
+                           m_xr_xr, m_xi_xi;
     smul_alone #(.AW(D), .BW(D)) u_m_kr_xr (.a(k_re), .b(x_re), .y(m_kr_xr));
     smul_alone #(.AW(D), .BW(D)) u_m_ki_xi (.a(k_im), .b(x_im), .y(m_ki_xi));
     smul_alone #(.AW(D), .BW(D)) u_m_ki_xr (.a(k_im), .b(x_re), .y(m_ki_xr));
     smul_alone #(.AW(D), .BW(D)) u_m_kr_xi (.a(k_re), .b(x_im), .y(m_kr_xi));
-    smul_alone #(.AW(D), .BW(D)) u_m_kr_kr (.a(k_re), .b(k_re), .y(m_kr_kr));
-    smul_alone #(.AW(D), .BW(D)) u_m_ki_ki (.a(k_im), .b(k_im), .y(m_ki_ki));
     smul_alone #(.AW(D), .BW(D)) u_m_xr_xr (.a(x_re), .b(x_re), .y(m_xr_xr));
     smul_alone #(.AW(D), .BW(D)) u_m_xi_xi (.a(x_im), .b(x_im), .y(m_xi_xi));
 
@@ -177,13 +196,11 @@ module det_a
     // x(k)·conj(x(n))'s failed in one seed of the receiver whole
     // (docs/gates/silicon_probe.md, 2026-12-04).
     logic [PR_W:0]   a_re1_n, a_im1_n;
-    logic [PR_W-1:0] ak1_n, an1_n;
+    logic [PR_W-1:0] an1_n;
     sum_alone #(.W(PR_W+1), .NA(2), .NB(0)) u_a_re1
         (.a({(PR_W+1)'(m_kr_xr), (PR_W+1)'(m_ki_xi)}), .b('0), .y(a_re1_n));
     sum_alone #(.W(PR_W+1), .NA(1), .NB(1)) u_a_im1
         (.a((PR_W+1)'(m_ki_xr)), .b((PR_W+1)'(m_kr_xi)), .y(a_im1_n));
-    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_ak1
-        (.a({PR_W'(m_kr_kr), PR_W'(m_ki_ki)}), .b('0), .y(ak1_n));
     sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_an1
         (.a({PR_W'(m_xr_xr), PR_W'(m_xi_xi)}), .b('0), .y(an1_n));
     // The windows' memories, by the sample's number mod 64: written in stage 1 (a product is
@@ -192,6 +209,7 @@ module det_a
     logic [DA-1:0]     na;                         // the next sample's number
     logic [2*PR_W-1:0] prod_o;                     // the product of sample n−48
     logic [E_W-1:0]    e48, e64;                   // |x(n−48)|², |x(n−64)|²
+    logic [E_W-1:0]    e16 [0:LAG-1];              // |x|² of the last 16, by the number mod 16 (registers)
     assign na = ni[DA-1:0] + 1'b1;
     ram_1w1r #(.W(2 * PR_W), .DEPTH(DEPTH)) u_p_mem (
         .clk, .we(v1), .waddr(i1[DA-1:0]), .wdata({a_re1[PR_W-1:0], a_im1[PR_W-1:0]}),
@@ -210,7 +228,7 @@ module det_a
             a_im1 <= signed'(a_im1_n);
             s_re1 <= (PR_W+1)'(signed'(prod_o[2*PR_W-1:PR_W]));
             s_im1 <= (PR_W+1)'(signed'(prod_o[PR_W-1:0]));
-            ak1   <= ak1_n;
+            ak1   <= PR_W'(e16[ni[$clog2(LAG)-1:0]]);  // sample n−16's, its place taken by n's
             an1   <= an1_n;
             so1   <= PR_W'(e64);
             sq1   <= PR_W'(e48);
@@ -222,6 +240,7 @@ module det_a
             g144_1 <= int'(nr) >= SPAN - RISE_SHORT;
             en1    <= search_en;
         end
+        if (v1) e16[i1[$clog2(LAG)-1:0]] <= an1[E_W-1:0];
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
     end

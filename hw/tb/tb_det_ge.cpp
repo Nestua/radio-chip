@@ -127,6 +127,7 @@ int main(int argc, char** argv) {
     dut = new Vdet_a;
     dut->rst_n = 0;
     dut->in_valid = 0;
+    dut->in_next = 0;
     dut->in_re = 0;
     dut->in_im = 0;
     dut->clear = 0;

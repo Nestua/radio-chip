@@ -8223,3 +8223,61 @@ Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` �
 - **Where it went**, noise search, against `co18` (`co19` was not split): `det_b`'s cells but its clock buffers 5.53 → 3.62 mW and its buffers behind gates 1.33 → 0.21; the correlator's buffers before gates 1.89 → 0.47.
 - The enables of the gates behind the correlator's `w`: setup +2.55 / +3.79 / +0.18 ns (typical / fast / slow), hold +0.57 / +0.36 / +0.98. Behind the decision's `busy`: +1.96 / +3.21 / −0.25. Behind `awake_q`: +1.83 / +3.20 / −0.61. Two of the three miss at the slow corner, where 160 MHz is not met anyway; a lower clock there has to count them too.
 - **Left before the gates** in a noise search, 11.7 mW (`co18`: 15.0): search 2.1, hand-off 2.0, latch 1.5, detectors 2.3. These blocks work at every sample, so a gate over a block would save only part of it.
+
+## 2026-12-27 · R0-19 · `det_a` makes its products once a sample, with two multipliers less
+
+**Why.** In a noise search of `co20` detector A takes 9.5 mW besides its clock, 6.6 of it logic (`report_power -instances` on `co20`'s layout with the replay's switching, summed over `u_front.u_det`). Two parts of that work were not needed:
+- x(n) comes to the input with `in_valid`, but x(n−16) was read straight from the history, which shifts a clock later. So the four products of x(n−16)·conj(x(n)) switched twice a sample.
+- |x(n−16)|² was computed with two multipliers, though it is the |x(n)|² of 16 samples before.
+
+**The RTL.**
+- x(n−16) has a register of its own, loaded at the edge that brings x(n). For that `det_a` takes `in_next`, `in_valid` a cycle early: in the front, the DC blocker's `in_valid`. A check in simulation stops on a sample without it (not in reset).
+- The last 16 powers are kept in 16 words, one written a sample.
+- No output moves.
+
+**G3**: `make -C hw det det_y det_ge det_b latch search front rx_top lint`: 0 mismatches, vectors unchanged.
+
+**Mutants** (`det_y`): refused, three: x(n−16) a sample late when samples follow each other (67 707 mismatches), a sample early after a gap (57 953), the power read at the place of the sample last taken, `i1` (4 633). Pass, two, because the values are the same: the register loaded with `in_valid` instead of `in_next` (that is the old double switching, seen only in power) and the power written a stage later.
+
+**Review** (an independent reader): no fault. Old and new in lockstep over 720 million clocks from 60 seeds, directly and behind the DC blocker: 561 million samples, 671 000 resets, gaps of 0 to over 32 clocks, full scale included, no difference.
+The bench also covers what the repository's gates do not: a sample offered in the DC blocker's reset (`in_next` with no sample after it) and gaps of more than three clocks in `det_a` alone. In the whole, `in_next` puts the enable of 26 flip-flops on the pin `in_valid`: its timing is to be read in the layout.
+
+**Gated netlist** (`gd10`: the whole of `gd9` with this): 413 clock gates (`gd9`: 397, one more for each of the 16 words); `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**In the whole: `co21`, no saving to be seen** (2026-12-28; `co20`'s recipe and seed with the netlist `gd10`; checks and power as for `co20`).
+
+| | `co20` | `co21` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.18 / −3.25 ns | **+0.32** / −3.24 ns |
+| Hold, typical / fast / slow, with the pins | +0.28 / +0.18 / +0.48 | +0.12 / +0.14 / +0.12 |
+| 54 Mb/s | 138.2 mW | 139.9 |
+| 6 Mb/s | 97.9 | 99.6 |
+| Noise search | 54.8 | 54.8 |
+| Only the clock running | 24.2 | 24.8 |
+| IR drop, 54 Mb/s | 0.10 % | 0.18 % |
+
+- No setup, hold, routing or antenna violations; in each mode's replay every output value is right (235 968 in all).
+- **Where it went** (per cell, `co20` → `co21`): the detector's own cells 9.51 → 8.97 mW in a noise search and 10.06 → 9.53 at 54 Mb/s. The clock buffers outside the hardened blocks 13.16 → 13.88 and 23.45 → 25.64: the tree is another one in each layout, and takes back more than the detector gives.
+- **A fault of this change, found by the split:** with only the clock running detector A went from 0.17 to 0.39 mW. The hold of the last history word, `in_valid ? h[14] : h[15]`, is the very choice at the input of the new register, so the synthesis shared the two, and 26 flip-flops were left without a clock gate.
+  The bits are right either way, so no gate of G3 sees it. The register's input is now written as gates (AND, OR); the same function, all gates of the change again with 0 mismatches.
+  The netlist with it (`gd11`; `g3.sh rx_top`: 0 mismatches, with the gates held open refused): 413 clock gates and 325 flip-flops always clocked, as `gd9`; `gd10` had 351, the 26 more by name `h_re[15]` and `h_im[15]`. `synth.sh` now counts them and lists them by register (`free_clock.txt`), tried on the three netlists: the next such loss shows after the synthesis, not after a layout.
+- **`co22`** (the same netlist, seed 3) was stopped at −1.05 ns after global routing, from `rx_data_n`'s `idx_q` to `fft_in_next`. `co21` stood at −0.37 there, on a path in `rx_channel`, and ended at +0.32. In both the clock reached the start of the path later than its end (0.45 and 1.33 ns), through two gates in a row.
+  `co21` had been stopped by hand there as well, too early (`tools/syn/README.md` says how far that estimate is from the end), and went on from its global route.
+
+**In the whole with the gate back: `co23`** (`co21`'s recipe and seed with `gd11`). Per cell, the detector's own cells, `co20` → `co23`: **9.51 → 8.55 mW in a noise search, 10.06 → 9.13 at 54 Mb/s**, 0.17 → 0.16 with only the clock running.
+
+| | `co20` | `co23` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.18 / −3.25 ns | +0.20 / −3.29 ns |
+| Hold, typical / fast / slow, with the pins | +0.28 / +0.18 / +0.48 | +0.04 / +0.04 / +0.04 |
+| 54 Mb/s | 138.2 mW | 137.6 |
+| 6 Mb/s | 97.9 | 97.3 |
+| Noise search | 54.8 | 54.7 |
+| Only the clock running | 24.2 | 24.5 |
+| IR drop, 54 Mb/s | 0.10 % | 0.15 % |
+| The flow's design area | 12.040 mm² | 12.031 |
+
+- No setup, hold, routing or antenna violations; every output value right (235 968). The tightest hold is at inputs of the hardened symbol block; between flip-flops it is +0.28 / +0.17 / +0.48.
+- **What it is worth:** 1 mW in the detector, by its cells. In the totals 0.1 to 0.6 mW, less than two layouts of nearly one netlist differ by (`co21` and `co23`: up to 2.3 mW, nearly all of it clock buffers). So the totals alone do not show the saving.
+- **For the next step of R0-19:** changes of 1 mW in a block can no longer be judged by the whole's total, and the clock tree's spread is larger than what is left to win in this way. What is left to win is the tree itself: 13.6 of `co23`'s 54.7 mW in a noise search are clock buffers outside the hardened blocks, 23.4 of 137.6 at 54 Mb/s.
+- The pin `in_valid`, which now enables 26 flip-flops, is inside the setup and hold figures above; it is not among the six worst paths.

@@ -8,6 +8,7 @@ module det_b_chain
 (
     input  wire logic                       clk,
     input  wire logic                       rst_n,
+    input  wire logic                       in_next,
     input  wire logic                       in_valid,
     input  wire logic signed [Y_BITS-1:0]   in_re,
     input  wire logic signed [Y_BITS-1:0]   in_im,
@@ -27,7 +28,7 @@ module det_b_chain
     logic [2*DET_BITS+4:0]               s_sum;
     /* verilator lint_off PINCONNECTEMPTY */
     det_a u_det_a (
-        .clk, .rst_n, .in_valid, .in_re, .in_im, .clear(1'b0), .search_en(1'b0),
+        .clk, .rst_n, .in_next, .in_valid, .in_re, .in_im, .clear(1'b0), .search_en(1'b0),
         .theta(THETA_BITS'(THETA_NUM)), .c_valid(), .c_re(), .c_im(), .w_re, .w_im, .s_sum,
         .out_valid(), .fire(), .rise(), .event_o()      // A's own (gates: det, det_y)
     );
