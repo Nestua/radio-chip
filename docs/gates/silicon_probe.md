@@ -5226,7 +5226,7 @@ The one input that would tell them apart, a strobe in `dec_valid`'s own cycle, t
 - 3.5 to 4.0 mW less in every mode; the estimate from `co13`'s buffers was 3.7. The decision hardly works in any of the four, so the saving is the same in all.
 - The enables at the gates behind `busy` (22 of them): setup +3.15 / +4.18 / +1.32 ns (typical / fast / slow), hold +0.63 / +0.40 / +1.04. The data path's gates, behind `awake_q`: +2.03 / +3.37 / **−0.26**. At the slow corner `co18` had +0.25 there; 160 MHz is not met at that corner in either layout, by far more on other paths.
 
-### 2026-12-28 · The buffers in front of the clock gates: 12 mW in every mode; gates gathered and split less finely take a third off, in the estimate
+### 2026-12-28 · The buffers in front of the clock gates: 12 mW in every mode; gathering the gates saves only where it costs the timing
 
 **Where the clock's power is** (`co23`, per cell, without the three hardened blocks; mW):
 
@@ -5252,6 +5252,27 @@ For the present settings the step alone gives 12.0 to 12.1 mW before the gates, 
 | 160 | 400 µm | 8.0 | 11.9 | 32.7 | −3.6 |
 
 - The step's own settings give little: leaf clusters to 30 pins and 200 µm 11.5 mW before the gates, to 20 pins and 100 µm 15.2, no leaf clusters 20.1. The ends of the tree are far apart, whatever the grouping.
-- **Gathering** (`CTS_GATHER_GATES`, `clock_tree/split_gates.tcl`): the gates on the free clock are moved together, one group a square, before the step. The step moves every gate to where it likes, so they are held during it and set free after.
-- **A trap:** gates put at one and the same point are one sink to the step; it left 255 gates and flip-flops without a clock and gave no error, and the power looked better still. The script now puts them side by side and stops if any gate or flip-flop has no clock after the step; the first form, run as a mutant, is refused.
-- The skew grows. Whether such a tree closes is for whole layouts: `co24` (128, 400 µm) and `co25` (128 alone), in the flow.
+- **Gathering**, tried and not kept: the gates on the free clock are moved together, one group a square, before the step, and held there during it (the step otherwise moves every gate to where it likes).
+- **A trap:** gates put at one and the same point are one sink to the step; it left 255 gates and flip-flops without a clock and gave no error, and the power looked better still. Side by side they all have one; a check after the step refuses the first form.
+
+**Whole layouts of the first form** (`co23`'s recipe, netlist `gd11`, seed 2), after global routing at the typical corner:
+
+| | Split | Gathered | Setup, ns | Endpoints missed |
+|---|---|---|---|---|
+| `co24` | 128 | 400 µm | −0.99 | 143 |
+| `co26` | 128 | 200 µm | −0.84 | 276 |
+| `co25` | 128 | – | −0.11 | 5 |
+
+`co24` and `co26` were stopped there: the final slack has been 0.3 to 0.9 ns better than this step's, too little to count on. In both the worst path starts in `u_dc.out_im` and ends in detector A. In `co26` its launching clock comes 1.1 ns after the capturing one: the gate is held far from its flip-flops, and the wire behind it has a 0.67 ns edge and two more buffers.
+
+**Mended:** each gate at the middle of its flip-flops before the gathering, and gates with other gates behind them left to the step. The same placement and measure as the table above:
+
+| Gates split at | Gathered in squares of | Before the gates | All, noise search | All, 54 Mb/s | Setup skew, ns |
+|---|---|---|---|---|---|
+| 128 | 200 µm | 11.2 | 14.9 | 23.8 | −1.8 |
+| 128 | 300 µm | 10.9 | 14.6 | 23.4 | −1.7 |
+| 128 | 400 µm | 10.5 | 14.3 | 23.1 | −1.7 |
+| 96 | 300 µm | 10.9 | 14.5 | 23.1 | −2.0 |
+
+- The skew is back at the ungathered 1.8 ns, and so is most of the power: at best 0.4 mW less in all than the split at 128 alone. Two layouts of nearly one netlist differ by up to 2.3 mW. Not worth a step of our own in the flow; no whole layout was made of it.
+- What is left of this is the split at 128 instead of 64: 0.3 mW less in a noise search and 1.4 in a packet, in the estimate. `co25` is in the flow.
