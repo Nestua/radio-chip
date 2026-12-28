@@ -5225,3 +5225,33 @@ The one input that would tell them apart, a strobe in `dec_valid`'s own cycle, t
 - No routing or antenna violations. In each mode's replay every output value is right (235 968 in all).
 - 3.5 to 4.0 mW less in every mode; the estimate from `co13`'s buffers was 3.7. The decision hardly works in any of the four, so the saving is the same in all.
 - The enables at the gates behind `busy` (22 of them): setup +3.15 / +4.18 / +1.32 ns (typical / fast / slow), hold +0.63 / +0.40 / +1.04. The data path's gates, behind `awake_q`: +2.03 / +3.37 / **−0.26**. At the slow corner `co18` had +0.25 there; 160 MHz is not met at that corner in either layout, by far more on other paths.
+
+### 2026-12-28 · The buffers in front of the clock gates: 12 mW in every mode; gates gathered and split less finely take a third off, in the estimate
+
+**Where the clock's power is** (`co23`, per cell, without the three hardened blocks; mW):
+
+| | Buffers | Noise search | 54 Mb/s | Only the clock |
+|---|---|---|---|---|
+| Before any gate | 504 | 12.0 | 12.0 | 12.0 |
+| Behind one gate | 5 308 | 2.3 | 7.4 | 0.5 |
+| Behind two gates | 4 160 | 0.0 | 5.2 | 0.0 |
+
+The 504 end at 390 gates and 343 flip-flops spread over the chip. 7.2 of the 12.0 mW are the two last levels but one, 359 buffers; 202 of the 504 drive one input each.
+
+**Variants of the clock tree step on one placement** (`co22`'s, netlist `gd10`, seed 3), so that no spread between layouts is in the comparison. Buffers of the clock, wires estimated from the placement, activity from `co21`'s recorded replay (the same netlist); mW.
+For the present settings the step alone gives 12.0 to 12.1 mW before the gates, and `co23`'s finished layout has 12.0.
+
+| Gates split at | Gathered in squares of | Before the gates | All, noise search | All, 54 Mb/s | Setup skew, ns |
+|---|---|---|---|---|---|
+| 64 (as now) | – | 12.1 | 15.0 | 24.9 | −1.6 |
+| 128 | – | 11.4 | 14.6 | 23.5 | −1.8 |
+| 96 | 400 µm | 8.4 | 12.2 | 24.0 | 3.2 |
+| 128 | 300 µm | 8.4 | 12.3 | 23.2 | −2.5 |
+| **128** | **400 µm** | **8.2** | **12.1** | **23.0** | −2.5 |
+| 128 | 600 µm | 8.1 | 12.1 | 23.0 | −2.4 |
+| 160 | 400 µm | 8.0 | 11.9 | 32.7 | −3.6 |
+
+- The step's own settings give little: leaf clusters to 30 pins and 200 µm 11.5 mW before the gates, to 20 pins and 100 µm 15.2, no leaf clusters 20.1. The ends of the tree are far apart, whatever the grouping.
+- **Gathering** (`CTS_GATHER_GATES`, `clock_tree/split_gates.tcl`): the gates on the free clock are moved together, one group a square, before the step. The step moves every gate to where it likes, so they are held during it and set free after.
+- **A trap:** gates put at one and the same point are one sink to the step; it left 255 gates and flip-flops without a clock and gave no error, and the power looked better still. The script now puts them side by side and stops if any gate or flip-flop has no clock after the step; the first form, run as a mutant, is refused.
+- The skew grows. Whether such a tree closes is for whole layouts: `co24` (128, 400 µm) and `co25` (128 alone), in the flow.
