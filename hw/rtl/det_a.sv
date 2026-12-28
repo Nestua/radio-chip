@@ -159,8 +159,10 @@ module det_a
     logic signed [D-1:0] k_re, k_im;
     always_ff @(posedge clk) begin
         if (in_next) begin                         // at a shift the history is one sample behind
-            k_re <= in_valid ? h_re[LAG-2] : h_re[LAG-1];
-            k_im <= in_valid ? h_im[LAG-2] : h_im[LAG-1];
+            // in_valid ? h[LAG-2] : h[LAG-1], as gates: written as a choice, the synthesis shares it
+            // with the last history word's own hold and leaves that word without a clock gate
+            k_re <= (h_re[LAG-2] & {D{in_valid}}) | (h_re[LAG-1] & {D{!in_valid}});
+            k_im <= (h_im[LAG-2] & {D{in_valid}}) | (h_im[LAG-1] & {D{!in_valid}});
         end
     end
 `ifndef SYNTHESIS
