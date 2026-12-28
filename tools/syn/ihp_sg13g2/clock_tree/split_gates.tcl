@@ -48,3 +48,38 @@ proc split_gates {max} {
   puts "SPLIT max $max: $cut gates of [llength $gates] split, $new clones, $moved pins moved"
 }
 if {[info exists ::env(CTS_SPLIT_GATES)] && $::env(CTS_SPLIT_GATES) ne ""} { split_gates $::env(CTS_SPLIT_GATES) }
+
+# With $::env(CTS_JOIN_SINGLE) um: after the clock tree step, takes out each buffer in front of the clock gates that
+# drives nothing but another buffer, where the joined wire stays under that length (corner to corner of the two
+# cells). The step puts them in to even out its levels; they switch every cycle. The flow has no hook between the
+# step and the placement of its cells, so the command is wrapped.
+proc join_single {um clock} {
+  set block [ord::get_db_block]; set far [expr {$um * [$block getDbUnitsPerMicron]}]
+  set nets [list [$block findNet $clock]]; set bufs {}
+  while {[llength $nets]} {
+    set net [lindex $nets 0]; set nets [lrange $nets 1 end]
+    foreach t [$net getITerms] {
+      set i [$t getInst]
+      if {[$t isOutputSignal] || ![string match "sg13g2_buf_*" [[$i getMaster] getName]]} { continue }
+      set o [[$i findITerm X] getNet]
+      if {$o ne "NULL"} { lappend bufs $i; lappend nets $o }
+    }
+  }
+  set out 0
+  foreach i $bufs {
+    set in [[$i findITerm A] getNet]; set o [[$i findITerm X] getNet]; set l {}
+    foreach t [$o getITerms] { if {![$t isOutputSignal]} { lappend l $t } }
+    if {[llength $l] != 1} { continue }
+    set next [[lindex $l 0] getInst]; set d [$in getFirstOutput]
+    if {$d eq "NULL" || ![string match "sg13g2_buf_*" [[$next getMaster] getName]]} { continue }
+    set a [[$d getInst] getBBox]; set b [$next getBBox]
+    if {abs([$a xMin]-[$b xMin]) + abs([$a yMin]-[$b yMin]) > $far} { continue }
+    [lindex $l 0] disconnect; [lindex $l 0] connect $in
+    odb::dbInst_destroy $i; odb::dbNet_destroy $o; incr out
+  }
+  puts "JOIN $um um: [llength $bufs] buffers in front of the gates, $out with one buffer behind taken out"
+}
+if {[info exists ::env(CTS_JOIN_SINGLE)] && $::env(CTS_JOIN_SINGLE) ne ""} {
+  rename clock_tree_synthesis cts_step
+  proc clock_tree_synthesis {args} { cts_step {*}$args; join_single $::env(CTS_JOIN_SINGLE) clk }
+}

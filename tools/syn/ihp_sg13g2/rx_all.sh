@@ -97,6 +97,7 @@ MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
 # SHORT_TREE=1 (HARD only; for a netlist with clock gates, as co5): the clock tree step does not wait for
 # the blocks' inner delay (-no_insertion_delay, added to CTS_ARGS) and first clones every gate with
 # more than CTS_SPLIT_GATES (64 unless given) flip-flops (clock_tree/split_gates.tcl): R0-19.
+# With CTS_JOIN_SINGLE=<um> it then takes out the buffers in front of the gates that drive one other buffer.
 # The tree is built from CTS_BUF, sg13g2_buf_8 unless given (as co11); CTS_BUF="" leaves the choice to the
 # flow, which takes sg13g2_buf_16 everywhere (co5 to co10).
 HARD=${HARD:-}
@@ -224,7 +225,8 @@ EOP
       # (silicon_probe.md, 2026-12-22).
       [ -z "$CTS_ARGS" ] || echo "export CTS_ARGS = $CTS_ARGS"
       [ "${SHORT_TREE:-0}" = 0 ] || { echo "export PRE_CTS_TCL = /work/rx_all/split_gates.tcl"
-          echo "export CTS_SPLIT_GATES = ${CTS_SPLIT_GATES:-64}"; }
+          echo "export CTS_SPLIT_GATES = ${CTS_SPLIT_GATES:-64}"
+          [ -z "${CTS_JOIN_SINGLE:-}" ] || echo "export CTS_JOIN_SINGLE = $CTS_JOIN_SINGLE"; }
     } >> "$t/rx_all/config.mk"
 fi
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"

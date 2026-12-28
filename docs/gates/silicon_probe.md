@@ -5226,7 +5226,7 @@ The one input that would tell them apart, a strobe in `dec_valid`'s own cycle, t
 - 3.5 to 4.0 mW less in every mode; the estimate from `co13`'s buffers was 3.7. The decision hardly works in any of the four, so the saving is the same in all.
 - The enables at the gates behind `busy` (22 of them): setup +3.15 / +4.18 / +1.32 ns (typical / fast / slow), hold +0.63 / +0.40 / +1.04. The data path's gates, behind `awake_q`: +2.03 / +3.37 / **−0.26**. At the slow corner `co18` had +0.25 there; 160 MHz is not met at that corner in either layout, by far more on other paths.
 
-### 2026-12-28 · The buffers in front of the clock gates: 12 mW in every mode; gathering the gates saves only where it costs the timing
+### 2026-12-28 · The buffers in front of the clock gates: 12 mW in every mode; a fifth of it is buffers that drive one buffer
 
 **Where the clock's power is** (`co23`, per cell, without the three hardened blocks; mW):
 
@@ -5275,4 +5275,35 @@ For the present settings the step alone gives 12.0 to 12.1 mW before the gates, 
 | 96 | 300 µm | 10.9 | 14.5 | 23.1 | −2.0 |
 
 - The skew is back at the ungathered 1.8 ns, and so is most of the power: at best 0.4 mW less in all than the split at 128 alone. Two layouts of nearly one netlist differ by up to 2.3 mW. Not worth a step of our own in the flow; no whole layout was made of it.
-- What is left of this is the split at 128 instead of 64: 0.3 mW less in a noise search and 1.4 in a packet, in the estimate. `co25` is in the flow.
+- What is left of this is the split at 128 instead of 64: 0.3 mW less in a noise search and 1.4 in a packet, in the estimate.
+
+**Split at 128, the whole (`co25`)**, against `co23`, the same netlist, seed and placement but for that setting; checks and power as for `co23`:
+
+| | `co23`, 64 | `co25`, 128 |
+|---|---|---|
+| Setup at 160 MHz, typical / slow | +0.20 / −3.29 ns | +0.13 / −3.50 ns |
+| Hold with the blocks' pins, typical / fast / slow | +0.04 / +0.04 / +0.04 | +0.18 / +0.17 / +0.23 |
+| 54 Mb/s | **137.6 mW** | 138.7 |
+| 6 Mb/s | **97.3** | 98.5 |
+| Noise search | 54.7 | **54.1** |
+| Only the clock running | 24.5 | **23.5** |
+| IR drop, 54 Mb/s | 0.15 % | 0.23 % |
+
+- No setup, hold, routing or antenna violations; all 235 968 output values right.
+- The estimate was wrong for the packet: 1.1 mW more, not less. The registers, logic and memories use the same in both; in the clock, the buffers behind one gate take 9.6 mW instead of 7.4. The data path's gate `u_data.u_n.u_clk.u_g` keeps 52 scattered flip-flops and 11 gates of its own, and the step gives them 111 buffers, 49 of which drive one load.
+- **64 stays.**
+- Splitting by distance as well (a gate of 16 flip-flops or more whose flip-flops fill a box of a half perimeter over 500, 1 000, 1 500 or 2 200 µm), on `co25`'s placement: every one dearer than the same split without it, by 0.6 to 8.8 mW in a packet and 1.2 to 10 in a noise search. Not kept.
+
+**Buffers that drive one buffer.** Of the 504 in front of the gates, 185 drive nothing but another buffer: the step puts them in to even out its levels. Taken out after the step where the joined wire stays under a length; `co25`'s placement, split at 64, clock buffers and gates, mW:
+
+| Joined wire under | Taken out | Before the gates | All, noise search | All, 54 Mb/s | Setup skew, ns |
+|---|---|---|---|---|---|
+| – | 0 | 12.3 | 16.3 | 26.6 | −1.21 |
+| 300 µm | 82 | 10.9 | 14.9 | 25.2 | −1.28 |
+| 600 µm | 142 | 10.0 | 14.0 | 24.2 | −1.30 |
+| **1 000 µm** | **166** | **9.6** | **13.6** | **23.9** | −1.31 |
+| 1 500 µm | 175 | 9.4 | 13.4 | 23.7 | −1.31 |
+
+- The first row's 26.6 mW stand against 26.3 in `co23`'s finished layout.
+- Behind the gates there is one such buffer in this layout.
+- `CTS_JOIN_SINGLE` in `clock_tree/split_gates.tcl`; the whole with 1 000 µm, `co27`, is in the flow.
