@@ -8243,3 +8243,21 @@ Five of the nine pass `make -C hw ltf_corr`: the enable without one of `w[1]` �
 The bench also covers what the repository's gates do not: a sample offered in the DC blocker's reset (`in_next` with no sample after it) and gaps of more than three clocks in `det_a` alone. In the whole, `in_next` puts the enable of 26 flip-flops on the pin `in_valid`: its timing is to be read in the layout.
 
 **Gated netlist** (`gd10`: the whole of `gd9` with this): 413 clock gates (`gd9`: 397, one more for each of the 16 words); `g3.sh rx_top`: 0 mismatches; with the gates held open refused.
+
+**In the whole: `co21`, no saving to be seen** (2026-12-28; `co20`'s recipe and seed with the netlist `gd10`; checks and power as for `co20`).
+
+| | `co20` | `co21` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.18 / −3.25 ns | **+0.32** / −3.24 ns |
+| Hold, typical / fast / slow, with the pins | +0.28 / +0.18 / +0.48 | +0.12 / +0.14 / +0.12 |
+| 54 Mb/s | 138.2 mW | 139.9 |
+| 6 Mb/s | 97.9 | 99.6 |
+| Noise search | 54.8 | 54.8 |
+| Only the clock running | 24.2 | 24.8 |
+
+- No setup, hold, routing or antenna violations; in each mode's replay every output value is right (235 968 in all).
+- **Where it went** (per cell, `co20` → `co21`): the detector's own cells 9.51 → 8.97 mW in a noise search and 10.06 → 9.53 at 54 Mb/s. The clock buffers outside the hardened blocks 13.16 → 13.88 and 23.45 → 25.64: the tree is another one in each layout, and takes back more than the detector gives.
+- **A fault of this change, found by the split:** with only the clock running detector A went from 0.17 to 0.39 mW. The hold of the last history word, `in_valid ? h[14] : h[15]`, is the very choice at the input of the new register, so the synthesis shared the two, and 26 flip-flops were left without a clock gate.
+  The bits are right either way, so no gate of G3 sees it. The register's input is now written as gates (AND, OR); the same function, all gates of the change again with 0 mismatches.
+- **`co22`** (the same netlist, seed 3) was stopped at −1.05 ns after global routing, from `rx_data_n`'s `idx_q` to `fft_in_next`. `co21` stood at −0.37 there, on a path in `rx_channel`, and ended at +0.32. In both the clock reached the start of the path later than its end (0.45 and 1.33 ns), through two gates in a row.
+  `co21` had been stopped by hand there as well, too early (`tools/syn/README.md` says how far that estimate is from the end), and went on from its global route.
