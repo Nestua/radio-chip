@@ -48,3 +48,45 @@ proc split_gates {max} {
   puts "SPLIT max $max: $cut gates of [llength $gates] split, $new clones, $moved pins moved"
 }
 if {[info exists ::env(CTS_SPLIT_GATES)] && $::env(CTS_SPLIT_GATES) ne ""} { split_gates $::env(CTS_SPLIT_GATES) }
+
+# Moves the clock gates on the free clock together, one group in each square of $::env(CTS_GATHER_GATES) um, before
+# the clock tree step. The tree in front of them never stops: it then ends at fewer places. The nets behind
+# them, which stop, get longer. The step puts every gate where it likes, so it finds them fixed, and they are
+# set free after it (the command is wrapped: the flow has no hook between it and the placement).
+proc gather_gates {um clock} {
+  set block [ord::get_db_block]; set g [expr {round($um * [$block getDbUnitsPerMicron])}]
+  set sq [dict create]; set n 0; set d 0.0; set ::gathered {}
+  foreach t [[$block findNet $clock] getITerms] {
+    set i [$t getInst]
+    if {![string match "sg13g2_*lgcp_*" [[$i getMaster] getName]]} { continue }
+    set b [$i getBBox]; dict lappend sq "[expr {[$b xMin]/$g}] [expr {[$b yMin]/$g}]" $i; incr n
+  }
+  dict for {k l} $sq {
+    set x 0; set y 0; set len [llength $l]
+    foreach i $l { set b [$i getBBox]; incr x [$b xMin]; incr y [$b yMin] }
+    set x [expr {$x/$len}]; set y [expr {$y/$len}]
+    # side by side: the step takes sinks at one point for one and leaves the others without a clock
+    set c [expr {int(ceil(sqrt($len/2.0)))}]; set j 0
+    foreach i $l {
+      set b [$i getBBox]; set m [$i getMaster]
+      set d [expr {$d + abs([$b xMin]-$x) + abs([$b yMin]-$y)}]
+      $i setLocation [expr {$x + ($j % $c - $c/2) * ([$m getWidth] + 960)}] [expr {$y + ($j / $c - $c) * [$m getHeight]}]
+      $i setPlacementStatus FIRM; lappend ::gathered $i; incr j
+    }
+  }
+  puts "GATHER $um um: $n gates at [dict size $sq] places, moved [format %.0f [expr {$d/$n/[$block getDbUnitsPerMicron]}]] um on average"
+  rename clock_tree_synthesis clock_tree_synthesis_step
+  proc clock_tree_synthesis {args} {
+    clock_tree_synthesis_step {*}$args
+    foreach i $::gathered { $i setPlacementStatus PLACED }
+    set lost 0
+    foreach i [[ord::get_db_block] getInsts] {
+      if {![regexp {^sg13g2_(s?dfr|s?lgcp)} [[$i getMaster] getName]]} { continue }
+      set net [[$i findITerm CLK] getNet]
+      if {$net eq "NULL" || ([$net getFirstOutput] eq "NULL" && [llength [$net getBTerms]] == 0)} { incr lost }
+    }
+    if {$lost} { error "gather_gates: $lost gates or flip-flops without a clock after the clock tree step" }
+    puts "GATHER: every gate and flip-flop has a clock"
+  }
+}
+if {[info exists ::env(CTS_GATHER_GATES)] && $::env(CTS_GATHER_GATES) ne ""} { gather_gates $::env(CTS_GATHER_GATES) clk }
