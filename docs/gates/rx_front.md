@@ -8263,3 +8263,21 @@ The bench also covers what the repository's gates do not: a sample offered in th
   The netlist with it (`gd11`; `g3.sh rx_top`: 0 mismatches, with the gates held open refused): 413 clock gates and 325 flip-flops always clocked, as `gd9`; `gd10` had 351, the 26 more by name `h_re[15]` and `h_im[15]`. `synth.sh` now counts them and lists them by register (`free_clock.txt`), tried on the three netlists: the next such loss shows after the synthesis, not after a layout.
 - **`co22`** (the same netlist, seed 3) was stopped at −1.05 ns after global routing, from `rx_data_n`'s `idx_q` to `fft_in_next`. `co21` stood at −0.37 there, on a path in `rx_channel`, and ended at +0.32. In both the clock reached the start of the path later than its end (0.45 and 1.33 ns), through two gates in a row.
   `co21` had been stopped by hand there as well, too early (`tools/syn/README.md` says how far that estimate is from the end), and went on from its global route.
+
+**In the whole with the gate back: `co23`** (`co21`'s recipe and seed with `gd11`). Per cell, the detector's own cells, `co20` → `co23`: **9.51 → 8.55 mW in a noise search, 10.06 → 9.13 at 54 Mb/s**, 0.17 → 0.16 with only the clock running.
+
+| | `co20` | `co23` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.18 / −3.25 ns | +0.20 / −3.29 ns |
+| Hold, typical / fast / slow, with the pins | +0.28 / +0.18 / +0.48 | +0.04 / +0.04 / +0.04 |
+| 54 Mb/s | 138.2 mW | 137.6 |
+| 6 Mb/s | 97.9 | 97.3 |
+| Noise search | 54.8 | 54.7 |
+| Only the clock running | 24.2 | 24.5 |
+| IR drop, 54 Mb/s | 0.10 % | 0.15 % |
+| The flow's design area | 12.040 mm² | 12.031 |
+
+- No setup, hold, routing or antenna violations; every output value right (235 968). The tightest hold is at inputs of the hardened symbol block; between flip-flops it is +0.28 / +0.17 / +0.48.
+- **What it is worth:** 1 mW in the detector, by its cells. In the totals 0.1 to 0.6 mW, less than two layouts of nearly one netlist differ by (`co21` and `co23`: up to 2.3 mW, nearly all of it clock buffers). So the totals alone do not show the saving.
+- **For the next step of R0-19:** changes of 1 mW in a block can no longer be judged by the whole's total, and the clock tree's spread is larger than what is left to win in this way. What is left to win is the tree itself: 13.6 of `co23`'s 54.7 mW in a noise search are clock buffers outside the hardened blocks, 23.4 of 137.6 at 54 Mb/s.
+- The pin `in_valid`, which now enables 26 flip-flops, is inside the setup and hold figures above; it is not among the six worst paths.
