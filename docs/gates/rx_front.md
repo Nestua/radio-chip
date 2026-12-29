@@ -8281,3 +8281,19 @@ The bench also covers what the repository's gates do not: a sample offered in th
 - **What it is worth:** 1 mW in the detector, by its cells. In the totals 0.1 to 0.6 mW, less than two layouts of nearly one netlist differ by (`co21` and `co23`: up to 2.3 mW, nearly all of it clock buffers). So the totals alone do not show the saving.
 - **For the next step of R0-19:** changes of 1 mW in a block can no longer be judged by the whole's total, and the clock tree's spread is larger than what is left to win in this way. What is left to win is the tree itself: 13.6 of `co23`'s 54.7 mW in a noise search are clock buffers outside the hardened blocks, 23.4 of 137.6 at 54 Mb/s.
 - The pin `in_valid`, which now enables 26 flip-flops, is inside the setup and hold figures above; it is not among the six worst paths.
+
+## 2026-12-29 · G3 · hand-off and oscillators: 131 registers that were clocked for nothing
+
+**Found** in `co28`'s power by cell, noise search (`silicon_probe.md`, 2026-12-28): a flip-flop whose clock runs takes about 8.5 µW even if it never changes. 95 of the hand-off's (`phase`, `ft`, `tkn`, `wr_off`, `rd_ptr`, `ec`) sat behind a clock gate whose enable was `rst_q` alone, so open always, though in a search no packet is there to count.
+36 more were on the free clock: the sine table's registers (`tc`, `ts`) of the front's oscillator and the hand-off's.
+
+**Why.** The counters were written in the `else` of `if (!rst_n)` without a reset value, and the synthesis took the reset as their only enable. The table stood behind an enabled register, `r1`; Yosys moved the register behind the table and the enable was lost.
+
+**What.** The counters are in an `always_ff` of their own, each under its own enable, a declaration first. Both oscillators read the table through `nco_table`, the module kept through synthesis since 2026-12-01. No output and no cycle changes.
+
+**Evidence** (commits `[R0-19] The hand-off's counters under their own enables; the NCOs' table in its module` and the two after it).
+- `make -C hw lint nco latch search decide decide_t1 front handoff handoff_n handoff_forced rx_top rx_top_n`: 0 mismatches in every run.
+- Mutants of the enables and loads: 14, each refused by `handoff`. One was first stopped by a lint warning only; written another way, the gate refused it.
+- **Review** (an independent reader): no fault. Old and new hand-off in lockstep, 16 runs of 20 million cycles, one and four chains, random with resets; the oscillator 20 million: no difference from the change. With random power-up contents a few payload words differ in some seeds; the old module against itself gives the same counts in the one-chain runs, and the four-chain runs had no such control.
+  Not covered: a formal proof.
+- Gated netlist `gd12`: 290 flip-flops always clocked (`gd11`: 325); `g3.sh rx_top` 0 mismatches, refused with the gates held open.

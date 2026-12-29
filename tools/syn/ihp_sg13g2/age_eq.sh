@@ -11,7 +11,7 @@ set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: age_eq.sh <old.sv> <new.sv>" >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/../../.." && pwd); t=$(mktemp -d); trap 'rm -r "$t"' EXIT
 cp "$repo"/hw/rtl/gen/rx_front_rom_pkg.sv "$repo"/hw/rtl/lib/*.sv "$repo"/hw/rtl/round_sat.sv \
-   "$repo"/hw/rtl/dc_estimate.sv "$repo"/hw/rtl/rx_hand_slice.sv "$t/"
+   "$repo"/hw/rtl/dc_estimate.sv "$repo"/hw/rtl/rx_hand_slice.sv "$repo"/hw/rtl/nco_table.sv "$t/"
 python3 -I - "$1" "$2" "$t" <<'P'
 import re, sys
 old, new = open(sys.argv[1]).read(), open(sys.argv[2]).read()

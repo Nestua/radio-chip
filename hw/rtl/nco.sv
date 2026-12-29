@@ -66,8 +66,7 @@ module nco
     logic signed [Q-1:0]      c2, s2;
     logic signed [Y_BITS-1:0] y2_re, y2_im;
     logic signed [Q-1:0]      tc, ts;
-    assign tc = nco_cos(int'(r1));
-    assign ts = nco_sin(int'(r1));
+    nco_table u_tab (.r(r1), .c(tc), .s(ts));       // a module: r1 stays in front of the table
     always_ff @(posedge clk) begin
         if (w[0]) begin
             unique case (q1)

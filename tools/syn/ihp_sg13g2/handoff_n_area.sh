@@ -9,7 +9,7 @@
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; SRC=$(realpath "$1"); shift; M=$R/asic-${MACROS_FROM:-HL1}
 common="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv"
-rtl="lib/add_alone.sv lib/mul_alone.sv lib/smul_alone.sv lib/absmul_alone.sv lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv dc_estimate.sv rx_hand_slice.sv rx_handoff_n.sv"
+rtl="lib/add_alone.sv lib/mul_alone.sv lib/smul_alone.sv lib/absmul_alone.sv lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv dc_estimate.sv rx_hand_slice.sv rx_handoff_n.sv"
 for n in "$@"; do
   top=rx_handoff_n$n; d=$R/asic-T_$top
   rm -rf "$d"; mkdir -p "$d/$top"

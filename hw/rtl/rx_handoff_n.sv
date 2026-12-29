@@ -253,7 +253,7 @@ module rx_handoff_n
 
     // ---------------------------------------------------------------- the read port
     logic [7:0]  ec;                    // cycles since the declaration's tick, to EST_LEN
-    logic        est_rd, fetch;
+    logic        est_rd, fetch, est_run, est_end;
     logic [3:0]  occ;                   // words on their way and beats in the buffer
     logic [P-1:0] phase;
     assign est_rd = open && !dc_v && ec >= 8'd1 && ec <= 8'(2 * LTF_SYMBOL_LEN);
@@ -278,24 +278,10 @@ module rx_handoff_n
             // Between ticks only the taking of beats moves the packet's state.
             if (x_mark) mark_v <= 1'b0;
             if (x_end)  open   <= 1'b0;
-            tkn <= tkn_n;
-            if (in_valid) wr_off <= wr_off + 1'b1;
-            if (fetch) begin
-                ft     <= ft + 1'b1;
-                rd_ptr <= rd_ptr + 1'b1;
-                phase  <= phase - P'(cfo_q);
-            end
-            if (est_rd) rd_ptr <= rd_ptr + 1'b1;
             occ <= occ + 4'(fetch) - 4'(x_smp);
             // The estimate's clock: the offset is registered in EST_LEN, the replay reads
             // from the window's first sample again.
-            if (open && !dc_v) begin
-                ec <= ec + 1'b1;
-                if (ec == 8'(EST_LEN - 1)) begin
-                    dc_v   <= 1'b1;
-                    rd_ptr <= fft_q;
-                end
-            end
+            if (est_end) dc_v <= 1'b1;
             if (accept && !sig_fail && (declared || declare))
                 // On the strobe's own edge, from the packet declared last (the one whose tag it
                 // carries): its window began 1 + wr_off samples back, or, in a declaration's
@@ -336,21 +322,32 @@ module rx_handoff_n
                     tag       <= tag + 8'd1;
                     fft_q     <= acq_fft_q;
                     cfo_q     <= acq_cfo_q;
-                    rd_ptr    <= acq_fft_q;
-                    wr_off    <= age0;
-                    tkn       <= '0;
-                    ft        <= '0;
-                    phase     <= '0;
                     // (The last sample follows the hold's end at the next tick, long
                     // before the stream may hand on.)
                     hend      <= C_W'(WATCHDOG);
                     start_cnt <= 5'(START_DELAY);
                     dc_v      <= 1'b0;
-                    ec        <= 8'd1;
                 end
             end
             if (flush) occ <= '0;
         end
+    end
+
+    // The packet's counters, loaded by its declaration. Each is taken under an enable of its
+    // own, outside the block above: under its reset the synthesis finds no enable but the reset,
+    // and their clock never stops (ADR 0004; docs/gates/rx_front.md, 2026-12-29).
+    assign est_run = open && !dc_v;
+    assign est_end = est_run && ec == 8'(EST_LEN - 1);
+    always_ff @(posedge clk) begin
+        if (x_smp || declare)    tkn    <= declare ? '0 : tkn_n;
+        if (in_valid || declare) wr_off <= declare ? age0 : wr_off + 1'b1;
+        if (fetch || declare) begin
+            ft    <= declare ? '0 : ft + 1'b1;
+            phase <= declare ? '0 : phase - P'(cfo_q);
+        end
+        if (est_run || declare)  ec     <= declare ? 8'd1 : ec + 1'b1;
+        if (rd_en || est_end || declare)
+            rd_ptr <= declare ? acq_fft_q : est_end ? fft_q : rd_ptr + 1'b1;
     end
 
     // ---------------------------------------------------------------- the offset
@@ -382,8 +379,7 @@ module rx_handoff_n
     logic [1:0]               q1;
     logic [L-3:0]             r1;
     logic signed [Q-1:0]      c2, s2, tc, ts;
-    assign tc = nco_cos(int'(r1));
-    assign ts = nco_sin(int'(r1));
+    nco_table u_tab (.r(r1), .c(tc), .s(ts));
     always_ff @(posedge clk) begin
         if (!rst_n || flush) begin
             {vm, v0, v1, v2, v3, v4} <= '0;
