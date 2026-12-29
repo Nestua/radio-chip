@@ -5279,9 +5279,8 @@ For the present settings the step alone gives 12.0 to 12.1 mW before the gates, 
 
 - The skew is back at the ungathered 1.8 ns, and so is most of the power: at best 0.3 mW less in a noise search and 0.4 in a packet than the split at 128 alone. Two layouts of nearly one netlist differ by up to 2.3 mW. Not worth a step of our own in the flow; no whole layout was made of it.
 - What is left of this is the split at 128 instead of 64: 0.3 mW less in a noise search and 1.4 in a packet, in the estimate.
-- **Correction (2026-12-29): the column "All, 54 Mb/s" of both tables is too low,** and more so for the larger groups. The sweep's script asked for the power of each buffer by name, and the tool did not find names with brackets in them (`u_data.u_n.g_fft[0].u_fft.clk`, the net behind the data path's own clock gate): it warned and left them out.
-  Warnings in each log: more for a split at 128 or 160 than at 64. So the 1.4 mW in a packet for the split at 128 is not shown; `co25` below, measured on the finished layout, has 1.1 mW more. The other columns stand: these buffers are behind a gate that is closed in a noise search.
-  The packet figures of the joined buffers and of the split by distance, further down, are from the same script and too low as well; the joining itself was then measured in the whole (`co27`). No setting was taken from that column alone, and the whole layouts are measured another way (`power.sh`).
+- **Correction (2026-12-29): the columns "All" of both tables are not to be used,** nor the packet and noise figures of the joined buffers and of the split by distance further down. The sweep's script had two faults. It asked for the power of each buffer by name, and the tool did not find names with brackets in them (the net behind the data path's own clock gate): it warned and left them out, more of them for larger groups.
+  And it took the activity from another layout's recording, by net name, while the clones' names mean other nets as soon as the groups change (2026-12-29, clock tree). The column "Before the gates" stands: that clock always runs. So the 1.4 mW for the split at 128 is not shown; `co25` below has 1.1 mW more. The settings kept were measured in whole layouts, each with its own recording (`power.sh`).
 
 **Split at 128, the whole (`co25`)**, against `co23`, the same netlist, seed and placement but for that setting; checks and power as for `co23`:
 
@@ -5383,20 +5382,17 @@ No setup, hold (typical, fast, slow) or routing violations; setup at the slow co
 **Where layouts differ in a packet.** The clock buffers of `co28` and `co30` by the gate they hang from, 54 Mb/s: nearly all of the 2.7 mW between the two is in one net, that of the gate over the whole data path (`u_data.u_n.u_clk`). It drives about 350 flip-flops, gates and blocks, spread over the data path's whole area.
 `split_gates.tcl` cut it into groups of at most 64; one group of `co30` had 64 buffers for 24 flip-flops (1.84 mW), another 58 for 21 (1.23).
 
-**Trees on one placement,** only this net's groups changed. Wires estimated from the placement, activity from a recorded replay; mW. Every buffer and gate is found by walking the netlist, and one without a power figure is counted (0 in each run); the first count, by name, left out this very net (the correction in the entry of 2026-12-28).
+**Trees on two placements,** this net's groups at 64 and at 16, each three times with the other gates' groups at 64, 56 and 72: a change that has nothing to do with this net, to see what is chance. The buffers behind this net's gates, mW, wires estimated from the placement, no recorded activity (the clock through this gate all the time, as in a packet):
 
-| Groups of at most | `gd11`'s placement: tree, 54 Mb/s | `co30`'s: tree, 54 Mb/s | `co30`'s: noise search | `co30`'s: setup skew, ns |
-|---|---|---|---|---|
-| not cut | 28.3 | – | – | – |
-| 256 | 30.1 | – | – | – |
-| 128 | 27.9 | – | – | – |
-| 64 (as before) | 27.6 | 27.8 | 13.5 | −1.9 |
-| 32 | 26.2 | 23.5 | 12.6 | −3.2 |
-| **16** | – | **23.4** | 12.6 | −1.8 |
+| Placement | Groups of 64 | Groups of 16 | Buffers |
+|---|---|---|---|
+| `gd11`, seed 2 | 5.26, 5.37, 4.80 | 4.62, 4.92, 4.22 | 196 to 247 → 191 to 218 |
+| `gd13`, seed 2 (`co30`'s) | 8.76, 9.19, 8.79 | **5.99, 6.03, 4.72** | 347 to 370 → 207 to 253 |
 
-- About 1 mW of a difference is chance: the buffers before the gates, which the setting does not touch, move between 8.3 and 9.7 mW on one placement. The 4.4 mW at groups of 16 are 3.7 behind the gates and 0.9 before them, less 0.2 more in the gates.
-- `CTS_SPLIT_FOR` in `split_gates.tcl` sets the groups of single gates; `rx_all.sh` gives 16 for this one.
-- `co31` (groups of 32) was stopped in the clock tree step, for the skew.
+- Groups of 16 are the better ones in all six pairs: by 0.4 to 0.6 mW where the net is cheap, by 2.8 to 4.1 where it is dear. What they give is mostly that the dear case does not come: 4.2 to 6.0 mW, against 4.8 to 9.2.
+- The buffers before all the gates, 9.2 to 11.4 mW, move by more than 1 mW by chance alone; with groups of 16, 0.4 to 0.8 more on the first placement (more gates to reach), 0.7 to 2.0 less on the second. The setup skew is no worse (−1.2 to −1.8 ns, against −1.3 to −2.1).
+- **A trap, and what it cost:** the earlier trials, those of 2026-12-28 too, took the activity from another layout's recording. It is read by net name, and the clones' numbers mean other nets as soon as the groups change: buffers of one and the same net then took 0.2 or 25 µW. The first choice of 16 was made on such figures; the table above replaces them. A layout's own recording (`power.sh`) has no such fault.
+- `CTS_SPLIT_FOR` in `split_gates.tcl` sets the groups of single gates; `rx_all.sh` gives 16 for this one. `co31` (groups of 32) was stopped in the clock tree step.
 
 **The whole, `co32`:** `co30`'s recipe, seed and netlist (`gd13`) with groups of 16 for this one net, nothing else changed.
 
@@ -5411,5 +5407,5 @@ No setup, hold (typical, fast, slow) or routing violations; setup at the slow co
 | IR drop, 54 Mb/s | 0.10 % | 0.11 % |
 
 - No setup, hold (typical, fast, slow), routing or antenna violations; setup at the slow corner misses as in every layout before. In each mode's replay every output value is right (235 968 in all).
-- **By cell, 54 Mb/s:** the buffers behind this net's gates 8.22 mW (360) → 5.44 (253), 2.8 of the 3.6 mW saved. The buffers before all the gates 9.5 → 9.0; that part may be chance.
-- One layout of each. The setting is taken because the net itself, which it changes, takes less in the whole and on `co30`'s placement alike.
+- **By cell, 54 Mb/s,** the buffers behind this net's gates: `co28` 4.79 mW (groups of 64, 247 buffers), `co30` 8.22 (64, 360), `co32` 5.44 (16, 253). So 2.8 of the 3.6 mW against `co30` are in this net; against `co28` it saves nothing, `co28`'s was a cheap one.
+- **What the whole shows and what not:** `co32` is the best layout so far in power and in slack, and the setting does no harm. That the setting is the cause rests on the trees above, not on one layout against one. The 0.9 mW in a noise search are not from this net, whose gate is closed there, and may be chance; so may the slack.
