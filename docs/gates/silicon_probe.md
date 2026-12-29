@@ -5434,5 +5434,7 @@ One clock gate before the words of each memory, open for a write (`ram_1w1r.sv`,
 - The word gates themselves took 0.40 mW in `co32`'s noise search (recorded activity); most of that goes too.
 - **Compare on one placement.** Against the trees on `gd13`'s placement (9.4 to 9.6 mW) the change first looked like a loss of 1 mW: two placements differ by more than the effect.
 
+**The slack after the clock tree does not judge a run.** `co34` (the memories' gates, seed 2) was stopped there at −1.48 ns. That was a mistake: `co18` (−2.54), `co20` (−2.86), `co25` (−1.64) and `co28` (−1.17) were as late or later at the same step and closed when finished. So nothing is known of `co34`'s timing, for or against the change.
+
 **Tried and left out: the same for four small stores** (detector B's 48 powers, detector A's 16, the hand-off's buffer and flags; 68 gates fewer on the free clock, `gd17`). On `co35`'s placement, against the memories' gates alone, in the order of the table: −0.14, +1.81, +1.76, −0.41, −0.16, −0.50, −0.86 mW. Five times a little less, twice a tree of another shape and much dearer: no gain on average (+0.2), so no reason for a gate by hand (ADR 0004, item 2).
 The RTL passed all its gates and a review and is kept on the branch `r0-19-word-stores`, not merged.
