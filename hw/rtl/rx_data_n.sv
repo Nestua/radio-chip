@@ -502,17 +502,10 @@ module rx_data_n
             drain_q   <= drain_d;
             vseen_q   <= vseen_d;
             vok_q     <= vok_d;
-            symbols_q <= symbols_d;
-            ndbps_q   <= ndbps_d;
-            n_q       <= n_d;
             idx_q     <= idx_d;
             base_q    <= base_d;
             free_q    <= free_d;
-            sigma_q   <= sigma_d;
-            thetas_q  <= thetas_d;
             wd_q      <= wd_d;
-            exp_q     <= exp_d;
-            got_q     <= got_d;
             sigblk_q  <= sigblk_d;
             since_q   <= since_d;
             fft_cnt_q <= fft_cnt_d;
@@ -525,8 +518,6 @@ module rx_data_n
             end
             fft_v_q    <= fft_v_d && !drop;
             fft_next_q <= fft_next_d;
-            fft_re_q   <= in_re;
-            fft_im_q   <= in_im;
             if (drop) begin
                 ow_q <= '0;
                 ob_q <= '0;
@@ -535,6 +526,30 @@ module rx_data_n
                 if (ob_q == 6'd63) ow_q <= ow_q + 1'b1;
             end
         end
+    end
+
+    // The packet's wide registers, each under an enable of its own and outside the block above:
+    // under its reset the synthesis finds no enable but the reset, and their clock runs all the
+    // packet (ADR 0004; docs/gates/rx_data.md, 2026-12-29). An enable covers every cycle in which
+    // the next state differs, and is formed from the beat and the strobes alone, not from
+    // win_last, which comes late (a window completes only on a sample taken). The samples are
+    // read under fft_v_q only.
+    always_ff @(posedge gclk) begin
+        if (t_samp) begin
+            n_q      <= n_d;
+            fft_re_q <= in_re;
+            fft_im_q <= in_im;
+        end
+        if (s_valid) begin
+            symbols_q <= symbols_d;
+            ndbps_q   <= ndbps_d;
+        end
+        if (theta_valid || t_new) begin
+            sigma_q  <= sigma_d;
+            thetas_q <= thetas_d;
+        end
+        if (s_valid || t_samp) exp_q <= exp_d;
+        if (v_valid || t_new)  got_q <= got_d;
     end
 
     assign in_ready = ready_q;
