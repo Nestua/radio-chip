@@ -1,6 +1,8 @@
 # Clones each clock gate that drives more than $::env(CTS_SPLIT_GATES) flip-flops, one clone per group of
 # neighbours (recursive bisection of the placed flip-flops along the longer side), before the
 # clock tree step (PRE_CTS_TCL). The clones share the original's CLK and GATE nets: the logic is unchanged.
+# $::env(CTS_SPLIT_FOR), "<gate> <n> ...": groups of at most n for these gates (names, * allowed): a net whose few
+# ends lie all over the chip needs small groups, each else pulls a tree of its own across it.
 proc sg_bisect {pts max} {
   if {[llength $pts] <= $max} { return [list $pts] }
   set xs [lsort -integer [lmap p $pts {lindex $p 0}]]
@@ -24,10 +26,12 @@ proc split_gates {max} {
       set b [[$t getInst] getBBox]
       lappend pts [list [$b xMin] [$b yMin] $n]; set term($n) $t; incr n
     }
-    if {$n <= $max} { continue }
+    set m $max
+    if {[info exists ::env(CTS_SPLIT_FOR)]} { foreach {pat k} $::env(CTS_SPLIT_FOR) { if {[string match $pat [$g getName]]} { set m $k; puts "SPLIT [$g getName]: $n sinks, groups of $k" } } }
+    if {$n <= $m} { continue }
     incr cut
     set first 1
-    foreach grp [sg_bisect $pts $max] {
+    foreach grp [sg_bisect $pts $m] {
       set sx 0; set sy 0; set c [llength $grp]
       foreach p $grp { incr sx [lindex $p 0]; incr sy [lindex $p 1] }
       set x [expr {$sx/$c}]; set y [expr {$sy/$c}]
