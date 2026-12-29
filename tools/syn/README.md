@@ -29,7 +29,7 @@ than once to runs that were larger, slower or later-read than the question neede
    cts` names the endpoints. A variant clearly worse than its siblings is stopped
    (`probe_run.sh stop`), not waited for. Of the three estimates the one after the clock
    tree has been nearest the final slack (within 0.3 ns in the front's runs); the one
-   after global routing is 0.3 to 0.9 ns below it.
+   after global routing is 0 to 0.9 ns below it (0 to 0.24 in `co25`, `co27` and `co28`).
 4. **Several seeds at once, never one after another.** One seed says little here: the
    front's final slack moved by 0.5 ns between seeds and trees with the same logic. Start
    the seeds together (`GPL_RANDOM_SEED=2` and so on as arguments of `probe_run.sh start`).

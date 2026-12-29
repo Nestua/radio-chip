@@ -5225,3 +5225,124 @@ The one input that would tell them apart, a strobe in `dec_valid`'s own cycle, t
 - No routing or antenna violations. In each mode's replay every output value is right (235 968 in all).
 - 3.5 to 4.0 mW less in every mode; the estimate from `co13`'s buffers was 3.7. The decision hardly works in any of the four, so the saving is the same in all.
 - The enables at the gates behind `busy` (22 of them): setup +3.15 / +4.18 / +1.32 ns (typical / fast / slow), hold +0.63 / +0.40 / +1.04. The data path's gates, behind `awake_q`: +2.03 / +3.37 / **−0.26**. At the slow corner `co18` had +0.25 there; 160 MHz is not met at that corner in either layout, by far more on other paths.
+
+### 2026-12-28 · The buffers in front of the clock gates: 12 mW in every mode; a fifth of it is buffers that drive one buffer
+
+**Where the clock's power is** (`co23`, per cell, without the three hardened blocks; mW):
+
+| | Buffers | Noise search | 54 Mb/s | Only the clock |
+|---|---|---|---|---|
+| Before any gate | 504 | 12.0 | 12.0 | 12.0 |
+| Behind one gate | 5 308 | 2.3 | 7.4 | 0.5 |
+| Behind two gates | 4 160 | 0.0 | 5.2 | 0.0 |
+
+Every buffer of the clock is counted; the 13.6 and 23.4 mW in `rx_front.md` are the clock tree step's own (`clkbuf`), without those that later steps put into its long wires.
+
+The 504 end at 390 gates and 343 flip-flops spread over the chip. 7.2 of the 12.0 mW are the two last levels but one, 359 buffers; 202 of the 504 drive one input each.
+
+**Variants of the clock tree step on one placement** (`co22`'s, netlist `gd10`, seed 3), so that no spread between layouts is in the comparison. Buffers of the clock, wires estimated from the placement, activity from `co21`'s recorded replay (the same netlist); mW.
+For the present settings the step alone gives 12.0 to 12.1 mW before the gates, and `co23`'s finished layout has 12.0.
+
+| Gates split at | Gathered in squares of | Before the gates | All, noise search | All, 54 Mb/s | Setup skew, ns |
+|---|---|---|---|---|---|
+| 64 (as now) | – | 12.1 | 15.0 | 24.9 | −1.6 |
+| 128 | – | 11.4 | 14.6 | 23.5 | −1.8 |
+| 96 | 400 µm | 8.4 | 12.2 | 24.0 | 3.2 |
+| 128 | 300 µm | 8.4 | 12.3 | 23.2 | −2.5 |
+| **128** | **400 µm** | **8.2** | **12.1** | **23.0** | −2.5 |
+| 128 | 600 µm | 8.1 | 12.1 | 23.0 | −2.4 |
+| 160 | 400 µm | 8.0 | 11.9 | 32.7 | −3.6 |
+
+- The skew's sign is the tool's, which gives the worse of the two directions. Why 160 costs 32.7 mW in a packet was not looked into.
+- The step's own settings give little: leaf clusters to 30 pins and 200 µm 11.5 mW before the gates, to 20 pins and 100 µm 15.2, no leaf clusters 20.1. The ends of the tree are far apart, whatever the grouping.
+- **Gathering**, tried and not kept: the gates on the free clock are moved together, one group a square, before the step, and held there during it (the step otherwise moves every gate to where it likes).
+- **A trap:** gates put at one and the same point are one sink to the step; it left 255 gates and flip-flops without a clock and gave no error, and the power looked better still. Side by side they all have one; a check after the step refuses the first form.
+
+**Whole layouts of the first form** (`co23`'s recipe, netlist `gd11`, seed 2), after global routing at the typical corner:
+
+| | Split | Gathered | Setup, ns | Endpoints missed |
+|---|---|---|---|---|
+| `co24` | 128 | 400 µm | −0.99 | 143 |
+| `co26` | 128 | 200 µm | −0.84 | 276 |
+| `co25` | 128 | – | −0.11 | 5 |
+
+`co24` and `co26` were stopped there: the final slack had been 0.3 to 0.9 ns better than this step's in the layouts before, too little to count on (`co25`: 0.24). In both the worst path starts in `u_dc.out_im` and ends in detector A. In `co26` its launching clock comes 1.1 ns after the capturing one: the gate is held far from its flip-flops, and the wire behind it has a 0.67 ns edge and two more buffers.
+
+**Mended:** each gate at the middle of its flip-flops before the gathering, and gates with other gates behind them left to the step. The same placement and measure as the table above:
+
+| Gates split at | Gathered in squares of | Before the gates | All, noise search | All, 54 Mb/s | Setup skew, ns |
+|---|---|---|---|---|---|
+| 128 | 200 µm | 11.2 | 14.9 | 23.8 | −1.8 |
+| 128 | 300 µm | 10.9 | 14.6 | 23.4 | −1.7 |
+| 128 | 400 µm | 10.5 | 14.3 | 23.1 | −1.7 |
+| 96 | 300 µm | 10.9 | 14.5 | 23.1 | −2.0 |
+
+- The skew is back at the ungathered 1.8 ns, and so is most of the power: at best 0.3 mW less in a noise search and 0.4 in a packet than the split at 128 alone. Two layouts of nearly one netlist differ by up to 2.3 mW. Not worth a step of our own in the flow; no whole layout was made of it.
+- What is left of this is the split at 128 instead of 64: 0.3 mW less in a noise search and 1.4 in a packet, in the estimate.
+
+**Split at 128, the whole (`co25`)**, against `co23`, the same netlist, seed and placement but for that setting; checks and power as for `co23`:
+
+| | `co23`, 64 | `co25`, 128 |
+|---|---|---|
+| Setup at 160 MHz, typical / slow | +0.20 / −3.29 ns | +0.13 / −3.50 ns |
+| Hold with the blocks' pins, typical / fast / slow | +0.04 / +0.04 / +0.04 | +0.18 / +0.17 / +0.23 |
+| 54 Mb/s | **137.6 mW** | 138.7 |
+| 6 Mb/s | **97.3** | 98.5 |
+| Noise search | 54.7 | **54.1** |
+| Only the clock running | 24.5 | **23.5** |
+| IR drop, 54 Mb/s | 0.15 % | 0.23 % |
+
+- No setup, hold, routing or antenna violations; all 235 968 output values right.
+- The estimate was wrong for the packet: 1.1 mW more, not less. The registers, logic and memories use the same in both; in the clock, the buffers behind one gate take 9.6 mW instead of 7.4. The data path's gate `u_data.u_n.u_clk.u_g` keeps 52 scattered flip-flops and 11 gates of its own, and the step gives them 111 buffers, 49 of which drive one load.
+- **64 stays.**
+- Splitting by distance as well (a gate of 16 flip-flops or more whose flip-flops fill a box of a half perimeter over 500, 1 000, 1 500 or 2 200 µm), on `co25`'s placement: every one dearer than the same split without it, by 0.6 to 8.8 mW in a packet and 1.2 to 10 in a noise search. Not kept.
+
+**Buffers that drive one buffer.** Of the 504 in front of the gates, 185 drive nothing but another buffer: the step puts them in to even out its levels. Taken out after the step where the joined wire stays under a length; `co25`'s placement, split at 64, clock buffers and gates, mW:
+
+| Joined wire under | Taken out | Before the gates | All, noise search | All, 54 Mb/s | Setup skew, ns |
+|---|---|---|---|---|---|
+| – | 0 | 12.3 | 16.3 | 26.6 | −1.21 |
+| 300 µm | 82 | 10.9 | 14.9 | 25.2 | −1.28 |
+| 600 µm | 142 | 10.0 | 14.0 | 24.2 | −1.30 |
+| **1 000 µm** | **166** | **9.6** | **13.6** | **23.9** | −1.31 |
+| 1 500 µm | 175 | 9.4 | 13.4 | 23.7 | −1.31 |
+
+- The first row's 26.6 mW stand against 26.3 in `co23`'s finished layout.
+- Behind the gates there is one such buffer in this layout.
+- `CTS_JOIN_SINGLE` in `clock_tree/split_gates.tcl`.
+
+**The whole with 1 000 µm (`co27`)**, all else as `co23`:
+
+| | `co23` | `co27` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow | +0.20 / −3.29 ns | +0.17 / −3.25 ns |
+| Hold with the blocks' pins, typical / fast / slow | +0.04 / +0.04 / +0.04 | +0.03 / **−0.01** / +0.02 |
+| 54 Mb/s | 137.6 mW | **134.9** |
+| 6 Mb/s | 97.3 | **94.5** |
+| Noise search | 54.7 | **51.9** |
+| Only the clock running | 24.5 | **21.8** |
+| IR drop, 54 Mb/s | 0.15 % | 0.20 % |
+
+- 2.7 to 2.8 mW less in every mode, as the estimate said. No routing or antenna violations; all 235 968 output values right.
+- **Not good enough yet: hold misses by 5 ps at the fast corner**, at one pin, `u_chan.shift[3]` into the symbol block. The same pin has the worst hold in `co23` (+0.04), and an input of that block is the worst one in most layouts so far: its clock is late inside, so its inputs must hold 0.7 to 0.8 ns (typical). The repair after the global route leaves the 0.5 ns it is asked for, and the finished layout has 0.03 left.
+- `CTS_HOLD_EXTRA` asks for more at a block's clock pin only (a hold uncertainty, kept in the run's SDC). On `co27`'s finished layout 0.2 ns there moves the hold of that block's inputs by 0.2 ns, and no setup path or other block's hold. `corner.sh` takes it off before it measures.
+
+**With 0.2 ns more hold margin at the symbol block (`co28`)**, all else as `co27`:
+
+| | `co23` | `co27` | `co28` |
+|---|---|---|---|
+| Setup at 160 MHz, typical / slow | +0.20 / −3.29 ns | +0.17 / −3.25 ns | **+0.11** / −3.46 ns |
+| Hold with the blocks' pins, typical / fast / slow | +0.04 / +0.04 / +0.04 | +0.03 / −0.01 / +0.02 | **+0.28 / +0.17 / +0.47** |
+| Hold at the symbol block's inputs, the same | +0.04 / +0.04 / +0.04 | +0.03 / −0.01 / +0.02 | +0.40 / +0.26 / +0.62 |
+| 54 Mb/s | 137.6 mW | 134.9 | **134.9** |
+| 6 Mb/s | 97.3 | 94.5 | **94.5** |
+| Noise search | 54.7 | 51.9 | **51.9** |
+| Only the clock running | 24.5 | 21.8 | **21.8** |
+| IR drop, 54 Mb/s | 0.15 % | 0.20 % | 0.20 % |
+
+- No setup, hold, routing or antenna violations; all 235 968 output values right. The margin costs no power that shows.
+- Per cell the saving is where it was meant to be: 338 buffers before any gate instead of 504, 9.3 mW instead of 12.0; behind the gates 7.4 and 5.2 mW in a packet as before.
+- Both steps are now `rx_all.sh`'s defaults with `SHORT_TREE=1` (`CTS_JOIN_SINGLE`, `CTS_HOLD_EXTRA`; empty turns one off). On the saved placement the script takes out the same 166 buffers, passes over a pin that the netlist does not have, and with both empty does neither.
+- The slow corner misses 160 MHz as in every layout.
+- **Review** (an independent reader): nothing that breaks the clock network or hides a violation. Taken up: the flow's own hold figure is too low by the margin after such a layout (said in the script), `corner.sh` takes the margin off at whatever pins the run asked for (the figures of `co27` and `co28` are unchanged by it), and figures in this entry.
+- **Left in the clock:** 9.3 mW before the gates in every mode. The step's own settings, the split and the gathering are tried above. What feeds these buffers' ends are 343 flip-flops and 390 gates that the logic keeps awake.
