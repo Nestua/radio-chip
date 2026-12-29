@@ -7,7 +7,7 @@
 #
 # The set-up is that of a run of rx_handoff with rx_data, $PROBE_ROOT/asic-$MACROS_FROM
 # (default HL1; tools/syn/ihp_sg13g2/rx_handoff_data.mk was its config.mk, and names more
-# files since): its macros' views, memory wrapper, constraint and settings, with the front's
+# files since): its macros' views, constraint and settings (the memory wrappers are those beside this file), with the front's
 # sources and the files that config lacks added (a file it names is not added again), the
 # top replaced
 # and fourteen macros placed by hand (MACROS_TCL below; twelve with RAM_MID_FLOPS=1). rx_latch's line and rx_search's ring stay flip-flops, as
@@ -76,6 +76,8 @@ SETUP_SLACK_MARGIN=${SETUP_SLACK_MARGIN-0.3}
 # measurement. To repeat an earlier run: IN_CLOCK_LATENCY= (empty), and for w1 to w3 also
 # OUT_CLOCK_LATENCY=.
 OUT_CLOCK_LATENCY=${OUT_CLOCK_LATENCY-2.0}; IN_CLOCK_LATENCY=${IN_CLOCK_LATENCY-2.0}
+# Only rx_all_macros_edge2.tcl places every macro of today's RTL: the others have no place for detector A's
+# memories, and macros_placed.tcl then stops the flow; they repeat runs of trees from before those.
 # MACROS_TCL=<file beside this one> (rx_all_macros_edge2.tcl unless given): the placement
 # of the fourteen macros. The default has every macro on the top or the bottom edge of the
 # core and the three history macros side by side: ec1 to ec4 closed with it in four seeds,

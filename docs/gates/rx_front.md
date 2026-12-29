@@ -8300,12 +8300,12 @@ The bench also covers what the repository's gates do not: a sample offered in th
 
 ## 2026-12-29 · G3 · word stores behind one clock gate: detectors and hand-off
 
-**Why.** Three small stores of words in flip-flops get one word at a time: detector B's 48 powers |m|², detector A's last 16 powers, the hand-off's buffer of eight samples. The synthesis gives each word a clock gate of its own from its enable, and the clock then runs to all of these gates all the time, though a detector writes one word in eight clocks.
-**What.** `hw/rtl/lib/word_store.sv`: the words, their write, and one `clock_gate` before them that opens for a write; every word is at the output, the blocks read as before. The hand-off's eight first flags are a store of their own (`rx_handoff_n`): they had shared the sample words' gates. That is a gate by hand with a reason why an enable does not do (ADR 0004, item 2). No cycle and no value changes.
+**Why.** Four small stores of words in flip-flops get one word at a time: detector B's 48 powers |m|², detector A's last 16 powers, the hand-off's buffer of eight samples and its eight first flags. The synthesis gives each word a clock gate of its own from its enable, and the clock then runs to all of these gates all the time, though a detector writes one word in eight clocks.
+**What.** `hw/rtl/lib/word_store.sv`: the words, their write, and one `clock_gate` before them that opens for a write; every word is at the output, the blocks read as before. The first flags are a store of their own (`rx_handoff_n`): they had shared the sample words' gates. That is a gate by hand with a reason why an enable does not do (ADR 0004, item 2). No cycle and no value changes.
 The write enables come from registers (`v3`, `v1`, `v4`). `rx_latch`'s two small stores are left as they are: their enables come through logic.
 
-**Evidence** (`make -C hw …`, branch `r0-19-word-stores`)
-- `det det_y det_ge det_b latch handoff handoff_n handoff_forced front rx_top rx_top_n`: 0 mismatches in every run, against the vectors as committed before.
+**Evidence** (`make -C hw …`, commit 6d72faa)
+- `det det_y det_ge det_b latch search decide handoff handoff_n handoff_forced front rx_top rx_top_n`: 0 mismatches in every run, against the vectors as committed before.
 - The hand-off's proof that its `age` equals the difference of the two counters it replaced (`age_eq.sh`) holds with the stores left out: proved for every state and input. It also refused the first writing of `rx_handoff_n`: a signal used above its declaration, which Verilator lets pass and slang, the synthesis's reader, does not.
 - Gated netlist `gd17`: 428 clock gates, 88 of them on the always running clock where `gd13` had 308 (220 fewer: 152 by the memories, `memory.md`, the rest by these stores), 287 flip-flops always clocked (`gd13`: 290); `g3.sh rx_top` 0 mismatches, refused with the gates held open.
 
@@ -8320,4 +8320,5 @@ The write enables come from registers (`v3`, `v1`, `v4`). `rx_latch`'s two small
 | hand-off: re and im exchanged | `handoff` 453 844 |
 | hand-off: a first flag written at the read address | `handoff` 800 |
 
+- **Review** (an independent reader): no fault in the RTL. Old and new modules in lockstep, every output, with random resets, samples 8 clocks apart and wider and random power-up contents: the detectors 240 million cycles, the hand-off 180 million with one chain and 50 with four, the clock gate as a latch and as a wire: no difference while an output is valid. The harness refuses a store written at a wrong address.
 - One mutant is no fault: detector A's word written with the next sample instead of the clock after its own (`we = in_valid`). It is read 16 samples later at the earliest, so nothing changes, and `det` passes.

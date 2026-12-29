@@ -4,7 +4,8 @@
 # Usage, from hw/: ram_asic.sh <verilator and its flags> -- <sources>
 # A shape is <depth of h> <depth of c> <width of c> [<define>]. h: two 512-word macros, flip-flops.
 # c: flip-flops, a 512-word macro, the five mixes of 64-word macros, flip-flops by RAM_MID_FLOPS. The
-# 9-bit address of h at depth 513 is the one width warning let through.
+# 9-bit address of h at depth 513 is the one width warning let through. Every build is made anew, whatever
+# is in its directory (--no-skip-identical, make -B): a restored file may have an old time.
 set -eu
 verilator=
 while [ "$1" != -- ]; do verilator="$verilator $1"; shift; done
@@ -13,7 +14,7 @@ mkdir -p obj_dir/ram_asic
 one() {
     d=obj_dir/ram_asic/$1_$2_$3${4:+_mid}; h=$1; c=$2; w=$3; def=${4:-}; shift 3; [ -z "$def" ] || shift
     # shellcheck disable=SC2086
-    $verilator -Wno-WIDTHEXPAND $def -GHD="$h" -GCD="$c" -GCW="$w" -CFLAGS "-DC_DEPTH=$c -DC_WIDTH=$w" \
+    $verilator --no-skip-identical -MAKEFLAGS -B -Wno-WIDTHEXPAND $def -GHD="$h" -GCD="$c" -GCW="$w" -CFLAGS "-DC_DEPTH=$c -DC_WIDTH=$w" \
         --Mdir "$d" --top-module ram_bank $src tb/tb_ram.cpp -o sim_ram > "$d.log" 2>&1 || { cat "$d.log"; return 1; }
     r=0; out=$("$d/sim_ram" 2>&1) || r=1
     echo "h $h, c $c x $w $def: $out"; return $r

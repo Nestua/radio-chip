@@ -9,7 +9,7 @@
 // we must come from a register, or settle early in the clock (lib/clock_gate.sv). DEPTH need not be a
 // power of two; a write at or beyond DEPTH is illegal.
 //
-// Gate: the tests of the blocks that hold one (det_a, det_b, rx_hand_slice).
+// Gate: the tests of the blocks that hold one (det_a, det_b, rx_hand_slice, rx_handoff_n).
 
 `default_nettype none
 

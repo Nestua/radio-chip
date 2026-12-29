@@ -18,6 +18,8 @@
 # for runs with macros (the founder, 2026-12-02; 0.2 in the runs journalled before).
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; TAG=$1; SRC=$(realpath "$2")
+# The memory wrapper is that set-up's: one from before 2026-12-29 (HL1). A later one holds a clock gate and
+# comes with a ram_1w2r of its own (rx_all.sh), which the lists here do not have.
 M=$R/asic-${MACROS_FROM:-HL1}; MD=${MACROS_DESIGN:-rx_handoff_data}
 common="/repo/hw/rtl/gen/rx_front_rom_pkg.sv /repo/hw/rtl/round_sat.sv /repo/hw/rtl/lib/smul_alone.sv /repo/hw/rtl/lib/mul_alone.sv /repo/hw/rtl/lib/sumge_alone.sv /repo/hw/rtl/lib/sum_alone.sv /repo/hw/rtl/lib/add_alone.sv /work/ram_1w1r_ihp.sv /repo/hw/rtl/lib/ram_1w2r.sv"
 mk() {  # top, sources under hw/rtl
