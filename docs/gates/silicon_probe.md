@@ -5346,3 +5346,31 @@ For the present settings the step alone gives 12.0 to 12.1 mW before the gates, 
 - The slow corner misses 160 MHz as in every layout.
 - **Review** (an independent reader): nothing that breaks the clock network or hides a violation. Taken up: the flow's own hold figure is too low by the margin after such a layout (said in the script), `corner.sh` takes the margin off at whatever pins the run asked for (the figures of `co27` and `co28` are unchanged by it), and figures in this entry.
 - **Left in the clock:** 9.3 mW before the gates in every mode. The step's own settings, the split and the gathering are tried above. What feeds these buffers' ends are 343 flip-flops and 390 gates that the logic keeps awake.
+
+## 2026-12-29 · `co30`: the registers that were clocked for nothing, in the whole
+
+`co28`'s recipe and seed with the netlist `gd13` (`rx_front.md` and `rx_data.md`, the same day: the hand-off's counters, the oscillators' table and the data path's wide registers under enables of their own; source at the commit `[R0-19] The data path's wide registers under their own enables`).
+
+| | `co28` | `co30` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.11 / −3.46 ns | **+0.21** / −3.45 ns |
+| Hold, typical / fast / slow, with the pins | +0.28 / +0.17 / +0.47 | +0.16 / +0.08 / +0.30 |
+| 54 Mb/s | 134.9 mW | 136.2 |
+| 6 Mb/s | 94.5 | 95.7 |
+| Noise search | 51.9 | **50.7** |
+| Only the clock running | 21.8 | **20.9** |
+| IR drop, 54 Mb/s | 0.20 % | 0.10 % |
+
+No setup, hold (typical, fast, slow) or routing violations; setup at the slow corner misses as in every layout before. In each mode's replay every output value is right (235 968 in all).
+
+**In a packet the total went up.** By cell, outside the hardened blocks, `co28` → `co30`:
+
+| mW | Noise search | 54 Mb/s |
+|---|---|---|
+| Flip-flops | 8.75 → 7.61 | 22.48 → 20.61 |
+| of them the changed registers | 1.15 → 0.02 | 2.29 → 0.43 |
+| Clock buffers | 11.11 → 11.36 | 21.30 → 24.03 |
+| Everything else | 18.79 → 18.41 | 31.16 → 31.68 |
+
+- The change gives what was expected in the registers: 1.1 mW in a search, 1.9 in a packet. The clock tree of this layout takes 2.7 mW more in a packet, and with it the whole of that and more. The tree is another one in each layout (`co20`, `co21` and `co23` differed in the same way), so the change is judged by its cells; one layout of each, so the tree's part is seen, not explained.
+- **For the next step:** the tree behind the data path's clock gate is where layouts differ by milliwatts in a packet. Until its spread is made smaller, or several trees are built on one placement and the best is taken, savings of 1 to 2 mW in a packet do not show in the total.
