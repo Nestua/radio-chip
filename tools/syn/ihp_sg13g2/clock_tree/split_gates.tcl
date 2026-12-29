@@ -88,5 +88,9 @@ if {[info exists ::env(CTS_JOIN_SINGLE)] && $::env(CTS_JOIN_SINGLE) ne ""} {
 # hardened block whose clock is late inside: its inputs must hold longest, and most of the margin the repair
 # leaves after the global route is gone in the finished layout. It stays in the run's SDC; corner.sh takes it off.
 if {[info exists ::env(CTS_HOLD_EXTRA)]} {
-  foreach {pin ns} $::env(CTS_HOLD_EXTRA) { set_clock_uncertainty -hold $ns [get_pins $pin]; puts "HOLD $ns ns more at $pin" }
+  foreach {pin ns} $::env(CTS_HOLD_EXTRA) {
+    set p [get_pins -quiet $pin]
+    if {![llength $p]} { puts "HOLD no pin $pin in this netlist"; continue }
+    set_clock_uncertainty -hold $ns $p; puts "HOLD $ns ns more at $pin"
+  }
 }
