@@ -34,6 +34,8 @@ GEN_TRK   := rtl/gen/rx_track_pkg.sv
 # where it is used.
 ALONE     := rtl/lib/add_alone.sv rtl/lib/mul_alone.sv rtl/lib/smul_alone.sv rtl/lib/absmul_alone.sv \
              rtl/lib/sumge_alone.sv rtl/lib/sum_alone.sv rtl/lib/abssub_alone.sv
+# A word store and the clock gate in it.
+STORE     := rtl/lib/clock_gate.sv rtl/lib/word_store.sv
 # Sources and top module per block, packages first.
 TOP_ram       := ram_bank
 TOP_sumge     := sumge_alone
@@ -86,9 +88,9 @@ SRC_ring_meter := asic/tt/ring_meter.sv
 SRC_ring_osc  := asic/tt/sim/sg13g2_cells_lint.sv asic/tt/ring_osc.sv
 # Linted only: a ring is not simulated (ADR 0014 decision 6).
 LINT_ONLY := ring_osc
-SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv
+SRC_det_ge    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv $(STORE) rtl/det_a.sv
 SRC_det_y     := $(SRC_det_ge)
-SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/det_a.sv rtl/det_b.sv tb/det_b_chain.sv
+SRC_det_b     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv $(STORE) rtl/det_a.sv rtl/det_b.sv tb/det_b_chain.sv
 SRC_narrow    := rtl/round_sat.sv rtl/narrow_wr.sv rtl/narrow_rd.sv tb/narrow_bank.sv
 SRC_scrambler := rtl/scrambler.sv
 SRC_conv_encoder := rtl/conv_encoder.sv
@@ -122,21 +124,21 @@ SRC_cordic_arb := $(GEN_RTL) rtl/cordic_iter.sv rtl/cordic_arb.sv
 SRC_cordic_iter := $(GEN_RTL) rtl/cordic_iter.sv
 SRC_nco       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/nco_table.sv rtl/nco.sv
 SRC_det       := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv tb/det_chain.sv
+                 $(STORE) rtl/det_a.sv tb/det_chain.sv
 SRC_latch     := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco_table.sv rtl/nco.sv rtl/rx_latch.sv tb/latch_chain.sv
+                 $(STORE) rtl/det_a.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco_table.sv rtl/nco.sv rtl/rx_latch.sv tb/latch_chain.sv
 SRC_search    := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco_table.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
-                 rtl/lib/clock_gate.sv tb/search_chain.sv
+                 $(STORE) rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco_table.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
+                 tb/search_chain.sv
 SRC_search_alone := $(GEN_RTL) $(ALONE) rtl/lib/ram_1w1r.sv rtl/rx_search.sv
 SRC_decide   := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/dc_block.sv \
-                 rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco_table.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
-                 rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/lib/clock_gate.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
+                 $(STORE) rtl/det_a.sv rtl/det_b.sv rtl/cordic_iter.sv rtl/cordic_arb.sv rtl/nco_table.sv rtl/nco.sv rtl/rx_latch.sv rtl/ltf_corr.sv rtl/rx_search.sv \
+                 rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/rx_decide.sv rtl/rx_front.sv tb/decide_chain.sv
 SRC_front     := $(filter-out tb/decide_chain.sv,$(SRC_decide))
 SRC_decide_t1 := $(GEN_RTL) rtl/round_sat.sv $(ALONE) rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv rtl/cordic_iter.sv rtl/cordic_arb.sv \
                  rtl/nco_table.sv rtl/nco.sv rtl/ltf_corr1.sv rtl/narrow_wr.sv rtl/narrow_rd.sv rtl/lib/clock_gate.sv rtl/rx_decide.sv tb/decide_alone.sv
 SRC_dc_estimate := $(GEN_RTL) $(ALONE) rtl/dc_estimate.sv
-SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) rtl/dc_estimate.sv rtl/nco_table.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv \
+SRC_handoff_forced := $(GEN_RTL) rtl/round_sat.sv rtl/lib/ram_1w1r.sv $(ALONE) $(STORE) rtl/dc_estimate.sv rtl/nco_table.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv \
                  tb/handoff_alone.sv
 SRC_handoff   := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv tb/handoff_chain.sv
 SRC_handoff_n := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv tb/handoff_n_chain.sv

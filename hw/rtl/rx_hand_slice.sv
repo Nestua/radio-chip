@@ -144,10 +144,8 @@ module rx_hand_slice
     end
 
     // ---------------------------------------------------------------- the buffer
-    logic [2*Y_BITS-1:0] fifo [0:7];
-    always_ff @(posedge clk) begin
-        if (v4) fifo[wp] <= {z_re, z_im};
-    end
+    logic [7:0][2*Y_BITS-1:0] fifo;
+    word_store #(.W(2 * Y_BITS), .DEPTH(8)) u_fifo (.clk, .we(v4), .waddr(wp), .wdata({z_re, z_im}), .q(fifo));
     assign out_re = signed'(fifo[rp][2*Y_BITS-1:Y_BITS]);
     assign out_im = signed'(fifo[rp][Y_BITS-1:0]);
 

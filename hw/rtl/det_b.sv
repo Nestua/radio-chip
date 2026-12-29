@@ -188,9 +188,10 @@ module det_b
     // sum, so the order does not matter. The new word takes the oldest's place: one word's clock
     // runs a sample, where a shift register runs all 48.
     localparam int BANKS = MATCHED_PERIODS - 1;
-    logic [M2_W-1:0]          dl [0:BANKS-1][0:LAG-1];
+    logic [BANKS-1:0][LAG-1:0][M2_W-1:0] dl;
     logic [$clog2(LAG)-1:0]   at;
     logic [$clog2(BANKS)-1:0] bank;                    // the bank with the oldest word
+    word_store #(.W(M2_W), .DEPTH(BANKS * LAG)) u_dl (.clk, .we(v3), .waddr({bank, at}), .wdata(m2_n), .q(dl));
     sum_alone #(.W(M2_W), .NA(2), .NB(0)) u_m2
         (.a({M2_W'(sq_re3), M2_W'(sq_im3)}), .b('0), .y(m2_n));
     sum_alone #(.W(NUM_W), .NA(2 + MATCHED_PERIODS - 1), .NB(0)) u_num
@@ -201,7 +202,6 @@ module det_b
     logic [THETA_B_BITS-1:0] th4;                      // theta_b, registered once
     always_ff @(posedge clk) begin
         if (v3) begin
-            dl[bank][at] <= m2_n;
             num <= full3 ? num_n : '0;
             e   <= e3;
             ke4 <= ke3;

@@ -209,7 +209,7 @@ module det_a
     logic [DA-1:0]     na;                         // the next sample's number
     logic [2*PR_W-1:0] prod_o;                     // the product of sample n−48
     logic [E_W-1:0]    e48, e64;                   // |x(n−48)|², |x(n−64)|²
-    logic [E_W-1:0]    e16 [0:LAG-1];              // |x|² of the last 16, by the number mod 16 (registers)
+    logic [LAG-1:0][E_W-1:0] e16;                  // |x|² of the last 16, by the number mod 16 (registers)
     assign na = ni[DA-1:0] + 1'b1;
     ram_1w1r #(.W(2 * PR_W), .DEPTH(DEPTH)) u_p_mem (
         .clk, .we(v1), .waddr(i1[DA-1:0]), .wdata({a_re1[PR_W-1:0], a_im1[PR_W-1:0]}),
@@ -220,6 +220,7 @@ module det_a
         .re_a(in_valid), .raddr_a(na - DA'(LEN)), .rdata_a(e48),
         .re_b(in_valid), .raddr_b(na),            .rdata_b(e64)
     );
+    word_store #(.W(E_W), .DEPTH(LAG)) u_e16 (.clk, .we(v1), .waddr(i1[$clog2(LAG)-1:0]), .wdata(an1[E_W-1:0]), .q(e16));
     // A sample every 8 clocks at the fewest: each stage's data are taken with its valid only,
     // so that the synthesis can stop their clock in the other seven (ADR 0004).
     always_ff @(posedge clk) begin
@@ -240,7 +241,6 @@ module det_a
             g144_1 <= int'(nr) >= SPAN - RISE_SHORT;
             en1    <= search_en;
         end
-        if (v1) e16[i1[$clog2(LAG)-1:0]] <= an1[E_W-1:0];
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
     end
