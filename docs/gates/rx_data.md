@@ -1019,3 +1019,15 @@ octets block is shared and unchanged, and `rx_data`'s gate covers it.
 
 **In the whole, `co18_rx_all`** (`co16` with this block and nothing else, the same seed; with the decoder of blocks of 16 and the data path's clock gate, both merged after this): **closes with +0.11 ns** at the typical corner. The CORDIC is not among its twelve worst paths. No setup, hold, routing or antenna violations; hold with the
 blocks' pins, worst: +0.34 typical, +0.21 fast, +0.41 slow; setup at the slow corner −3.65. Its netlist (`gd6`): `g3.sh rx_top` 0 mismatches. One seed: `co16` and `co17` missed without the change. A layout with this change alone was not made.
+
+## 2026-12-29 · G3 · `rx_data_n`: the wide registers under enables of their own
+
+**Found** beside the hand-off's counters (`rx_front.md`, the same day): behind the second gate opened by the reset alone were 122 flip-flops of the data path's control, clocked through the whole of a packet: `n_q`, `got_q`, `exp_q`, `sigma_q`, `thetas_q`, `symbols_q`, the sample register, and two short counters.
+
+**What.** The wide ones, and `ndbps_q`, are in an `always_ff` of their own. Each enable covers every cycle in which the next state differs, and is formed from the beat and the strobes, not from `win_last`, which comes late. The two short counters (11 flip-flops) stay as they were. No output and no cycle changes.
+
+**Evidence.**
+- `make -C hw lint rx_data rx_data_n rx_top rx_top_n`: 0 mismatches (1, 2, 4 and 8 chains).
+- Mutants: 11, each refused by `rx_data` (one, as in the hand-off, first stopped by lint only and written another way).
+- **Review** (the same reader): no fault. Old and new in lockstep, 24 runs of 4 million cycles with 1, 2, 4 and 8 chains: no difference from the change; the state registers' enables were never low with a next value that differed.
+- Gated netlist `gd13` (with the hand-off's change): 422 clock gates; 11 flip-flops left behind the gate opened by the reset. `g3.sh rx_top`: 0 mismatches, refused with the gates held open.
