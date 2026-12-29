@@ -5396,3 +5396,19 @@ No setup, hold (typical, fast, slow) or routing violations; setup at the slow co
 - About 1 mW of a difference is chance: the buffers before the gates, which the setting does not touch, move between 8.3 and 9.7 mW on one placement. The 4.4 mW at groups of 16 are 3.7 behind the gates and 0.9 before them, less 0.2 more in the gates.
 - `CTS_SPLIT_FOR` in `split_gates.tcl` sets the groups of single gates; `rx_all.sh` gives 16 for this one.
 - `co31` (groups of 32) was stopped in the clock tree step, for the skew.
+
+**The whole, `co32`:** `co30`'s recipe, seed and netlist (`gd13`) with groups of 16 for this one net, nothing else changed.
+
+| | `co30` | `co32` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.21 / −3.45 ns | **+0.42 / −2.97** ns |
+| Hold, typical / fast / slow, with the pins | +0.16 / +0.08 / +0.30 | +0.33 / +0.17 / +0.55 |
+| 54 Mb/s | 136.2 mW | **132.6** |
+| 6 Mb/s | 95.7 | **92.1** |
+| Noise search | 50.7 | **49.8** |
+| Only the clock running | 20.9 | **20.1** |
+| IR drop, 54 Mb/s | 0.10 % | 0.11 % |
+
+- No setup, hold (typical, fast, slow), routing or antenna violations; setup at the slow corner misses as in every layout before. In each mode's replay every output value is right (235 968 in all).
+- **By cell, 54 Mb/s:** the buffers behind this net's gates 8.22 mW (360) → 5.44 (253), 2.8 of the 3.6 mW saved. The buffers before all the gates 9.5 → 9.0; that part may be chance.
+- One layout of each. The setting is taken because the net itself, which it changes, takes less in the whole and on `co30`'s placement alike.
