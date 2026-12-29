@@ -185,7 +185,6 @@ module rx_handoff_n
     logic [3:0]  fcnt;
     logic [2:0]  wp, rp;
     logic [7:0]  fifo;                  // the first flags; each slice holds its samples
-    word_store #(.W(1), .DEPTH(8)) u_first (.clk, .we(v4), .waddr(wp), .wdata(f4), .q(fifo));
     logic        gate_open, pkt_end, s_avail, xfer, x_mark, x_end, x_smp;
     assign gate_open = open && start_cnt == '0;
     assign pkt_end   = gate_open && tkn >= lastr;
@@ -376,6 +375,7 @@ module rx_handoff_n
     // narrowing in each slice. The word's flags and phase wait a cycle with it (vm, fm, phm)
     // while it is in the slices' rq_word.
     logic                     vm, v0, v1, v2, v3, v4, fm, f0, f1, f2, f3, f4;
+    word_store #(.W(1), .DEPTH(8)) u_first (.clk, .we(v4), .waddr(wp), .wdata(f4), .q(fifo));
     logic [P-1:0]             phm, ph0;
     logic [1:0]               q1;
     logic [L-3:0]             r1;
