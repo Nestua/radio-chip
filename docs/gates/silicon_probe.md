@@ -5434,7 +5434,19 @@ One clock gate before the words of each memory, open for a write (`ram_1w1r.sv`,
 - The word gates themselves took 0.40 mW in `co32`'s noise search (recorded activity); most of that goes too.
 - **Compare on one placement.** Against the trees on `gd13`'s placement (9.4 to 9.6 mW) the change first looked like a loss of 1 mW: two placements differ by more than the effect.
 
-**The slack after the clock tree does not judge a run.** `co34` (the memories' gates, seed 2) was stopped there at −1.48 ns. That was a mistake: `co18` (−2.54), `co20` (−2.86), `co25` (−1.64) and `co28` (−1.17) were as late or later at the same step and closed when finished. So nothing is known of `co34`'s timing, for or against the change.
+**The slack after the clock tree does not judge a run; the one after global routing says more.** `co34` (the memories' gates, seed 2) was stopped after its clock tree at −1.48 ns. That was a mistake: finished layouts had been later at that step. Setup, ns, typical corner, from the flow's own reports:
+
+| Run | after the clock tree | after global routing | finished |
+|---|---|---|---|
+| `co18` | −2.53 | −0.04 | +0.11 |
+| `co19` | +0.30 | 0.00 | +0.13 |
+| `co20` | −2.86 | −0.08 | +0.18 |
+| `co25` | −1.64 | −0.11 | +0.13 |
+| `co28` | −1.17 | +0.11 | +0.11 |
+| `co30` | +0.11 | 0.00 | +0.21 |
+| `co32` | +0.03 | +0.06 | +0.42 |
+
+`co24` and `co26` (2026-12-28) were stopped on the second column, −0.99 and −0.84, not on the first. Nothing is known of `co34`'s timing, for or against the change.
 
 **Tried and left out: the same for four small stores** (detector B's 48 powers, detector A's 16, the hand-off's buffer and flags; 68 gates fewer on the free clock, `gd17`). On `co35`'s placement, against the memories' gates alone, in the order of the table: −0.14, +1.81, +1.76, −0.41, −0.16, −0.50, −0.86 mW. Five times a little less, twice a tree of another shape and much dearer: no gain on average (+0.2), so no reason for a gate by hand (ADR 0004, item 2).
 The RTL passed all its gates and a review and is kept on the branch `r0-19-word-stores`, not merged.
