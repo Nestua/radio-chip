@@ -127,13 +127,10 @@ D=$(cd "$(dirname "$0")" && pwd); M=$R/asic-${MACROS_FROM:-HL1}
 t=$R/asic-T${TAG}_rx_all
 rm -rf "$t"; mkdir -p "$t/rx_all"
 cp -r "$M/macros" "$t/"
-# RAM_MID_FLOPS=1: the wrapper beside this file with RAM_MID_FLOPS defined (memories of 65 to
-# 511 words in flip-flops; ram_1w1r.sv); the set-up's own wrapper otherwise.
-if [ "${RAM_MID_FLOPS:-}" = 1 ]; then
-    { echo '`define RAM_MID_FLOPS'; cat "$D/ram_1w1r.sv"; } > "$t/ram_1w1r_ihp.sv"
-else
-    cp "$M/ram_1w1r_ihp.sv" "$t/"
-fi
+# The memory wrappers beside this file; RAM_MID_FLOPS=1: memories of 65 to 511 words in flip-flops.
+for f in ram_1w1r ram_1w2r; do
+    { [ "${RAM_MID_FLOPS:-}" != 1 ] || echo '`define RAM_MID_FLOPS'; cat "$D/$f.sv"; } > "$t/${f}_ihp.sv"
+done
 cp "$D/clock_gate.sv" "$t/clock_gate_ihp.sv"   # hw/rtl/lib/clock_gate.sv as the library's cell
 cp "$D/rx_all.sv" "$t/"; cp "$D/$MACROS_TCL" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
@@ -143,8 +140,8 @@ if [ -n "$DECIDE_CHANNEL" ]; then
            -e "s|\[expr {\$ym + 10.0}\] MX|[expr {\$ym + $hc}] R0|" "$t/rx_all/macros.tcl"
     grep -c "ym [-+] $hc" "$t/rx_all/macros.tcl" | grep -qx 2 || { echo "rx_all: DECIDE_CHANNEL not applied" >&2; exit 1; }
 fi
-front=""; [ ! -f "$SRC/hw/rtl/lib/clock_gate.sv" ] || front=" /work/clock_gate_ihp.sv"
-for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
+front=" /work/ram_1w2r_ihp.sv"; [ ! -f "$SRC/hw/rtl/lib/clock_gate.sv" ] || front="$front /work/clock_gate_ihp.sv"
+for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
          narrow_rd.sv rx_decide.sv rx_front.sv \
          rx_chan_slice.sv rx_channel_n.sv rx_sym_slice.sv rx_symbol_n.sv rx_track_n.sv rx_data_n.sv \

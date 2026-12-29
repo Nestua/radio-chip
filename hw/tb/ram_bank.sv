@@ -7,7 +7,9 @@
 
 `default_nettype none
 
-module ram_bank (
+module ram_bank #(
+    parameter int HD = 512   // ram_asic: 513 makes the ASIC body flip-flops, the addresses stay
+) (
     input  wire logic        clk,
     input  wire logic        h_we,
     input  wire logic [8:0]  h_waddr,
@@ -25,7 +27,7 @@ module ram_bank (
     input  wire logic [6:0]  c_raddr,
     output logic [63:0]      c_rdata
 );
-    ram_1w2r #(.W(26), .DEPTH(512), .CHECK_COLLISION(1'b0)) u_h (
+    ram_1w2r #(.W(26), .DEPTH(HD), .AW(9), .CHECK_COLLISION(1'b0)) u_h (
         .clk, .we(h_we), .waddr(h_waddr), .wdata(h_wdata),
         .re_a(h_re_a), .raddr_a(h_raddr_a), .rdata_a(h_rdata_a),
         .re_b(h_re_b), .raddr_b(h_raddr_b), .rdata_b(h_rdata_b)

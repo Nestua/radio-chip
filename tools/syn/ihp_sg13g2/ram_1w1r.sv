@@ -2,7 +2,7 @@
 // ASIC flow replaces the body with a macro of the same ports and timing". Used only by the
 // silicon probe (tools/syn/orfs_block.sh with the config tools/syn/ihp_sg13g2/rx_data_sram.mk,
 // which lists this file in place of hw/rtl/lib/ram_1w1r.sv; docs/gates/silicon_probe.md); not
-// RTL of the chip, and not simulated by the gates. A_DLY/B_DLY are tied to 1, not checked
+// RTL of the chip; its test is make -C hw ram_asic. A_DLY/B_DLY are tied to 1, not checked
 // against the macros' datasheet.
 //
 // The macros are the PDK's two-port SRAMs (IHP-Open-PDK, Apache-2.0,
@@ -45,11 +45,13 @@ module ram_1w1r #(
 `endif
     if (DEPTH > 512 || W > 64 || (DEPTH > 64 && W > 32)
         || (MID_FLOPS && DEPTH > 64 && DEPTH < 512)) begin : g_flops
+        // The words stand behind one clock gate that opens for a write: the synthesis gives each word a
+        // gate of its own, and without this one the clock runs to all of them all the time.
+        logic         wclk;
         logic [W-1:0] mem [0:DEPTH-1];
-        always_ff @(posedge clk) begin
-            if (re) rdata <= mem[raddr];
-            if (we) mem[waddr] <= wdata;
-        end
+        clock_gate u_we (.clk, .en(we), .gclk(wclk));
+        always_ff @(posedge clk)  if (re) rdata <= mem[raddr];
+        always_ff @(posedge wclk) if (we) mem[waddr] <= wdata;
     end else if (DEPTH > 64) begin : g_macro512
         // One 512 × 32 macro (rx_handoff's history, 512 × 24): the unused bits tied off.
         logic [31:0] din, dout;

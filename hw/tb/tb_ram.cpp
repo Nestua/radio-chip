@@ -93,6 +93,7 @@ int main(int argc, char** argv) {
             c.mem[cw] = cd;
             c.valid[cw] = true;
         }
+        dut.eval();   // the inputs settle while the clock is low: a clock gate's latch takes its enable then
         dut.clk = 1;
         dut.eval();
         dut.clk = 0;
