@@ -33,7 +33,7 @@ open(f"{sys.argv[3]}/dut.sv", "w").write(new)
 P
 files="rx_front_rom_pkg.sv $(cd "$t"; ls *.sv | grep -v -e pkg.sv -e dut.sv | tr '\n' ' ')"
 docker run --rm --cpus 2 -v "$t":/t openroad/orfs:latest bash -lc "source /OpenROAD-flow-scripts/env.sh >/dev/null 2>&1; cd /t
-  yosys -p 'read_slang --top rx_handoff_n $files dut.sv; delete t:rx_hand_slice*; proc; delete t:\$mem*; opt_clean; dffunmap; select -assert-count 1 w:bad; sat -verify -seq 2 -set-at 1 bad 0 -prove bad 0 -prove-skip 1 -show age,adc_count,end_stamp,declare,in_valid -timeout 600 rx_handoff_n'" > "$t/log" 2>&1 || true
+  yosys -p 'read_slang --top rx_handoff_n $files dut.sv; delete t:rx_hand_slice* t:word_store*; proc; delete t:\$mem*; opt_clean; dffunmap; select -assert-count 1 w:bad; sat -verify -seq 2 -set-at 1 bad 0 -prove bad 0 -prove-skip 1 -show age,adc_count,end_stamp,declare,in_valid -timeout 600 rx_handoff_n'" > "$t/log" 2>&1 || true
 [ -n "${LOG:-}" ] && cp "$t/log" "$LOG"
 grep -q "no model found: SUCCESS" "$t/log" && echo "age_eq: proved for every state and input" ||
     { grep -E "ERROR|proof finished" "$t/log" | head -3 >&2; echo "age_eq: NOT proved" >&2; exit 1; }

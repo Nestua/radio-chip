@@ -184,7 +184,8 @@ module rx_handoff_n
     // ---------------------------------------------------------------- the pins
     logic [3:0]  fcnt;
     logic [2:0]  wp, rp;
-    logic        fifo [0:7];            // the first flags; each slice holds its samples
+    logic [7:0]  fifo;                  // the first flags; each slice holds its samples
+    word_store #(.W(1), .DEPTH(8)) u_first (.clk, .we(v4), .waddr(wp), .wdata(f4), .q(fifo));
     logic        gate_open, pkt_end, s_avail, xfer, x_mark, x_end, x_smp;
     assign gate_open = open && start_cnt == '0;
     assign pkt_end   = gate_open && tkn >= lastr;
@@ -435,7 +436,6 @@ module rx_handoff_n
             if (x_smp) rp <= rp + 1'b1;
             fcnt <= fcnt + 4'(v4) - 4'(x_smp);
         end
-        if (v4) fifo[wp] <= f4;
     end
 
 `ifndef SYNTHESIS

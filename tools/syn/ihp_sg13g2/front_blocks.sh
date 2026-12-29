@@ -36,7 +36,7 @@ EOC
     PROBE_CORES=4 "$R/tools/probe_run.sh" start "${TAG}_$top" "T${TAG}_$top" "$SRC"
 }
 mk nco       nco_table.sv nco.sv
-mk det_a     det_a.sv
+mk det_a     ../../tools/syn/ihp_sg13g2/clock_gate.sv lib/word_store.sv det_a.sv
 mk ltf_corr  ../../tools/syn/ihp_sg13g2/clock_gate.sv ltf_corr.sv
 mk ltf_corr1 ltf_corr1.sv
 date +%H:%M
