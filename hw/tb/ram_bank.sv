@@ -8,7 +8,11 @@
 `default_nettype none
 
 module ram_bank #(
-    parameter int HD = 512   // ram_asic: 513 makes the ASIC body flip-flops, the addresses stay
+    // Other values only for ram_asic, to reach the ASIC bodies' branches (HD = 513: flip-flops, the
+    // addresses stay below 512).
+    parameter int HD = 512,
+    parameter int CD = 72,
+    parameter int CW = 64
 ) (
     input  wire logic        clk,
     input  wire logic        h_we,
@@ -32,9 +36,11 @@ module ram_bank #(
         .re_a(h_re_a), .raddr_a(h_raddr_a), .rdata_a(h_rdata_a),
         .re_b(h_re_b), .raddr_b(h_raddr_b), .rdata_b(h_rdata_b)
     );
-    ram_1w1r #(.W(64), .DEPTH(72), .CHECK_COLLISION(1'b0)) u_c (
-        .clk, .we(c_we), .waddr(c_waddr), .wdata(c_wdata),
-        .re(c_re), .raddr(c_raddr), .rdata(c_rdata)
+    logic [CW-1:0] c_q;
+    assign c_rdata = 64'(c_q);
+    ram_1w1r #(.W(CW), .DEPTH(CD), .AW(7), .CHECK_COLLISION(1'b0)) u_c (
+        .clk, .we(c_we), .waddr(c_waddr), .wdata(c_wdata[CW-1:0]),
+        .re(c_re), .raddr(c_raddr), .rdata(c_q)
     );
 endmodule
 

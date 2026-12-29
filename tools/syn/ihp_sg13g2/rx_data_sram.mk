@@ -1,7 +1,7 @@
 # The config.mk of the silicon probe's run of rx_data with its stores as IHP SG13G2 two-port
 # SRAM macros (docs/gates/silicon_probe.md, 2026-11-25), as run. To repeat it, in a workdir W:
 #   mkdir -p W/rx_data W/macros; cp this file W/rx_data/config.mk;
-#   cp tools/syn/ihp_sg13g2/ram_1w1r.sv W/ram_1w1r_ihp.sv;
+#   cp tools/syn/ihp_sg13g2/ram_1w1r.sv W/ram_1w1r_ihp.sv;   (as it was then: before its clock gate of 2026-12-29)
 #   cp the two macros' LEF, GDS and typ/slow/fast Liberty from IHP-Open-PDK (e73adb4)
 #     ihp-sg13g2/libs.ref/sg13g2_sram/{lef,gds,lib} to W/macros;
 #   tools/syn/orfs_block.sh <repo> W rx_data 6.25 x.sv   (the config is kept as it is: the

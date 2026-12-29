@@ -2,7 +2,8 @@
 // ASIC flow replaces the body with a macro of the same ports and timing". Used only by the
 // silicon probe (tools/syn/orfs_block.sh with the config tools/syn/ihp_sg13g2/rx_data_sram.mk,
 // which lists this file in place of hw/rtl/lib/ram_1w1r.sv; docs/gates/silicon_probe.md); not
-// RTL of the chip; its test is make -C hw ram_asic. A_DLY/B_DLY are tied to 1, not checked
+// RTL of the chip; its test is make -C hw ram_asic. A set-up that lists this file lists clock_gate.sv and
+// ram_1w2r.sv beside it too (in place of hw/rtl/lib's). A_DLY/B_DLY are tied to 1, not checked
 // against the macros' datasheet.
 //
 // The macros are the PDK's two-port SRAMs (IHP-Open-PDK, Apache-2.0,

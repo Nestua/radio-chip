@@ -50,7 +50,7 @@ row [expr {$y0 + $e}] 0 MX [list \
   {u_data.u_n.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
   [list $w22 $w22 $w22 $w32 $w22 $w32 $w22] [list $h $h $h $h $h $h $h] $x0 $x1 $g
 row [expr {$y1 - $e}] 1 R0 [list \
-  {u_front.u_decide.u_hist.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.u_b.g_macro512.u_m} \
+  {u_front.u_decide.u_hist.g_two.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.g_two.u_b.g_macro512.u_m} \
   {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} \
   {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m}] \
   [list $w512 $w512 $w512 $w32 $w32] [list $h512 $h512 $h512 $h $h] $x0 $x1 $g
@@ -62,8 +62,8 @@ row [expr {$y1 - $e}] 1 R0 [list \
 set col {}
 foreach {n w} [list \
   {u_front.u_det.u_p_mem.g_macros.g32\[0\].u_m} $w32 {u_front.u_det.u_p_mem.g_macros.g22\[0\].u_m} $w22 \
-  {u_front.u_det.u_s_mem.u_a.g_macro512.u_m} $w512 {u_front.u_det.u_s_mem.u_b.g_macro512.u_m} $w512 \
-  {u_front.u_det.u_e_mem.u_a.g_macros.g32\[0\].u_m} $w32 {u_front.u_det.u_e_mem.u_b.g_macros.g32\[0\].u_m} $w32] {
+  {u_front.u_det.u_s_mem.g_two.u_a.g_macro512.u_m} $w512 {u_front.u_det.u_s_mem.g_two.u_b.g_macro512.u_m} $w512 \
+  {u_front.u_det.u_e_mem.g_two.u_a.g_macros.g32\[0\].u_m} $w32 {u_front.u_det.u_e_mem.g_two.u_b.g_macros.g32\[0\].u_m} $w32] {
   # (Not there when the store is flip-flops: rx_all.sh's RAM_MID_FLOPS=1.)
   if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
   lappend col $n $w

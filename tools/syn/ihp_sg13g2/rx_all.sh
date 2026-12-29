@@ -140,7 +140,7 @@ if [ -n "$DECIDE_CHANNEL" ]; then
            -e "s|\[expr {\$ym + 10.0}\] MX|[expr {\$ym + $hc}] R0|" "$t/rx_all/macros.tcl"
     grep -c "ym [-+] $hc" "$t/rx_all/macros.tcl" | grep -qx 2 || { echo "rx_all: DECIDE_CHANNEL not applied" >&2; exit 1; }
 fi
-front=" /work/ram_1w2r_ihp.sv"; [ ! -f "$SRC/hw/rtl/lib/clock_gate.sv" ] || front="$front /work/clock_gate_ihp.sv"
+front=" /work/ram_1w2r_ihp.sv /work/clock_gate_ihp.sv"   # the memory wrappers hold a clock gate too
 for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
          narrow_rd.sv rx_decide.sv rx_front.sv \
@@ -232,6 +232,7 @@ EOP
           echo "export CTS_HOLD_EXTRA = ${CTS_HOLD_EXTRA-u_data.u_n.u_sym/clk 0.2}"; }
     } >> "$t/rx_all/config.mk"
 fi
+cat "$D/macros_placed.tcl" >> "$t/rx_all/macros.tcl"
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "$OUT_CLOCK_LATENCY" ]; then
     cat >> "$t/rx_all/constraint.sdc" <<EOT

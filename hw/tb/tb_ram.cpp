@@ -14,6 +14,11 @@
 #include "Vram_bank.h"
 #include "verilated.h"
 
+#ifndef C_DEPTH   // ram_asic builds other shapes of c (ram_bank's CD and CW)
+#define C_DEPTH 72
+#define C_WIDTH 64
+#endif
+
 namespace {
 
 struct Ref {
@@ -35,7 +40,7 @@ int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     Vram_bank dut;
     std::mt19937_64 rng(0x5a3d);
-    Ref h(512, 26), c(72, 64);
+    Ref h(512, 26), c(C_DEPTH, C_WIDTH);
     Port pa, pb, pc;
     long checks = 0, mismatches = 0, collisions = 0;
     auto addr = [&](size_t depth) -> uint32_t {
@@ -61,8 +66,8 @@ int main(int argc, char** argv) {
         const uint32_t hw = addr(512), ha = rng() % 2 ? hw : addr(512), hb = addr(512);
         const uint64_t hd = rng() & h.mask;
         const bool cwe = rng() % 2, cre = rng() % 3 != 0;
-        const uint32_t cw = addr(72), ca = rng() % 2 ? cw : addr(72);
-        const uint64_t cd = rng();
+        const uint32_t cw = addr(C_DEPTH), ca = rng() % 2 ? cw : addr(C_DEPTH);
+        const uint64_t cd = rng() & c.mask;
         dut.h_we = hwe;
         dut.h_waddr = hw;
         dut.h_wdata = static_cast<uint32_t>(hd);

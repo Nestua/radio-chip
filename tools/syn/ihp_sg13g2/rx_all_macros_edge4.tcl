@@ -36,8 +36,8 @@ row [expr {$y0 + $e}] 0 MX [list \
   {u_data.u_n.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
   [list $w22 $w22 $w22 $w32 $w22 $w32 $w22] [list $h $h $h $h $h $h $h] $x0 $x1 $g
 row [expr {$y1 - $e}] 1 R0 [list \
-  {u_front.u_det.u_s_mem.u_a.g_macro512.u_m} {u_front.u_det.u_s_mem.u_b.g_macro512.u_m} \
-  {u_front.u_decide.u_hist.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.u_b.g_macro512.u_m} \
+  {u_front.u_det.u_s_mem.g_two.u_a.g_macro512.u_m} {u_front.u_det.u_s_mem.g_two.u_b.g_macro512.u_m} \
+  {u_front.u_decide.u_hist.g_two.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.g_two.u_b.g_macro512.u_m} \
   {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m}] \
   [list $w512 $w512 $w512 $w512 $w512] [list $h512 $h512 $h512 $h512 $h512] $x0 $x1 $g
 set vc [expr {($y0 + $y1 - 2 * $w32 - $g) / 2.0}]

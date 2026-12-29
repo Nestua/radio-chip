@@ -174,12 +174,9 @@ ram:
 		$(SRC_ram) tb/tb_ram.cpp -o sim_ram
 	./obj_dir/ram/sim_ram
 
-# The same test on the memory bodies of the open ASIC flow (the SRAMs as models of cells_sim.v), the
-# history as macros and as flip-flops behind their clock gate.
+# The same test on the memory bodies of the open ASIC flow, every way they make a memory (ram_asic.sh).
 ram_asic:
-	rm -rf obj_dir/ram_asic && mkdir -p obj_dir/ram_asic
-	for d in 512 513; do $(VERILATOR) $(filter-out -Wall,$(VFLAGS)) -Wno-fatal -GHD=$$d --Mdir obj_dir/ram_asic/$$d --top-module ram_bank \
-		$(SRC_ram_asic) tb/tb_ram.cpp -o sim_ram && ./obj_dir/ram_asic/$$d/sim_ram || exit 1; done
+	./ram_asic.sh $(VERILATOR) $(filter-out -Wall,$(VFLAGS)) -- $(SRC_ram_asic)
 
 # The comparison of two sums (lib/sumge_alone.sv) in det_a's shape, against exact sums:
 # corners, random operands, equalities and their neighbours.

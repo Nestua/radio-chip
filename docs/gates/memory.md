@@ -72,15 +72,24 @@ was synthesised.
 **What changed.** In the open flow a memory that fits no macro is flip-flops, and the synthesis gives each word a clock gate of its own. A word is written once in many samples, but the clock ran to every one of those gates all the time.
 The bodies in `tools/syn/ihp_sg13g2/` now put all words of such a memory behind one clock gate that opens for a write (`we`). `ram_1w2r.sv` is new there: one set of flip-flops with two read ports. Until now the synthesis merged the wrapper's two copies into that by itself, which it does not do behind two clock gates. The contract and the bodies in `hw/rtl/lib/` are unchanged.
 
-**Gate** (`make -C hw ram_asic`, in `make -C hw all`). The test of `make -C hw ram`, same reference and same 200 000 cycles, on the flow's bodies with the models of the cells (`clock_gate/cells_sim.v`): the history once as macros and once as flip-flops, the delay line as flip-flops. These bodies had no test of their own before, only the replays of whole netlists.
-- Result: 328 712 checks each, 0 mismatches.
+**Gate** (`make -C hw ram_asic`, `hw/ram_asic.sh`, in `make -C hw all`). The test of `make -C hw ram`, same reference and same 200 000 cycles, on the flow's bodies with the models of the cells (`clock_gate/cells_sim.v`). These bodies had no test of their own before, only the replays of whole netlists.
+- Eight builds, one for each way a memory is made there. The history as two 512-word macros and as flip-flops; the delay line as flip-flops, as a 512-word macro, as the five mixes of 64-word macros (22, 26, 44, 54 and 64 bits) and as flip-flops by `RAM_MID_FLOPS`.
+- Result: 0 mismatches in all eight, 328 687 or 328 712 checks each.
 - The test set its inputs at the rising edge itself; a clock gate's latch takes its enable while the clock is low, so the inputs are now settled before the edge. `make -C hw ram`: as before, 328 712 checks, 0 mismatches.
 
-| Mutation | Mismatches (macros / flip-flops) |
+| Mutation | Refused by |
 |---|---|
-| `ram_1w1r`: the gate opens for `re` | 32 662 (stopped at the first run) |
-| `ram_1w1r`: the word at the read address written | 64 533 (first run) |
-| `ram_1w1r`: a data bit flipped before the macro | 230 009 (first run) |
-| `ram_1w2r`: the gate opens for `re_a` | 0 / 77 191 |
-| `ram_1w2r`: port b reads port a's address | 0 / 128 804 |
-| `ram_1w2r`: the gate never opens | 0 / 230 009 |
+| `ram_1w1r`, flip-flops: the gate opens for `re` | the delay line, 32 662 mismatches |
+| `ram_1w1r`, flip-flops: the word at the read address written | the delay line, 64 533 |
+| `ram_1w1r`, 512-word macro: a data bit flipped on the way in | the history, 230 009 |
+| `ram_1w1r`, 64-word macros: write data inverted | all five mixes |
+| `ram_1w1r`, 64-word macros: read at the write address | all five mixes |
+| `ram_1w1r`, 64-word macros: two 22-bit macros exchanged on the way in | 44 bits, the only width with two |
+| `ram_1w2r`, flip-flops: the gate opens for `re_a` | the history, 77 191 |
+| `ram_1w2r`, flip-flops: port b reads port a's address | the history, 128 804 |
+| `ram_1w2r`, flip-flops: the gate never opens | the history, 230 009 |
+
+**Not seen by the test:** a gate that never closes. The write has its own condition, so the function is the same and only the power is lost; that shows in the netlist (gates on the free clock) and in the layout's power.
+
+**What the review found (2026-12-29).** The new body gave six SRAMs of the whole other instance names (`u_hist.g_two.u_a` for `u_hist.u_a`), and the placement script passes over names it does not find: `co33` went into its floorplan with them left to the flow's own placer, without an error. It was stopped there.
+The scripts have the new names, and `rx_all.sh` now ends the placement with `macros_placed.tcl`, which stops the flow when a macro has no place.
