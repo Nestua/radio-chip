@@ -97,7 +97,8 @@ MACROS_TCL=${MACROS_TCL:-rx_all_macros_edge2.tcl}
 # SHORT_TREE=1 (HARD only; for a netlist with clock gates, as co5): the clock tree step does not wait for
 # the blocks' inner delay (-no_insertion_delay, added to CTS_ARGS) and first clones every gate with
 # more than CTS_SPLIT_GATES (64 unless given) flip-flops (clock_tree/split_gates.tcl): R0-19.
-# CTS_SPLIT_FOR="<gate> <n> ..." sets smaller groups for single gates (16 for the data path's own unless given).
+# CTS_SPLIT_FOR="<gate> <n> ..." sets the groups of single gates (16 for the data path's own unless given; empty,
+# as in the layouts up to co30, turns it off).
 # After the step it takes out the buffers in front of the gates that drive one other buffer, where the joined
 # wire stays under CTS_JOIN_SINGLE um (1000 unless given); CTS_HOLD_EXTRA="<clock pin> <ns> ..." asks more hold
 # margin at a hardened block's inputs (0.2 ns at the symbol block unless given). Empty turns either off.

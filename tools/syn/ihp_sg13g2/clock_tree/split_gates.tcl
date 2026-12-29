@@ -1,8 +1,8 @@
 # Clones each clock gate that drives more than $::env(CTS_SPLIT_GATES) flip-flops, one clone per group of
 # neighbours (recursive bisection of the placed flip-flops along the longer side), before the
 # clock tree step (PRE_CTS_TCL). The clones share the original's CLK and GATE nets: the logic is unchanged.
-# $::env(CTS_SPLIT_FOR), "<gate> <n> ...": groups of at most n for these gates (names, * allowed): a net whose few
-# ends lie all over the chip needs small groups, each else pulls a tree of its own across it.
+# $::env(CTS_SPLIT_FOR), "<gate> <n> ...": groups of at most n for these gates (the name as it is, or with * and ?):
+# a net whose few ends lie all over the chip needs small groups, each else pulls a tree of its own across it.
 proc sg_bisect {pts max} {
   if {[llength $pts] <= $max} { return [list $pts] }
   set xs [lsort -integer [lmap p $pts {lindex $p 0}]]
@@ -17,6 +17,9 @@ proc split_gates {max} {
   set gates {}
   foreach i [$block getInsts] { if {[string match "sg13g2_*lgcp_*" [[$i getMaster] getName]]} { lappend gates $i } }
   set cut 0; set new 0; set moved 0
+  set for {}; if {[info exists ::env(CTS_SPLIT_FOR)]} { set for $::env(CTS_SPLIT_FOR) }
+  if {[llength $for] % 2} { error "CTS_SPLIT_FOR: not pairs of a gate and a number: $for" }
+  foreach {pat k} $for { if {![string is integer -strict $k] || $k < 1} { error "CTS_SPLIT_FOR: $pat: not a group size: $k" } }
   foreach g $gates {
     set net [[$g findITerm GCLK] getNet]
     if {$net eq "NULL"} { continue }
@@ -27,7 +30,9 @@ proc split_gates {max} {
       lappend pts [list [$b xMin] [$b yMin] $n]; set term($n) $t; incr n
     }
     set m $max
-    if {[info exists ::env(CTS_SPLIT_FOR)]} { foreach {pat k} $::env(CTS_SPLIT_FOR) { if {[string match $pat [$g getName]]} { set m $k; puts "SPLIT [$g getName]: $n sinks, groups of $k" } } }
+    foreach {pat k} $for {
+      if {$pat eq [$g getName] || [string match $pat [$g getName]]} { set m $k; set hit($pat) 1; puts "SPLIT [$g getName]: $n sinks, groups of $k" }
+    }
     if {$n <= $m} { continue }
     incr cut
     set first 1
@@ -49,6 +54,7 @@ proc split_gates {max} {
       foreach p $grp { set t $term([lindex $p 2]); $t disconnect; $t connect $nn; incr moved }
     }
   }
+  foreach {pat k} $for { if {![info exists hit($pat)]} { puts "SPLIT no gate $pat in this netlist" } }
   puts "SPLIT max $max: $cut gates of [llength $gates] split, $new clones, $moved pins moved"
 }
 if {[info exists ::env(CTS_SPLIT_GATES)] && $::env(CTS_SPLIT_GATES) ne ""} { split_gates $::env(CTS_SPLIT_GATES) }

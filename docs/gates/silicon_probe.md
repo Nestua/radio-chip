@@ -5280,7 +5280,8 @@ For the present settings the step alone gives 12.0 to 12.1 mW before the gates, 
 - The skew is back at the ungathered 1.8 ns, and so is most of the power: at best 0.3 mW less in a noise search and 0.4 in a packet than the split at 128 alone. Two layouts of nearly one netlist differ by up to 2.3 mW. Not worth a step of our own in the flow; no whole layout was made of it.
 - What is left of this is the split at 128 instead of 64: 0.3 mW less in a noise search and 1.4 in a packet, in the estimate.
 - **Correction (2026-12-29): the column "All, 54 Mb/s" of both tables is too low,** and more so for the larger groups. The sweep's script asked for the power of each buffer by name, and the tool did not find names with brackets in them (`u_data.u_n.g_fft[0].u_fft.clk`, the net behind the data path's own clock gate): it warned and left them out.
-  Warnings in each log: more for a split at 128 or 160 than at 64. So the 1.4 mW in a packet for the split at 128 is not shown; `co25` below, measured on the finished layout, has 1.1 mW more. The other columns stand: these buffers are behind a gate that is closed in a noise search. No setting was taken from that column alone, and the whole layouts are measured another way (`power.sh`).
+  Warnings in each log: more for a split at 128 or 160 than at 64. So the 1.4 mW in a packet for the split at 128 is not shown; `co25` below, measured on the finished layout, has 1.1 mW more. The other columns stand: these buffers are behind a gate that is closed in a noise search.
+  The packet figures of the joined buffers and of the split by distance, further down, are from the same script and too low as well; the joining itself was then measured in the whole (`co27`). No setting was taken from that column alone, and the whole layouts are measured another way (`power.sh`).
 
 **Split at 128, the whole (`co25`)**, against `co23`, the same netlist, seed and placement but for that setting; checks and power as for `co23`:
 
