@@ -5376,3 +5376,23 @@ No setup, hold (typical, fast, slow) or routing violations; setup at the slow co
 
 - The change gives what was expected in the registers: 1.1 mW in a search, 1.9 in a packet. The clock tree of this layout takes 2.7 mW more in a packet, and with it the whole of that and more. The tree is another one in each layout (`co20`, `co21` and `co23` differed in the same way), so the change is judged by its cells; one layout of each, so the tree's part is seen, not explained.
 - **For the next step:** the tree behind the data path's clock gate is where layouts differ by milliwatts in a packet. Until its spread is made smaller, or several trees are built on one placement and the best is taken, savings of 1 to 2 mW in a packet do not show in the total.
+
+## 2026-12-29 · Clock tree: small groups for the data path's own gate
+
+**Where layouts differ in a packet.** The clock buffers of `co28` and `co30` by the gate they hang from, 54 Mb/s: nearly all of the 2.7 mW between the two is in one net, that of the gate over the whole data path (`u_data.u_n.u_clk`). It drives about 350 flip-flops, gates and blocks, spread over the data path's whole area.
+`split_gates.tcl` cut it into groups of at most 64; one group of `co30` had 64 buffers for 24 flip-flops (1.84 mW), another 58 for 21 (1.23).
+
+**Trees on one placement,** only this net's groups changed. Wires estimated from the placement, activity from a recorded replay; mW. Every buffer and gate is found by walking the netlist, and one without a power figure is counted (0 in each run); the first count, by name, left out this very net (the correction in the entry of 2026-12-28).
+
+| Groups of at most | `gd11`'s placement: tree, 54 Mb/s | `co30`'s: tree, 54 Mb/s | `co30`'s: noise search | `co30`'s: setup skew, ns |
+|---|---|---|---|---|
+| not cut | 28.3 | – | – | – |
+| 256 | 30.1 | – | – | – |
+| 128 | 27.9 | – | – | – |
+| 64 (as before) | 27.6 | 27.8 | 13.5 | −1.9 |
+| 32 | 26.2 | 23.5 | 12.6 | −3.2 |
+| **16** | – | **23.4** | 12.6 | −1.8 |
+
+- About 1 mW of a difference is chance: the buffers before the gates, which the setting does not touch, move between 8.3 and 9.7 mW on one placement. The 4.4 mW at groups of 16 are 3.7 behind the gates and 0.9 before them, less 0.2 more in the gates.
+- `CTS_SPLIT_FOR` in `split_gates.tcl` sets the groups of single gates; `rx_all.sh` gives 16 for this one.
+- `co31` (groups of 32) was stopped in the clock tree step, for the skew.
