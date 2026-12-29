@@ -8,7 +8,8 @@
 # slow down with the clock tree), then "@@ tns .. wns .. hold_wns ..". Minutes, two cores.
 # BLOCK_LIBS="<directory> ..." adds the hardened blocks' views at the corner (hard/corner_lib.sh), without
 # which every path at their pins is left out, and prints the hold there (BLOCKS: their instances).
-# As run for docs/gates/silicon_probe.md, 2026-12-14 and 25. typ reproduces the flow's final report (ec1).
+# As run for docs/gates/silicon_probe.md, 2026-12-14 and 25. typ reproduces the flow's final report (ec1);
+# after a layout with CTS_HOLD_EXTRA the flow's hold figure is lower, by that margin at that block's inputs.
 [ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: corner.sh <run> <typ|slow|fast> [top]" >&2; exit 1; }
 r=$1; c=$2; k=/data/radio-chip/asic-${r}_${3:-rx_all}-keep; m=/data/radio-chip/asic-HL1/macros
 [ -f "$k/results/6_final.odb" ] || { echo "no keep copy with a final database: $k" >&2; exit 1; }
@@ -21,11 +22,12 @@ for d in ${BLOCK_LIBS:-}; do cp "$d"/*_"$c".lib "$bl/"; done
 for f in "$m"/*_"$ms".lib; do echo "read_liberty /m/$(basename "$f")"; done
 for f in "$bl"/*.lib; do [ ! -e "$f" ] || echo "read_liberty /b/$(basename "$f")"; done
 echo "set blocks {$([ -z "${BLOCK_LIBS:-}" ] || echo "${BLOCKS:-u_data.u_n.u_sym u_data.u_n.u_track u_data.u_n.u_vit}")}"
+echo "set extra {$(sed -n 's/^export CTS_HOLD_EXTRA *= *//p' "$k/config.mk" | tail -1)}"
 cat <<'EOT'
 read_db /work/results/6_final.odb
 read_sdc /work/results/6_final.sdc
 # the margin asked for during the layout (CTS_HOLD_EXTRA, clock_tree/split_gates.tcl) is not part of the measure
-foreach b {u_data.u_n.u_sym u_data.u_n.u_track u_data.u_n.u_vit} { if {[llength [get_pins -quiet $b/clk]]} { unset_clock_uncertainty -hold [get_pins $b/clk] } }
+foreach {p ns} $extra { if {[llength [get_pins -quiet $p]]} { unset_clock_uncertainty -hold [get_pins $p] } }
 source /OpenROAD-flow-scripts/flow/platforms/ihp-sg13g2/setRC.tcl
 read_spef /work/results/6_final.spef
 set ins [lsearch -inline -all -not -exact [all_inputs] [get_ports clk]]

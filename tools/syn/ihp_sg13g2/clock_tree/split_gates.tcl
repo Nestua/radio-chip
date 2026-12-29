@@ -86,7 +86,8 @@ if {[info exists ::env(CTS_JOIN_SINGLE)] && $::env(CTS_JOIN_SINGLE) ne ""} {
 
 # $::env(CTS_HOLD_EXTRA), "<pin> <ns> ...": more hold margin at these clock pins than HOLD_SLACK_MARGIN gives, for a
 # hardened block whose clock is late inside: its inputs must hold longest, and most of the margin the repair
-# leaves after the global route is gone in the finished layout. It stays in the run's SDC; corner.sh takes it off.
+# leaves after the global route is gone in the finished layout. It stays in the run's SDC, so the flow's own hold
+# figures (6_finish.rpt, paths_summary.txt, blk_paths.sh) are that much too low there; corner.sh takes it off.
 if {[info exists ::env(CTS_HOLD_EXTRA)]} {
   foreach {pin ns} $::env(CTS_HOLD_EXTRA) {
     set p [get_pins -quiet $pin]
