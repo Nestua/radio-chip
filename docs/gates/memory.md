@@ -66,3 +66,21 @@ was synthesised.
   (`CHECK_COLLISION`); the macro's behaviour in that case therefore does not matter.
 - Not checked: the macros' timing at our clock, their bit-mask and BIST pins (tied off in a
   wrapper body), and `rdata` after a cycle without a read. These come with R0-14 and R5.
+
+## 2026-12-29 · gate · the open flow's memory bodies tested, their flip-flops behind one clock gate
+
+**What changed.** In the open flow a memory that fits no macro is flip-flops, and the synthesis gives each word a clock gate of its own. A word is written once in many samples, but the clock ran to every one of those gates all the time.
+The bodies in `tools/syn/ihp_sg13g2/` now put all words of such a memory behind one clock gate that opens for a write (`we`). `ram_1w2r.sv` is new there: one set of flip-flops with two read ports. Until now the synthesis merged the wrapper's two copies into that by itself, which it does not do behind two clock gates. The contract and the bodies in `hw/rtl/lib/` are unchanged.
+
+**Gate** (`make -C hw ram_asic`, in `make -C hw all`). The test of `make -C hw ram`, same reference and same 200 000 cycles, on the flow's bodies with the models of the cells (`clock_gate/cells_sim.v`): the history once as macros and once as flip-flops, the delay line as flip-flops. These bodies had no test of their own before, only the replays of whole netlists.
+- Result: 328 712 checks each, 0 mismatches.
+- The test set its inputs at the rising edge itself; a clock gate's latch takes its enable while the clock is low, so the inputs are now settled before the edge. `make -C hw ram`: as before, 328 712 checks, 0 mismatches.
+
+| Mutation | Mismatches (macros / flip-flops) |
+|---|---|
+| `ram_1w1r`: the gate opens for `re` | 32 662 (stopped at the first run) |
+| `ram_1w1r`: the word at the read address written | 64 533 (first run) |
+| `ram_1w1r`: a data bit flipped before the macro | 230 009 (first run) |
+| `ram_1w2r`: the gate opens for `re_a` | 0 / 77 191 |
+| `ram_1w2r`: port b reads port a's address | 0 / 128 804 |
+| `ram_1w2r`: the gate never opens | 0 / 230 009 |
