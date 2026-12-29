@@ -9,7 +9,7 @@
 // 2^(L−2); the caller folds by the quadrant. A tool that does not know the attribute
 // ignores it.
 // Golden model: none of its own (the callers'; the table is radio_phy::nco's). Gate: the
-// callers' gates (make -C hw rx_symbol).
+// callers' gates (make -C hw rx_symbol nco handoff handoff_n).
 
 `default_nettype none
 
