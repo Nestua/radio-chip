@@ -13,8 +13,8 @@ use radio_phy::channel::{ifft, Rng, Sample};
 use radio_phy::modulation::Modulation;
 use radio_phy::ofdm::{data_subcarriers, fft_bin, PILOT_SUBCARRIERS};
 use radio_phy::rx_ofdm::{
-    equalise, equalise_chains, equalise_weighted, noise_variance, noise_weights, ChannelEstimate,
-    RxOfdmConfig, Tracking,
+    equalise, equalise_chains, equalise_weighted, estimate_channel, link_weights, noise_variance,
+    signal_share, ChannelEstimate, RxOfdmConfig, Tracking,
 };
 
 /// A complex Gaussian sample of variance `var` (var/2 per axis).
@@ -416,7 +416,7 @@ fn mismatched_chains_are_refused() {
 /// The error variance of 1500 equalised QPSK symbols over chains with a flat channel of
 /// magnitude `gain[i]` and random phase, and noise `n0[i]` a bin, in units of the point's
 /// energy: the inverse of the combined SNR. With `weighted`, each chain has the weight
-/// `noise_weights` gives it from two training symbols of its own.
+/// `link_weights` gives it from two training symbols of its own.
 fn combined_error(gain: &[f64], n0: &[f64], weighted: bool) -> f64 {
     let cfg = no_tracking();
     let mut rng = Rng::new(0x20_0000);
@@ -445,7 +445,7 @@ fn combined_error(gain: &[f64], n0: &[f64], weighted: bool) -> f64 {
             .map(|(h, &n0)| training(h, n0, &mut rng))
             .collect();
         let weight = if weighted {
-            noise_weights(&ltfs.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap()
+            link_weights(&ltfs.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap()
         } else {
             vec![1.0; gain.len()]
         };
@@ -500,8 +500,9 @@ fn unequal_noise_gives_the_sum_of_the_snrs() {
         let loss = |weighted| 10.0 * (combined_error(&gain, &n0, weighted) * snr).log10();
         let (with, without) = (loss(true), loss(false));
         println!("gains {gain:?}, noise {n0:?}: {with:.3} dB off the sum, unweighted {without:.3}");
-        // The weights are estimates of 52 values each: 14 % of spread, under 0.1 dB.
-        assert!((-0.05..0.12).contains(&with), "{gain:?} {n0:?}: {with} dB");
+        // The weights are estimates of 52 values each: 14 % of spread, under 0.1 dB; and the
+        // receiver here knows the channel, so the share ρ (0.71 at 1 dB) is a small mismatch.
+        assert!((-0.05..0.15).contains(&with), "{gain:?} {n0:?}: {with} dB");
     }
 }
 
@@ -522,5 +523,94 @@ fn the_training_symbols_give_the_noise() {
         let got = sum / 2000.0 / n0;
         // 2000 × 52 exponential values: 0.31 % of standard deviation.
         assert!((got - 1.0).abs() < 0.013, "n0 {n0}: {got}");
+    }
+}
+
+/// The Wiener factor: over channels of mean power P and training noise σ², ρ·Ĥ is off the
+/// channel by P·e/(P + e) in the mean square, e = σ²/2 the estimate's own error, less than
+/// the estimate's e and less than with any other factor (Kay, §12.5).
+#[test]
+fn the_signal_share_is_the_wiener_factor() {
+    let mut rng = Rng::new(0x20_2000);
+    for n0 in [0.1f64, 0.3, 1.0] {
+        let e = n0 / 2.0;
+        let mut err = [0.0f64; 4];
+        for _ in 0..3000 {
+            let mut h = [(0.0, 0.0); 64];
+            for c in (-26i8..=26).filter(|&c| c != 0) {
+                h[fft_bin(c)] = cn(&mut rng, 1.0);
+            }
+            let ltf = training(&h, n0, &mut rng);
+            let est = estimate_channel(&ltf).unwrap();
+            let rho = signal_share(&ltf).unwrap();
+            for (err, a) in err
+                .iter_mut()
+                .zip([rho, 1.0, 0.7 * rho, (1.4 * rho).min(1.3)])
+            {
+                for c in (-26i8..=26).filter(|&c| c != 0) {
+                    let (h, g) = (h[fft_bin(c)], est[fft_bin(c)]);
+                    *err += (h.0 - a * g.0).powi(2) + (h.1 - a * g.1).powi(2);
+                }
+            }
+        }
+        let err = err.map(|v| v / 3000.0 / 52.0);
+        let want = e / (1.0 + e);
+        println!("n0 {n0}: {err:.4?}, Wiener {want:.4}");
+        // The measured ρ spreads by some 14 % at 0 dB: a few per cent above the ideal.
+        assert!((0.98..1.06).contains(&(err[0] / want)), "n0 {n0}: {err:?}");
+        assert!(err[1..].iter().all(|&v| v > err[0]), "n0 {n0}: {err:?}");
+    }
+}
+
+/// A chain that hears no signal, whatever its noise, costs the link next to nothing, with the
+/// channels estimated: the error is that of the three others within 0.1 dB.
+#[test]
+fn a_chain_without_a_signal_is_kept_out() {
+    let cfg = no_tracking();
+    let error = |noise: Option<f64>| {
+        let mut rng = Rng::new(0x20_3000);
+        let mut quiet = Rng::new(0x20_3001);
+        let x: [Sample; 48] = [(1.0, -1.0); 48];
+        let air = x.map(|v| (v.0 * 0.5f64.sqrt(), v.1 * 0.5f64.sqrt()));
+        let (mut num, mut den) = (0.0, 0.0);
+        for sym in 0..1500 {
+            let mut ltfs = Vec::new();
+            let mut ws = Vec::new();
+            for _ in 0..3 {
+                let mut h = [(0.0, 0.0); 64];
+                for c in (-26i8..=26).filter(|&c| c != 0) {
+                    h[fft_bin(c)] = cn(&mut rng, 1.0);
+                }
+                ltfs.push(training(&h, 0.8, &mut rng));
+                ws.push(received(&air, &h, 0.8, &mut rng));
+            }
+            if let Some(n0) = noise {
+                let none = [(0.0, 0.0); 64];
+                ltfs.push(training(&none, n0, &mut quiet));
+                ws.push(received(&air, &none, n0, &mut quiet));
+            }
+            let lr: Vec<&[Sample]> = ltfs.iter().map(Vec::as_slice).collect();
+            let wr: Vec<&[Sample]> = ws.iter().map(Vec::as_slice).collect();
+            let hs: Vec<ChannelEstimate> =
+                lr.iter().map(|l| estimate_channel(l).unwrap()).collect();
+            let weight = link_weights(&lr).unwrap();
+            let mut t = Tracking::from_clock_offset(0.0);
+            let one = vec![0; ws.len()];
+            let (eq, _) =
+                equalise_weighted(&wr, &hs, &weight, &one, sym, Modulation::Qpsk, &cfg, &mut t)
+                    .unwrap();
+            // The error over the points, each by its weight: what the soft values carry.
+            for ((p, xv), w) in eq.points.iter().zip(&x).zip(&eq.weights) {
+                num += w * ((p.0 - xv.0).powi(2) + (p.1 - xv.1).powi(2));
+                den += w;
+            }
+        }
+        num / den
+    };
+    let three = error(None);
+    for n0 in [1e-6, 0.8, 100.0] {
+        let loss = 10.0 * (error(Some(n0)) / three).log10();
+        println!("a fourth chain of noise {n0}: {loss:.3} dB");
+        assert!(loss.abs() < 0.1, "noise {n0}: {loss} dB");
     }
 }

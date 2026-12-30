@@ -345,6 +345,9 @@ struct Around {
     noise_db: [f64; 2],
     /// A chain whose ADC gives nothing.
     dead: Option<usize>,
+    /// A chain that hears no signal: (chain, its noise in steps of the ADC (rms an axis), a tone
+    /// on subcarrier 9 in steps).
+    deaf: Option<(usize, f64, f64)>,
     doppler: Doppler,
 }
 
@@ -356,6 +359,7 @@ impl Default for Around {
             gain_db: [0.0; 2],
             noise_db: [0.0; 2],
             dead: None,
+            deaf: None,
             doppler: Doppler::Static,
         }
     }
@@ -389,7 +393,7 @@ fn scene_around(
         Doppler::Static => 1,
         _ => x.len(),
     };
-    let adc: Vec<Vec<(i16, i16)>> = (0..around.chains)
+    let mut adc: Vec<Vec<(i16, i16)>> = (0..around.chains)
         .map(|c| {
             let own = |of: &[f64; 2]| of.get(c).copied().unwrap_or(0.0);
             let snr = snr - own(&around.noise_db);
@@ -425,6 +429,14 @@ fn scene_around(
             to_adc(&filtered(&y, &h), gain)
         })
         .collect();
+    if let Some((c, noise, tone)) = around.deaf {
+        let mut rng = Rng::new(mix(seed, 0xdeaf));
+        for (n, v) in adc[c].iter_mut().enumerate() {
+            let (sin, cos) = (std::f64::consts::TAU * 9.0 / 64.0 * n as f64).sin_cos();
+            let mut axis = |t: f64| (rng.gaussian() * noise + tone * t).round() as i16;
+            *v = (axis(cos), axis(sin));
+        }
+    }
     Scene {
         psdu,
         adc,
@@ -1138,12 +1150,16 @@ fn weights(frames: usize) -> ExitCode {
         level_db: -6.0,
         ..a
     };
+    let deaf = |c, noise, tone| Around {
+        deaf: Some((c, noise, tone)),
+        ..a
+    };
     let eight = Around { chains: 8, ..a };
     let r6 = |around| (Rate::R6, 60, [-1.0, 0.0, 2.0], around);
     let r24 = |around| (Rate::R24, 1000, [6.0, 8.0, 10.0], around);
     let r54 = |around| (Rate::R54, 1000, [16.0, 18.0, 20.0], around);
     type Row = (&'static str, (Rate, usize, [f64; 3], Around));
-    let rows: [Row; 16] = [
+    let rows: [Row; 19] = [
         ("alike", r6(a)),
         ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
         ("chain 0's gain -6 dB", r6(apart([-6.0, 0.0]))),
@@ -1155,6 +1171,15 @@ fn weights(frames: usize) -> ExitCode {
         ("chain 1's noise +6 dB", r6(noisy([0.0, 6.0]))),
         ("chain 0's noise +6 dB", r6(noisy([6.0, 0.0]))),
         ("chain 0 dead", r6(Around { dead: Some(0), ..a })),
+        (
+            "chain 1 hears nothing, 0.6 steps of noise",
+            r6(deaf(1, 0.6, 0.0)),
+        ),
+        ("chain 1 hears nothing, 20 steps", r6(deaf(1, 20.0, 0.0))),
+        (
+            "chain 1 hears a tone, 0.6 steps, 4 steps of tone",
+            r6(deaf(1, 0.6, 4.0)),
+        ),
         ("24 Mb/s, 1000 octets, alike", r24(a)),
         (
             "24 Mb/s, 1000 octets, chain 1's gain -12 dB",
@@ -1167,8 +1192,8 @@ fn weights(frames: usize) -> ExitCode {
         ),
         ("eight chains", (Rate::R6, 60, [-4.0, -3.0, -1.0], eight)),
     ];
-    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by a shift  by the quotient  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric, rebuilt: alike  by a shift | behind A,B (shipped): alike  by a shift");
-    println!("# then lost/gained against alike: by the shift, for the three fronts");
+    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by what they hear to 1 bit  2 bits  3 bits  24 bits  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric, rebuilt: alike  1 bit  3 bits | behind A,B (shipped): alike  3 bits");
+    println!("# then lost/gained against alike: perfect front 1 bit, 3 bits; metric 1 bit, 3 bits; shipped 3 bits");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
         for snr in snrs {
@@ -1199,26 +1224,29 @@ fn weights(frames: usize) -> ExitCode {
                         };
                         Some([
                             genie_on(&s, &all, LinkWeight::Equal),
-                            genie_on(&s, &all, LinkWeight::Shift),
-                            genie_on(&s, &all, LinkWeight::Quotient),
+                            genie_on(&s, &all, LinkWeight::Heard(1)),
+                            genie_on(&s, &all, LinkWeight::Heard(2)),
+                            genie_on(&s, &all, LinkWeight::Heard(3)),
+                            genie_on(&s, &all, LinkWeight::Heard(24)),
                             genie_on(&s, &rest, LinkWeight::Equal),
                             front(&metric, LinkWeight::Equal)?,
-                            front(&metric, LinkWeight::Shift)?,
+                            front(&metric, LinkWeight::Heard(1))?,
+                            front(&metric, LinkWeight::Heard(3))?,
                             front(&front_of(1), LinkWeight::Equal)?,
-                            front(&front_of(1), LinkWeight::Shift)?,
+                            front(&front_of(1), LinkWeight::Heard(3))?,
                         ])
                     })
                     .collect::<Vec<_>>()
             });
-            let all: Vec<[bool; 8]> = r.into_iter().flatten().collect();
+            let all: Vec<[bool; 11]> = r.into_iter().flatten().collect();
             if all.len() != frames {
                 eprintln!("rxlink weights: {} of {frames} frames run", all.len());
             }
-            let count = |f: &dyn Fn(&[bool; 8]) -> bool| all.iter().filter(|&o| f(o)).count();
-            let c: Vec<String> = (0..8)
+            let count = |f: &dyn Fn(&[bool; 11]) -> bool| all.iter().filter(|&o| f(o)).count();
+            let c: Vec<String> = (0..11)
                 .map(|i| format!("{:.4}", count(&|o| o[i]) as f64 / all.len().max(1) as f64))
                 .collect();
-            let pairs = [(0, 1), (4, 5), (6, 7)].map(|(a, b)| {
+            let pairs = [(0, 1), (0, 3), (6, 7), (6, 8), (9, 10)].map(|(a, b)| {
                 let (l, g) = (count(&|o| o[a] && !o[b]), count(&|o| !o[a] && o[b]));
                 format!("{l}/{g}")
             });

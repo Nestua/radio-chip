@@ -19,7 +19,7 @@ use radio_phy::ofdm::IfftConfig;
 use radio_phy::ppdu::{build_ppdu, Rate};
 use radio_phy::rx_front_fixed::{FixedRxConfig, IQ};
 use radio_phy::rx_ofdm::{
-    equalise_transceivers, equalise_weighted, estimate_channel, noise_weights, soft_bits,
+    equalise_transceivers, equalise_weighted, estimate_channel, link_weights, soft_bits,
     ChannelEstimate, RxOfdmConfig, Tracking,
 };
 use radio_phy::rx_ofdm_fixed::{
@@ -183,12 +183,13 @@ fn wide_words_give_the_float_transceivers_soft_values() {
 }
 
 /// The weights of R0-20, chain i under noise of its own (22 dB to 1 dB): the integer path's are
-/// the float's (`noise_weights`, G1 in `g1_rx_combine`) as stated, and with them it gives the
+/// the float's (`link_weights`, G1 in `g1_rx_combine`) as stated, and with them it gives the
 /// float's soft values.
 #[test]
 fn wide_words_give_the_weighted_float_soft_values() {
-    wide_words_against_the_float(LinkWeight::Shift);
-    wide_words_against_the_float(LinkWeight::Quotient);
+    for bits in [1, 2, 3, 24] {
+        wide_words_against_the_float(LinkWeight::Heard(bits));
+    }
 }
 
 fn wide_words_against_the_float(link_weight: LinkWeight) {
@@ -229,21 +230,21 @@ fn wide_words_against_the_float(link_weight: LinkWeight) {
             let ltfs: Vec<&[IQ]> = zs.iter().map(|z| &z[fft_start..fft_start + 128]).collect();
             let link = estimate_link_fixed(&ltfs, groups, &fx).unwrap();
             let of: Vec<&[Sample]> = ys.iter().map(|y| &y[fft_start..fft_start + 128]).collect();
-            let one = f64::from(1u32 << WEIGHT_BITS);
+            let one = (1i64 << WEIGHT_BITS) as f64;
             let weight: Vec<f64> = link.weight.iter().map(|&w| w as f64 / one).collect();
-            for (w, f) in weight.iter().zip(noise_weights(&of).unwrap()) {
-                match link_weight {
-                    LinkWeight::Equal => assert_eq!(*w, 1.0 / one),
-                    // 2^-s for a ratio 1/f in (1.5·2^(s−1), 1.5·2^s], s = 0 up to 1.5.
-                    LinkWeight::Shift => {
-                        let s = (1.0 / f / 1.5).log2().ceil().max(0.0);
-                        assert_eq!(*w, (-s).exp2(), "for {f}");
-                        seen.insert((w * one) as i64);
-                    }
-                    LinkWeight::Quotient => {
-                        assert!((w - f).abs() <= 1.0 / one + 1e-4 * f, "{w} for {f}");
-                        seen.insert((w * one) as i64);
-                    }
+            let float = link_weights(&of).unwrap();
+            let most = weight.iter().copied().fold(0.0, f64::max);
+            for (w, f) in weight.iter().zip(&float) {
+                if let LinkWeight::Heard(bits) = link_weight {
+                    // Both are over the largest: each is rounded to 2^-bits of itself.
+                    let ratio = w / most / f;
+                    let off = 2.05 * (-f64::from(bits)).exp2() + 1e-4;
+                    assert!((ratio - 1.0).abs() <= off, "{bits} bits: {ratio}");
+                    let m = (w * one) as i64;
+                    assert!((m >> m.trailing_zeros()) < 1 << bits, "{bits} bits: {m:b}");
+                    seen.insert(m);
+                } else {
+                    assert_eq!(*w, 1.0 / one);
                 }
             }
             let (mut tf, mut ti) = (Tracking::default(), FixedTracking::unknown(&fx));
@@ -480,7 +481,11 @@ fn an_almost_dead_chain_leaves_the_others_in() {
     let body = psdu(60, &mut rng);
     let x = frame(&body, Rate::R6);
     let groups = [0usize, 0, 1, 1];
-    for link_weight in [LinkWeight::Equal, LinkWeight::Shift, LinkWeight::Quotient] {
+    for link_weight in [
+        LinkWeight::Equal,
+        LinkWeight::Heard(1),
+        LinkWeight::Heard(3),
+    ] {
         let fx = FixedOfdmConfig {
             link_weight,
             ..FixedOfdmConfig::default()

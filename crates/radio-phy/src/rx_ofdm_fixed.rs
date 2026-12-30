@@ -35,45 +35,65 @@ use crate::rx_ofdm::{
 };
 use crate::viterbi::{decode, decode_windowed, Termination, TRACEBACK_DEPTH};
 
-/// How the integer path weighs the chains of a link (R0-20, `docs/gates/rx_ofdm.md`): by
-/// Dᵢ = Σ|T1ᵢ(k) − T2ᵢ(k)|² over the used subcarriers, 2·52 times chain i's noise a bin, against
-/// the least of the link's.
+/// How the integer path weighs the chains of a link (R0-20, `docs/gates/rx_ofdm.md`): from
+/// Dᵢ = Σ|T1ᵢ(k) − T2ᵢ(k)|² and Sᵢ = Σ|T1ᵢ(k) + T2ᵢ(k)|² over the used subcarriers, noise alone
+/// and the channel with its noise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LinkWeight {
     /// Every chain alike.
     #[default]
     Equal,
-    /// 2^−s, the least s with 2·Dᵢ ≤ 3·2^s·D: a shift of each chain's products. The ratio is
-    /// rounded, not each logarithm: chains of equal noise, whose Dᵢ spread by 14 %, stay alike.
-    Shift,
-    /// D/Dᵢ in [`WEIGHT_BITS`] fractional bits. Reference for the shift.
-    Quotient,
+    /// (Sᵢ − Dᵢ)/(Sᵢ·Dᵢ), the float receiver's ρᵢ/σᵢ² (`rx_ofdm::link_weights`), rounded to this
+    /// many leading bits (1 to 24) and a shift: 1 is a power of two.
+    Heard(u32),
 }
 
-/// The fractional bits of [`FixedLink::weight`]. They must span all ratios of noise the ADC can
-/// show (one step of 12 bits against full scale is 2^22 in power): a chain with next to no
-/// signal and next to no noise has the least Dᵢ, and the good chains, weighed against it, must
-/// not round to nothing. The hardware needs no wide word for them, only a shift a chain.
-pub const WEIGHT_BITS: u32 = 24;
+/// The fractional bits of [`FixedLink::weight`]. They must span what 1/D can: a chain with next
+/// to no noise may have the largest weight by far while its channel is next to nothing, and the
+/// good chains must not round to 0 against it. The hardware needs no wide word for them, only a
+/// longer shift.
+pub const WEIGHT_BITS: u32 = 40;
 
-/// The chains' weights from their Dᵢ. A chain without noise, a dead one among them, has the
-/// weight of the best.
-fn weights_of(d: &[i128], by: LinkWeight) -> Vec<i64> {
-    let one = 1i64 << WEIGHT_BITS;
-    let least = d.iter().copied().filter(|&v| v > 0).min();
-    let of = |&v: &i128| match (by, least) {
-        (LinkWeight::Equal, _) => 1,
-        (LinkWeight::Shift, Some(least)) if v > 0 => {
-            one >> (0..=WEIGHT_BITS)
-                .take_while(|&s| 2 * v > (3 * least) << s)
-                .count()
-        }
-        (LinkWeight::Quotient, Some(least)) if v > 0 => {
-            (((least << (WEIGHT_BITS + 1)) / v + 1) >> 1) as i64
-        }
-        _ => one,
+/// The chains' weights from their (D, S), the largest in [2^([`WEIGHT_BITS`] − 1),
+/// 2^`WEIGHT_BITS`]. 0 for a chain with S ≤ D: it hears no signal (or is dead). D counts as at
+/// least 1. All alike where every weight is 0.
+fn weights_of(ds: &[(i128, i128)], by: LinkWeight) -> Vec<i64> {
+    let LinkWeight::Heard(bits) = by else {
+        return vec![1; ds.len()];
     };
-    d.iter().map(of).collect()
+    let bits = bits.clamp(1, 24);
+    // v = m·2^e, m of `bits` bits, rounded (half up; a carry leaves 2^bits).
+    let of = |&(d, s): &(i128, i128)| {
+        // S and D of the widest words, cut so that their product fits.
+        let cut = bit_len(d.max(s)).saturating_sub(60);
+        let (d, s) = ((d >> cut).max(1), s >> cut);
+        if s <= d {
+            return None;
+        }
+        let up = 126 - bit_len(s - d);
+        let q = ((s - d) << up) / (s * d);
+        let drop = bit_len(q).saturating_sub(bits);
+        let m = if drop == 0 {
+            q
+        } else {
+            ((q >> (drop - 1)) + 1) >> 1
+        };
+        Some((m, i64::from(drop) - i64::from(up) - i64::from(cut)))
+    };
+    let v: Vec<Option<(i128, i64)>> = ds.iter().map(of).collect();
+    let top = |&(m, e): &(i128, i64)| e + i64::from(bit_len(m));
+    let Some(most) = v.iter().flatten().map(top).max() else {
+        return vec![1; ds.len()];
+    };
+    let place = |v: &Option<(i128, i64)>| match v {
+        Some((m, e)) => {
+            let up = i64::from(WEIGHT_BITS) + e - most;
+            let shift = u32::try_from(up.unsigned_abs()).unwrap_or(127).min(127);
+            (if up >= 0 { m << shift } else { m >> shift }) as i64
+        }
+        None => 0,
+    };
+    v.iter().map(place).collect()
 }
 
 /// Widths of the integer data path.
@@ -1325,16 +1345,22 @@ pub fn link_from_bins(
         return None;
     }
     let mut hs = Vec::with_capacity(n);
-    let noise = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE]| {
+    // Σ|T1 + sign·T2|² over the used subcarriers.
+    let energy = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE], sign: i64| {
         let used = (-26i8..=26).filter(|&k| k != 0).map(fft_bin);
         used.map(|k| {
-            let (r, i) = (i128::from(a[k].0 - b[k].0), i128::from(a[k].1 - b[k].1));
+            let r = i128::from(a[k].0 + sign * b[k].0);
+            let i = i128::from(a[k].1 + sign * b[k].1);
             r * r + i * i
         })
         .sum::<i128>()
     };
-    let d: Vec<i128> = t1.iter().zip(t2).map(|(a, b)| noise(a, b)).collect();
-    let weight = weights_of(&d, fx.link_weight);
+    let ds: Vec<(i128, i128)> = t1
+        .iter()
+        .zip(t2)
+        .map(|(a, b)| (energy(a, b, -1), energy(a, b, 1)))
+        .collect();
+    let weight = weights_of(&ds, fx.link_weight);
     // wᵢ·|Hs_i|² at full width, per chain.
     let mut fulls = Vec::with_capacity(n);
     for ((a, b), &w) in t1.iter().zip(t2).zip(&weight) {
