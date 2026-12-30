@@ -8297,3 +8297,48 @@ The bench also covers what the repository's gates do not: a sample offered in th
 - **Review** (an independent reader): no fault. Old and new hand-off in lockstep, 16 runs of 20 million cycles, one and four chains, random with resets; the oscillator 20 million: no difference from the change. With random power-up contents a few payload words differ in some seeds; the old module against itself gives the same counts in the one-chain runs, and the four-chain runs had no such control.
   Not covered: a formal proof.
 - Gated netlist `gd12`: 290 flip-flops always clocked (`gd11`: 325); `g3.sh rx_top` 0 mismatches, refused with the gates held open.
+
+## 2026-12-30 · R0-17 · Two searching chains where they are not alike: the louder chain is the wrong master when it is the noisier one; the chain with the better metric is the right one
+
+**Question.** ADR 0013's amendment (two chains search, the one with more power is the master) rests on static TGn D, 6 Mb/s, 60 octets and equal noise. It lists what to measure before the RTL: gains apart after an AGC step, unequal noise, longer frames and other rates, eight chains, Doppler.
+
+**Method** (`rxlink hard 2000`, commit 6734a06, `reports/rx_link_hard.txt`). The closed loop of `rxlink event` with the integer data path, 2000 frames a point, the same frames for every front of a row. "Gain" is one chain's level behind its noise; "noise" is one chain's noise at the same signal.
+- The first row repeats 2026-12-22. The first run of the tool (531c759, 4000 frames, the amendment's rule only) gave that report's figures to the last digit: 0.5613, 0.7735, 0.9617.
+- Two more rules for the master, in the model alone (`FixedRxConfig::master_by`, default the power as decided): the larger |C| of detector A, and the larger metric |C|²/(P₁·P₂). The search, and so its false events, is the same for all three.
+
+**Test** (`tests/g2_rx_handoff_link.rs`, `each_rule_for_the_master_goes_by_its_own_measure`): a louder chain with a weaker signal, one with a stronger signal and a worse SNR, a quieter one with a better SNR; each rule picks what its measure says in at least 13 of 16 frames. 5 of 5 mutants fail (each rule put on another's measure, the metric's products uncrossed or reversed, P₂ left out).
+
+**Frames decoded at +2 dB**, TGn D, four chains, 6 Mb/s, 60 octets:
+
+| | shipped | sum of 2, chain 0 the master | by power (the amendment) | by \|C\| | **by the metric** | perfect front |
+|---|---|---|---|---|---|---|
+| all alike | 0.872 | 0.926 | 0.961 | 0.959 | 0.955 | 0.973 |
+| chain 1's gain −6 dB | 0.864 | 0.913 | 0.914 | 0.924 | 0.921 | 0.958 |
+| chain 0's gain −6 dB | 0.843 | 0.894 | 0.891 | 0.912 | 0.918 | 0.946 |
+| chain 1's gain −12 dB | 0.830 | 0.875 | 0.875 | 0.875 | 0.850 | 0.913 |
+| chain 0's gain −12 dB | 0.807 | 0.852 | 0.848 | 0.850 | 0.856 | 0.904 |
+| chain 1's noise +3 dB | 0.813 | 0.849 | **0.793** | 0.843 | 0.859 | 0.900 |
+| chain 1's noise +6 dB | 0.527 | 0.515 | **0.300** | 0.448 | 0.513 | 0.573 |
+| chain 0's noise +6 dB | 0.188 | 0.311 | 0.340 | 0.431 | 0.501 | 0.577 |
+
+- **The power rule fails where the chains' noise differs.** With chain 1 noisier by 3 dB it decodes less than the shipped front with its one searching chain, by 6 dB much less (503 frames of 2000 lost against the shipped front, 50 gained).
+- **The metric costs little where the chains are alike** (0.6 points at +2 dB and at −1 dB, none at 0 dB) and is the best of the three with unequal noise at every point but one (chain 1 +6 dB, −1 dB: 0.0390 against 0.0355, with too few frames to tell). With chain 1 noisier by 6 dB it is at the shipped front's level (0.513 against 0.527), not above it.
+- **Its one loss:** chain 1's gain −12 dB, 2.5 points under the other two at +2 dB and still above the shipped front. Why was not looked into.
+- |C| lies between the two.
+
+**The rest of the list:** the three rules are within 1.2 points of each other, and the amendment's gain holds.
+
+| | shipped | by power | by the metric | perfect front |
+|---|---|---|---|---|
+| 1000 octets, +2 dB | 0.800 | 0.874 | 0.870 | 0.876 |
+| eight chains, −1 dB | 0.495 | 0.692 | 0.681 | 0.784 |
+| 20 m/s (Jakes, 387 Hz), 0 dB | 0.641 | 0.770 | 0.769 | 0.798 |
+| 24 Mb/s, 1000 octets, 8 dB | 0.839 | 0.836 | 0.837 | 0.844 |
+
+- 1000 octets at 20 m/s decode under no front, the perfect one included (0.006 at +2 dB): the frame lasts 1.4 ms, longer than this channel stands still (Jakes, no line of sight), and 802.11a estimates it once, at the start. That is the data path's limit, not the search's, and why ADR 0009 takes 802.11ax with its midamble. The row says nothing of the rules.
+- At 24 Mb/s the search is not the limit, as on 2026-12-22: no rule gains.
+- With eight chains the perfect front is 9 points ahead: more searching chains might pay there. Not run.
+
+**For the founder (Q43):** put the metric in the place of the power in the amendment's point 3. A change of an accepted decision, so it waits; nothing of it is in the RTL.
+**Its price is not known.** The compare is needed only at an event, on sums that detector A forms anyway. The products |C|² and P₁·P₂ of each chain might take the detector's own multipliers in the clocks between two samples, and the two metrics might be compared on shortened mantissas: an idea from reading `det_a.sv`, neither modelled nor synthesised.
+**Not measured:** interference instead of noise (a tone or a neighbour on one chain), three chains, rules on AWGN.
