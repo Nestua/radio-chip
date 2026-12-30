@@ -270,6 +270,9 @@ pub struct FixedRxConfig {
     /// correlator's windows across such an event mix two chains. 1: chain 0 always (Q12, the RTL). A
     /// model for a measurement (`rxlink event`), not a decision.
     pub master_chains: usize,
+    /// What makes a chain the stronger of [`FixedRxConfig::master_chains`]. A model for a
+    /// measurement (`rxlink hard`) but for its default, ADR 0013's amendment.
+    pub master_by: MasterBy,
     /// Whether an event of detector A opens the rise's waiver only when the rise holds at the
     /// event itself, so that events under the waiver do not renew it. `false`: every event
     /// of A does (R0-08c's rule, the RTL). Read by [`RxFrontFixed`] alone. A model for a
@@ -302,6 +305,20 @@ pub struct FixedRxConfig {
     pub coarse_weight_64: i64,
 }
 
+/// The measure by which [`RxFrontFixed`] picks its master at an event; a tie keeps the chain
+/// with the lower number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MasterBy {
+    /// The power over the rise's recent window: a noisier chain is louder too.
+    #[default]
+    Power,
+    /// |C|, detector A's lag-16 correlation: noise adds nothing to its mean, a gain does.
+    Correlation,
+    /// Detector A's metric |C|²/(P₁·P₂): neither a gain nor the noise's level moves it but
+    /// through the SNR.
+    Metric,
+}
+
 impl Default for FixedRxConfig {
     /// The widths chosen by the G2 sweep.
     fn default() -> Self {
@@ -315,6 +332,7 @@ impl Default for FixedRxConfig {
             rho_shift: 10,
             search_chains: 1,
             master_chains: 1,
+            master_by: MasterBy::Power,
             waiver_needs_rise: false,
             cordic_iters: 16,
             cordic_bits: 18,
@@ -861,6 +879,20 @@ impl DetSums {
             || self.long == 0
             || (i128::from(self.short) * RISE_LONG as i128) << fx.rho_shift
                 >= i128::from(fx.rho_num) * i128::from(self.long) * RISE_SHORT as i128
+    }
+
+    /// Whether this chain's sums make it a better master than `o`'s.
+    fn better(&self, o: &Self, by: MasterBy) -> bool {
+        match by {
+            MasterBy::Power => self.short > o.short,
+            MasterBy::Correlation => iabs2(self.c) > iabs2(o.c),
+            MasterBy::Metric => {
+                // One chain's |C|² ≤ P₁·P₂ < 2^64 (`fire`): the products fit u128.
+                let c2 = |s: &Self| iabs2(s.c).unsigned_abs();
+                let p = |s: &Self| (i128::from(s.p1) * i128::from(s.p2)).unsigned_abs();
+                c2(self) * p(o) > c2(o) * p(self)
+            }
+        }
     }
 
     /// Whether the metric is at or above the threshold.
@@ -1594,7 +1626,7 @@ impl RxFrontFixed {
         let waived = n < self.waive_until;
         let xd = narrow_iq(yv, Y_BITS, fx.det_bits);
         let mut sums = self.det.push(xd);
-        let mut strongest = (0, sums.short);
+        let mut strongest = (0, sums);
         for (i, (o, v)) in self.others.iter_mut().zip(rest).enumerate() {
             let y = dc_out(&mut o.dc, (i64::from(v.0), i64::from(v.1)));
             o.y.put(n, y);
@@ -1602,8 +1634,8 @@ impl RxFrontFixed {
             if i + 1 < fx.search_chains {
                 sums.add(&own);
             }
-            if i + 1 < fx.master_chains && own.short > strongest.1 {
-                strongest = (i + 1, own.short);
+            if i + 1 < fx.master_chains && own.better(&strongest.1, fx.master_by) {
+                strongest = (i + 1, own);
             }
         }
         let event_b = self.det_b.push(xd, &fx) && self.det_b_search;

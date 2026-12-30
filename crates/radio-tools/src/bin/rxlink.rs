@@ -42,7 +42,7 @@ use radio_phy::rx_data::{DataTiming, RxDataSchedule};
 use radio_phy::rx_data_fixed::{RxDataEnd, RxDataEvent};
 use radio_phy::rx_front::{backoff_samples, RxConfig};
 use radio_phy::rx_front_fixed::{
-    handoff_fixed, to_adc, FixedRxConfig, HandoffConfig, RxFrontFixed, ADC_FULL_SCALE, IQ,
+    handoff_fixed, to_adc, FixedRxConfig, HandoffConfig, MasterBy, RxFrontFixed, ADC_FULL_SCALE, IQ,
 };
 use radio_phy::rx_handoff::{run_handoff_link, HandoffTiming};
 use radio_phy::rx_ofdm::{decode_ppdu_transceivers, RxOfdmConfig, Tracking};
@@ -1012,8 +1012,8 @@ fn hard(frames: usize) -> ExitCode {
             (Rate::R6, 1000, [-1.0, 0.0, 2.0], moving(20.0)),
         ),
     ];
-    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master  2A,B the stronger of two  a perfect front");
-    println!("# lost/gained: frames the stronger-of-two front does not decode and the shipped one does / the reverse");
+    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master | 2A,B, the master of two by power  by |C|  by |C|^2/(P1 P2) | a perfect front");
+    println!("# then for each of the three choices: frames it does not decode and the shipped one does / the reverse");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
         for snr in snrs {
@@ -1029,33 +1029,43 @@ fn hard(frames: usize) -> ExitCode {
                     .filter_map(|k| {
                         let seed = mix(section_seed(1, ki), k as u64);
                         let s = scene_around(rate, octets, true, snr, seed, 500, None, &around);
-                        let choice = FixedRxConfig {
-                            master_chains: 2,
-                            ..front_of(3)
+                        let by = |master_by| {
+                            let fx = FixedRxConfig {
+                                master_chains: 2,
+                                master_by,
+                                ..front_of(3)
+                            };
+                            closed_loop(&s, &fx, 0).map(|o| o[2])
                         };
                         Some([
                             closed_loop(&s, &front_of(1), 0)?[2],
                             closed_loop(&s, &front_of(3), 0)?[2],
-                            closed_loop(&s, &choice, 0)?[2],
+                            by(MasterBy::Power)?,
+                            by(MasterBy::Correlation)?,
+                            by(MasterBy::Metric)?,
                             genie(&s),
                         ])
                     })
                     .collect::<Vec<_>>()
             });
-            let all: Vec<[bool; 4]> = r.into_iter().flatten().collect();
+            let all: Vec<[bool; 6]> = r.into_iter().flatten().collect();
             if all.len() != frames {
                 eprintln!("rxlink hard: {} of {frames} frames run", all.len());
             }
-            let count = |f: &dyn Fn(&[bool; 4]) -> bool| all.iter().filter(|&o| f(o)).count();
-            let c: Vec<String> = (0..4)
+            let count = |f: &dyn Fn(&[bool; 6]) -> bool| all.iter().filter(|&o| f(o)).count();
+            let c: Vec<String> = (0..6)
                 .map(|i| format!("{:.4}", count(&|o| o[i]) as f64 / all.len().max(1) as f64))
                 .collect();
-            println!(
-                "  {snr:>4} {}   {}/{}",
-                c.join(" "),
-                count(&|o| o[0] && !o[2]),
-                count(&|o| o[2] && !o[0])
-            );
+            let pairs: Vec<String> = (2..5)
+                .map(|i| {
+                    format!(
+                        "{}/{}",
+                        count(&|o| o[0] && !o[i]),
+                        count(&|o| o[i] && !o[0])
+                    )
+                })
+                .collect();
+            println!("  {snr:>4} {}   {}", c.join(" "), pairs.join("  "));
         }
     }
     ExitCode::SUCCESS
