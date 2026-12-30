@@ -7,7 +7,7 @@
 #
 # The set-up is that of a run of rx_handoff with rx_data, $PROBE_ROOT/asic-$MACROS_FROM
 # (default HL1; tools/syn/ihp_sg13g2/rx_handoff_data.mk was its config.mk, and names more
-# files since): its macros' views, memory wrapper, constraint and settings, with the front's
+# files since): its macros' views, constraint and settings (the memory wrappers are those beside this file), with the front's
 # sources and the files that config lacks added (a file it names is not added again), the
 # top replaced
 # and fourteen macros placed by hand (MACROS_TCL below; twelve with RAM_MID_FLOPS=1). rx_latch's line and rx_search's ring stay flip-flops, as
@@ -76,6 +76,8 @@ SETUP_SLACK_MARGIN=${SETUP_SLACK_MARGIN-0.3}
 # measurement. To repeat an earlier run: IN_CLOCK_LATENCY= (empty), and for w1 to w3 also
 # OUT_CLOCK_LATENCY=.
 OUT_CLOCK_LATENCY=${OUT_CLOCK_LATENCY-2.0}; IN_CLOCK_LATENCY=${IN_CLOCK_LATENCY-2.0}
+# Only rx_all_macros_edge2.tcl places every macro of today's RTL: the others have no place for detector A's
+# memories, and macros_placed.tcl then stops the flow; they repeat runs of trees from before those.
 # MACROS_TCL=<file beside this one> (rx_all_macros_edge2.tcl unless given): the placement
 # of the fourteen macros. The default has every macro on the top or the bottom edge of the
 # core and the three history macros side by side: ec1 to ec4 closed with it in four seeds,
@@ -127,13 +129,10 @@ D=$(cd "$(dirname "$0")" && pwd); M=$R/asic-${MACROS_FROM:-HL1}
 t=$R/asic-T${TAG}_rx_all
 rm -rf "$t"; mkdir -p "$t/rx_all"
 cp -r "$M/macros" "$t/"
-# RAM_MID_FLOPS=1: the wrapper beside this file with RAM_MID_FLOPS defined (memories of 65 to
-# 511 words in flip-flops; ram_1w1r.sv); the set-up's own wrapper otherwise.
-if [ "${RAM_MID_FLOPS:-}" = 1 ]; then
-    { echo '`define RAM_MID_FLOPS'; cat "$D/ram_1w1r.sv"; } > "$t/ram_1w1r_ihp.sv"
-else
-    cp "$M/ram_1w1r_ihp.sv" "$t/"
-fi
+# The memory wrappers beside this file; RAM_MID_FLOPS=1: memories of 65 to 511 words in flip-flops.
+for f in ram_1w1r ram_1w2r; do
+    { [ "${RAM_MID_FLOPS:-}" != 1 ] || echo '`define RAM_MID_FLOPS'; cat "$D/$f.sv"; } > "$t/${f}_ihp.sv"
+done
 cp "$D/clock_gate.sv" "$t/clock_gate_ihp.sv"   # hw/rtl/lib/clock_gate.sv as the library's cell
 cp "$D/rx_all.sv" "$t/"; cp "$D/$MACROS_TCL" "$t/rx_all/macros.tcl"
 cp "$D/rx_handoff_data_io.tcl" "$t/rx_all/io.tcl"
@@ -143,8 +142,8 @@ if [ -n "$DECIDE_CHANNEL" ]; then
            -e "s|\[expr {\$ym + 10.0}\] MX|[expr {\$ym + $hc}] R0|" "$t/rx_all/macros.tcl"
     grep -c "ym [-+] $hc" "$t/rx_all/macros.tcl" | grep -qx 2 || { echo "rx_all: DECIDE_CHANNEL not applied" >&2; exit 1; }
 fi
-front=""; [ ! -f "$SRC/hw/rtl/lib/clock_gate.sv" ] || front=" /work/clock_gate_ihp.sv"
-for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv lib/ram_1w2r.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
+front=" /work/ram_1w2r_ihp.sv /work/clock_gate_ihp.sv"   # the memory wrappers hold a clock gate too
+for f in lib/sumge_alone.sv lib/sum_alone.sv lib/abssub_alone.sv nco_table.sv dc_block.sv det_a.sv det_b.sv cordic_iter.sv \
          cordic_arb.sv nco.sv rx_latch.sv ltf_corr.sv rx_search.sv ltf_corr1.sv narrow_wr.sv \
          narrow_rd.sv rx_decide.sv rx_front.sv \
          rx_chan_slice.sv rx_channel_n.sv rx_sym_slice.sv rx_symbol_n.sv rx_track_n.sv rx_data_n.sv \
@@ -235,6 +234,7 @@ EOP
           echo "export CTS_HOLD_EXTRA = ${CTS_HOLD_EXTRA-u_data.u_n.u_sym/clk 0.2}"; }
     } >> "$t/rx_all/config.mk"
 fi
+cat "$D/macros_placed.tcl" >> "$t/rx_all/macros.tcl"
 sed 's/rx_handoff_data/rx_all/g' "$M/rx_handoff_data/constraint.sdc" > "$t/rx_all/constraint.sdc"
 if [ -n "$OUT_CLOCK_LATENCY" ]; then
     cat >> "$t/rx_all/constraint.sdc" <<EOT

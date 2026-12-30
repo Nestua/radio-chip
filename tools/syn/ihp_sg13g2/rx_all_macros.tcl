@@ -34,5 +34,5 @@ row [expr {$y1 - $e - $h}] R0 [list \
 pm {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} [expr {$x0 + $e}] [expr {($y0 + $y1 - 219.77) / 2.0}] R0
 set w512 685.49 ; set h512 219.77
 set ym [expr {($y0 + $y1) / 2.0}]
-pm {u_front.u_decide.u_hist.u_a.g_macro512.u_m} [expr {$x1 - $e - $w512}] [expr {$ym - 10.0 - $h512}] R0
-pm {u_front.u_decide.u_hist.u_b.g_macro512.u_m} [expr {$x1 - $e - $w512}] [expr {$ym + 10.0}] MX
+pm {u_front.u_decide.u_hist.g_two.u_a.g_macro512.u_m} [expr {$x1 - $e - $w512}] [expr {$ym - 10.0 - $h512}] R0
+pm {u_front.u_decide.u_hist.g_two.u_b.g_macro512.u_m} [expr {$x1 - $e - $w512}] [expr {$ym + 10.0}] MX

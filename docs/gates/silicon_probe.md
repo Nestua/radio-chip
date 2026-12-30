@@ -5409,3 +5409,60 @@ No setup, hold (typical, fast, slow) or routing violations; setup at the slow co
 - No setup, hold (typical, fast, slow), routing or antenna violations; setup at the slow corner misses as in every layout before. In each mode's replay every output value is right (235 968 in all).
 - **By cell, 54 Mb/s,** the buffers behind this net's gates: `co28` 4.79 mW (groups of 64, 247 buffers), `co30` 8.22 (64, 360), `co32` 5.44 (16, 253). So 2.8 of the 3.6 mW against `co30` are in this net; against `co28` it saves nothing, `co28`'s was a cheap one.
 - **What the whole shows and what not:** `co32` is the best layout so far in power and in slack, and the setting does no harm. That the setting is the cause rests on the trees above, not on one layout against one. The 0.9 mW in a noise search are not from this net, whose gate is closed there, and may be chance; so may the slack.
+
+## 2026-12-29 · Clock tree: one gate before the flip-flop memories
+
+**Why.** The clock buffers before all the gates take 9.0 mW in `co32` in every mode. 308 of `gd13`'s 422 clock gates hang there, and 154 of these are the word gates of two memories in flip-flops: the search's ring (81 words) and the C delay line (73). One word is written every 8 clocks.
+One clock gate before the words of each memory, open for a write (`ram_1w1r.sv`, `ram_1w2r.sv`; test and review in `memory.md`), leaves 156 gates on the always running clock (`gd14`: 424 gates, the same 30 995 flip-flops, 290 always clocked). `g3.sh rx_top`: 0 mismatches, refused with the gates held open.
+
+**Trees with and without, on one placement each time.** The gates are taken out again in the placed netlist and their loads hung on the free clock; the other gates' groups are changed from trial to trial to see what is chance. Buffers before the gates, mW, wires estimated from the placement:
+
+| Groups | without | with the memories' gates | difference |
+|---|---|---|---|
+| placement of `co34`: 64 | 12.16 | 10.35 | −1.81 |
+| 56 | 12.12 | 10.84 | −1.28 |
+| 72 | 11.83 | 10.38 | −1.45 |
+| placement of `co35`: 48 | 8.93 | 7.86 | −1.07 |
+| 56 | 8.74 | 7.84 | −0.90 |
+| 60 | 8.61 | 7.85 | −0.76 |
+| 64 | 9.54 | 8.98 | −0.56 |
+| 68 | 8.52 | 7.74 | −0.78 |
+| 72 | 9.67 | 8.98 | −0.69 |
+| 80 | 9.36 | 9.11 | −0.25 |
+
+- Less in all ten pairs: 1.5 mW on the first placement, 0.7 on the second. About 0.15 mW goes back to the buffers now behind the two gates, which run one clock in eight.
+- The word gates themselves took 0.40 mW in `co32`'s noise search (recorded activity); `co36` below shows what is left of it.
+- **Compare on one placement.** Against the trees on `gd13`'s placement (9.4 to 9.6 mW) the change first looked like a loss of 1 mW: two placements differ by more than the effect.
+
+**The slack after the clock tree does not judge a run; the one after global routing says more.** `co34` (the memories' gates, seed 2) was stopped after its clock tree at −1.48 ns. That was a mistake: finished layouts had been later at that step. Setup, ns, typical corner, from the flow's own reports:
+
+| Run | after the clock tree | after global routing | finished |
+|---|---|---|---|
+| `co18` | −2.53 | −0.04 | +0.11 |
+| `co19` | +0.30 | 0.00 | +0.13 |
+| `co20` | −2.86 | −0.08 | +0.18 |
+| `co25` | −1.64 | −0.11 | +0.13 |
+| `co28` | −1.17 | +0.11 | +0.11 |
+| `co30` | +0.11 | 0.00 | +0.21 |
+| `co32` | +0.03 | +0.06 | +0.42 |
+
+`co24` and `co26` (2026-12-28) were stopped on the second column, −0.99 and −0.84, not on the first. Nothing is known of `co34`'s timing, for or against the change.
+
+**Tried and left out: the same for four small stores** (detector B's 48 powers, detector A's 16, the hand-off's buffer and flags; 68 gates fewer on the free clock, `gd17`). On `co35`'s placement, against the memories' gates alone, in the order of the table: −0.14, +1.81, +1.76, −0.41, −0.16, −0.50, −0.86 mW. Five times a little less, twice a tree of another shape and much dearer: no gain on average (+0.2), so no reason for a gate by hand (ADR 0004, item 2).
+The RTL passed all its gates and a review and is kept on the branch `r0-19-word-stores`, not merged.
+
+**The whole, `co36`:** `co32`'s recipe with the memories' gates (netlist `gd14`, source tree `src-rg1`) and placement seed 3. Two things differ from `co32`, the gates and the seed.
+
+| | `co32` | `co36` |
+|---|---|---|
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.42 / −2.97 ns | +0.11 / −3.46 ns |
+| Hold, typical / fast / slow, with the pins | +0.33 / +0.17 / +0.55 | +0.35 / +0.20 / +0.56 |
+| 54 Mb/s | 132.6 mW | 132.0 |
+| 6 Mb/s | 92.1 | 91.4 |
+| Noise search | 49.8 | 50.5 |
+| Only the clock running | 20.1 | 19.7 |
+| IR drop, 54 Mb/s | 0.11 % | 0.15 % |
+
+- No setup or hold violations at the typical corner, no hold violations at the fast and the slow one, no routing violations; setup at the slow corner misses as in every layout. In each mode's replay every output value is right (235 968 in all).
+- **By cell, traced through the netlist** (the same in a noise search and at 54 Mb/s): the memories' word gates take 0.08 mW where they took 0.42, and their new gates 0.02. The buffers on the free clock before all gates take 8.74 mW (391) against 9.04 (403).
+- **What the whole shows and what not:** the change does no harm and its own cells take less. The totals move by −0.7 to +0.7 mW, which is no more than two placements differ by; that the clock tree gains rests on the ten pairs above. `co36` is not the better layout: `co32` keeps the best slack.

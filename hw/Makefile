@@ -78,6 +78,8 @@ TOP_dc_estimate := dc_estimate
 TOP_handoff_forced := handoff_alone
 TOP_handoff_n := handoff_n_chain
 SRC_ram       := rtl/lib/ram_1w1r.sv rtl/lib/ram_1w2r.sv tb/ram_bank.sv
+IHP           := ../tools/syn/ihp_sg13g2
+SRC_ram_asic  := rtl/lib/clock_gate.sv $(IHP)/ram_1w1r.sv $(IHP)/ram_1w2r.sv $(IHP)/clock_gate/cells_sim.v tb/ram_bank.sv
 SRC_sumge     := rtl/lib/sumge_alone.sv
 SRC_ring_meter := asic/tt/ring_meter.sv
 # The ring oscillator instances PDK cells: lint reads behavioural stand-ins of the two.
@@ -143,9 +145,9 @@ SRC_rx_data_n := $(SRC_rx_data)
 SRC_rx_top    := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv rtl/rx_handoff.sv $(filter-out $(SRC_front),$(SRC_rx_data)) rtl/rx_top.sv
 SRC_rx_top_n  := $(SRC_front) rtl/dc_estimate.sv rtl/rx_hand_slice.sv rtl/rx_handoff_n.sv $(filter-out $(SRC_front),$(SRC_rx_data_n)) rtl/rx_top_n.sv
 
-.PHONY: all lint vectors clean tt_probe_gl $(BLOCKS)
+.PHONY: all ram_asic lint vectors clean tt_probe_gl $(BLOCKS)
 
-all: lint $(BLOCKS)
+all: lint ram_asic $(BLOCKS)
 
 lint:
 	$(foreach b,$(BLOCKS) $(LINT_ONLY),$(VERILATOR) --lint-only -Wall lint.vlt --top-module $(TOP_$(b)) $(SRC_$(b)) &&) true
@@ -171,6 +173,10 @@ ram:
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir/ram --top-module ram_bank \
 		$(SRC_ram) tb/tb_ram.cpp -o sim_ram
 	./obj_dir/ram/sim_ram
+
+# The same test on the memory bodies of the open ASIC flow, every way they make a memory (ram_asic.sh).
+ram_asic:
+	./ram_asic.sh $(VERILATOR) $(filter-out -Wall,$(VFLAGS)) -- $(SRC_ram_asic)
 
 # The comparison of two sums (lib/sumge_alone.sv) in det_a's shape, against exact sums:
 # corners, random operands, equalities and their neighbours.
