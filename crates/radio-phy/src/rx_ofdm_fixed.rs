@@ -46,7 +46,7 @@ pub enum LinkWeight {
     /// (Sᵢ − Dᵢ)/(Sᵢ·Dᵢ), the float receiver's ρᵢ/σᵢ² (`rx_ofdm::link_weights`), from the three
     /// operands' leading bits ([`WEIGHT_OPERAND`] more than these), rounded to this
     /// many leading bits (1 to 24) and a shift: 1 is a power of two. A chain's subcarriers with
-    /// a tone on them ([`TONE_LIMIT`]) are left out of its S and of the link, not of its D; a
+    /// a tone on them ([`TONE_LIMIT`], [`TONE_BESIDE`]) are left out of its S and of the link, not of its D; a
     /// link of one chain keeps them.
     Heard(u32),
 }
@@ -1990,8 +1990,6 @@ mod tests {
         assert_eq!(one.hs[0], equal.hs[0]);
     }
 
-    /// Two weighted chains worked by hand: one subcarrier's gain and product, the shift from
-    /// the chains' own largest gains.
     #[test]
     fn a_subcarrier_standing_over_its_neighbours_holds_a_tone() {
         // |T1 + T2|² is 100² (10011100010000b, length 4·14 + 0 = 56) everywhere: the limit for a
@@ -2035,6 +2033,8 @@ mod tests {
         assert_eq!(with(&[&uneven[..], &[(12, 165)]].concat()), [12]);
     }
 
+    /// Two weighted chains worked by hand: one subcarrier's gain and product, the shift from
+    /// the chains' own largest gains.
     #[test]
     fn a_weighted_term_is_cut_before_the_sum() {
         // Chain 0's bins alternate between 300 and 302 in T2 against 300 in T1, chain 1's

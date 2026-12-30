@@ -582,7 +582,7 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
 /// beside it, and 40 and 50 on a pilot: not far over the channel, but standing over the
 /// subcarriers next to them. On a pilot of 40 steps they still cost about a fifth of the frames,
 /// a weakness held here so that it does not grow unseen. Without the neighbours' condition they
-/// cost up to a sixth elsewhere and 60 of 100 on a pilot (`docs/gates/rx_ofdm.md`, 2026-12-30).
+/// cost up to a quarter elsewhere and 60 of 100 on a pilot (`docs/gates/rx_ofdm.md`, 2026-12-30).
 #[test]
 fn a_middling_tone_over_a_packet_costs_no_more_than_measured() {
     let mut rng = Rng::new(0x20_7100);
