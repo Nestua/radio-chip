@@ -45,7 +45,8 @@ pub enum LinkWeight {
     Equal,
     /// (Sᵢ − Dᵢ)/(Sᵢ·Dᵢ), the float receiver's ρᵢ/σᵢ² (`rx_ofdm::link_weights`), rounded to this
     /// many leading bits (1 to 24) and a shift: 1 is a power of two. A chain's subcarriers with
-    /// a tone on them ([`TONE_SHIFT`]) are left out of its sums and of the link.
+    /// a tone on them ([`TONE_SHIFT`]) are left out of its S and of the link, not of its D; a
+    /// link of one chain keeps them.
     Heard(u32),
 }
 
@@ -57,9 +58,10 @@ pub enum LinkWeight {
 pub const WEIGHT_BITS: u32 = 40;
 
 /// A subcarrier of a chain whose |T1 + T2|² is over 2^`TONE_SHIFT` times the median of the
-/// chain's 52 holds a tone, not a channel. A tone is the same in both training symbols: to D and S
-/// it is a signal without noise. Of a fading channel's exponentially distributed powers one in
-/// 2^16 is over 16 medians.
+/// chain's 52 is taken for a tone, not a channel. A tone on a subcarrier is the same in both
+/// training symbols: to D and S it is a signal without noise. A fading channel is taken for one
+/// too now and then: in TGn D without noise about one chain in 250 loses its strongest
+/// subcarriers, five on average (simulated, `docs/gates/rx_ofdm.md`).
 pub const TONE_SHIFT: u32 = 4;
 
 /// The FFT bins of the used subcarriers of a chain that hold a tone (see [`TONE_SHIFT`]).
@@ -1372,15 +1374,6 @@ pub fn link_from_bins(
     if (0..n_tx).any(|t| !transceiver.contains(&t)) {
         return None;
     }
-    let (mut t1, mut t2) = (t1.to_vec(), t2.to_vec());
-    if fx.link_weight != LinkWeight::Equal {
-        for (a, b) in t1.iter_mut().zip(&mut t2) {
-            for k in tones(a, b) {
-                a[k] = (0, 0);
-                b[k] = (0, 0);
-            }
-        }
-    }
     let mut hs = Vec::with_capacity(n);
     // Σ|T1 + sign·T2|² over the used subcarriers.
     let energy = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE], sign: i64| {
@@ -1392,11 +1385,20 @@ pub fn link_from_bins(
         })
         .sum::<i128>()
     };
-    let ds: Vec<(i128, i128)> = t1
-        .iter()
-        .zip(&t2)
-        .map(|(a, b)| (energy(a, b, -1), energy(a, b, 1)))
-        .collect();
+    // D over all of them, S without the tones: a tone beside a subcarrier leaks to the others as
+    // a signal does, but where it stands it differs between T1 and T2 by more than it leaks.
+    let d: Vec<i128> = t1.iter().zip(t2).map(|(a, b)| energy(a, b, -1)).collect();
+    let (mut t1, mut t2) = (t1.to_vec(), t2.to_vec());
+    if fx.link_weight != LinkWeight::Equal && n > 1 {
+        for (a, b) in t1.iter_mut().zip(&mut t2) {
+            for k in tones(a, b) {
+                a[k] = (0, 0);
+                b[k] = (0, 0);
+            }
+        }
+    }
+    let s = t1.iter().zip(&t2).map(|(a, b)| energy(a, b, 1));
+    let ds: Vec<(i128, i128)> = d.into_iter().zip(s).collect();
     let weight = weights_of(&ds, fx.link_weight);
     // wᵢ·|Hs_i|² at full width, per chain.
     let mut fulls = Vec::with_capacity(n);
@@ -1840,8 +1842,6 @@ pub fn decode_ppdu_link(
 mod tests {
     use super::*;
 
-    /// (S − D)/(S·D) by hand: 2/3 of (1, 3), 1/3 of (2, 6), 1/4 of (3, 12), 7/80 of (10, 80),
-    /// 0 where S ≤ D. Over 2/3 they are 1, 1/2, 3/8, 21/160.
     #[test]
     fn a_subcarrier_over_sixteen_medians_holds_a_tone() {
         // |T1 + T2|² is 4 at 26 of the 52 subcarriers and 16, the median, at the others.
@@ -1871,8 +1871,13 @@ mod tests {
         assert_ne!(equal.hs[0][fft_bin(7)], (0, 0));
         assert_eq!(heard.hs[0][fft_bin(7)], (0, 0));
         assert_eq!(heard.hs[1][fft_bin(-3)], equal.hs[1][fft_bin(-3)]);
+        // A link of one chain is `channel_from_bins`'s, tone or not.
+        let one = link_from_bins(&[t], &[t], &[0], &fx).unwrap();
+        assert_eq!(one.hs[0], equal.hs[0]);
     }
 
+    /// (S − D)/(S·D) by hand: 2/3 of (1, 3), 1/3 of (2, 6), 1/4 of (3, 12), 7/80 of (10, 80),
+    /// 0 where S ≤ D. Over 2/3 they are 1, 1/2, 3/8, 21/160.
     #[test]
     fn the_weights_are_rounded_to_their_leading_bits() {
         let ds = [(1, 3), (2, 6), (3, 12), (10, 80), (4, 3), (5, 5), (0, 0)];
