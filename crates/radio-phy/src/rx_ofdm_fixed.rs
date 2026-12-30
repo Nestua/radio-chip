@@ -43,7 +43,8 @@ pub enum LinkWeight {
     /// Every chain alike.
     #[default]
     Equal,
-    /// (Sᵢ − Dᵢ)/(Sᵢ·Dᵢ), the float receiver's ρᵢ/σᵢ² (`rx_ofdm::link_weights`), rounded to this
+    /// (Sᵢ − Dᵢ)/(Sᵢ·Dᵢ), the float receiver's ρᵢ/σᵢ² (`rx_ofdm::link_weights`), from the three
+    /// operands' leading bits ([`WEIGHT_OPERAND`] more than these), rounded to this
     /// many leading bits (1 to 24) and a shift: 1 is a power of two. A chain's subcarriers with
     /// a tone on them ([`TONE_SHIFT`]) are left out of its S and of the link, not of its D; a
     /// link of one chain keeps them.
@@ -56,6 +57,10 @@ pub enum LinkWeight {
 /// good chains must not round to 0 against it. The hardware needs no wide word for them, only a
 /// longer shift.
 pub const WEIGHT_BITS: u32 = 40;
+
+/// The leading bits of S − D, S and D that go into a weight, over the bits the weight is rounded
+/// to; the rest is cut off.
+pub const WEIGHT_OPERAND: u32 = 2;
 
 /// The bits a weighted chain's term of u and g keeps under their unit: each term is cut to them
 /// (floor) before the sum over the chains, so that the hardware's adders need the result's
@@ -106,7 +111,12 @@ fn weights_of(ds: &[(i128, i128)], by: LinkWeight) -> Vec<i64> {
         let cut = bit_len(d).saturating_sub(60);
         let num = (s - d) >> cut_s;
         let up = 126 - bit_len(num);
-        let q = (num << up) / ((s >> cut_s) * (d >> cut));
+        // The three to their leading bits: the hardware divides words this short.
+        let lead = |v: i128| {
+            let c = bit_len(v).saturating_sub(bits + WEIGHT_OPERAND);
+            (v >> c) << c
+        };
+        let q = (lead(num) << up) / (lead(s >> cut_s) * lead(d >> cut));
         let drop = bit_len(q).saturating_sub(bits);
         let m = if drop == 0 {
             q
@@ -1956,8 +1966,10 @@ mod tests {
             t1[1][fft_bin(k)] = (0, 100);
             t2[1][fft_bin(k)] = (0, 100 + 4 * odd);
         }
-        let mut fx = FixedOfdmConfig::default();
-        fx.link_weight = LinkWeight::Heard(3);
+        let fx = FixedOfdmConfig {
+            link_weight: LinkWeight::Heard(3),
+            ..FixedOfdmConfig::default()
+        };
         let link = link_from_bins(&t1, &t2, &[0, 0], &fx).unwrap();
         // D = 26·4 = 104 and 26·16 = 416, S far over them: the weights are 1/104 and 1/416 to
         // 3 bits, 5·2^-9 and 5·2^-11: a quarter.
@@ -2010,17 +2022,24 @@ mod tests {
             assert!((got - want).abs() < 1e-6, "{got} for {want}");
         }
         // To 3 bits, each by itself: 0.1010..b to 0.101b, 0.01010..b to 0.0101b, 0.01b,
-        // 0.0001011..b (0.0875) up to 0.000110b (0.09375); in eighths of the top: 5, 2.5, 2, 0.75.
-        let unit = 1i64 << (WEIGHT_BITS - 5);
-        let want = [20, 10, 8, 3, 0, 0, 0].map(|v| v * unit);
+        // 0.0875 from five bits of its 70, 68, is 0.085: 0.00010101..b to 0.000101b (0.078125).
+        let unit = 1i64 << (WEIGHT_BITS - 6);
+        let want = [40, 20, 16, 5, 0, 0, 0].map(|v| v * unit);
         assert_eq!(weights_of(&ds, LinkWeight::Heard(3)), want);
-        // To one bit: 2/3 to 1/2 (0.1010..b, the next bit 0), 1/3 to 1/4, 1/4, 0.0875 to 1/16
-        // (0.0001011..b, the next bit 0).
-        let want = [16, 8, 8, 2, 0, 0, 0].map(|v| v * unit);
+        // To one bit: 2/3 to 1/2 (0.1010..b, the next bit 0), 1/3 to 1/4, 1/4, 0.0875 (from three
+        // bits of 70, 64: 0.08) to 1/16 (0.000101..b, the next bit 0).
+        let want = [32, 16, 16, 4, 0, 0, 0].map(|v| v * unit);
         assert_eq!(weights_of(&ds, LinkWeight::Heard(1)), want);
         // A chain without noise does not push one 2^36 times noisier to 0.
         let far = weights_of(&[(1, 3), (1 << 36, 3 << 36)], LinkWeight::Heard(1));
         assert_eq!(far, [1 << (WEIGHT_BITS - 1), 1 << (WEIGHT_BITS - 37)]);
+        // The operands to five bits: 39/(58·19) = 38/(58·18) = 1/27.5 to 1/32, a sixteenth of the
+        // other's 1/2. Four or six bits, or all of them, give 5/128.
+        let short = weights_of(&[(1, 2), (19, 58)], LinkWeight::Heard(3));
+        assert_eq!(short, [1 << (WEIGHT_BITS - 1), 1 << (WEIGHT_BITS - 5)]);
+        // Both S and D: 2/(35·33) = 2/(34·32) = 1/544 to 1/512; with either whole it is 7/4096.
+        let short = weights_of(&[(1, 2), (33, 35)], LinkWeight::Heard(3));
+        assert_eq!(short, [1 << (WEIGHT_BITS - 1), 1 << (WEIGHT_BITS - 9)]);
         // The widest words: D = 100 beside S = 2^66 is not cut with it. (S − D)/S is 1.
         let wide = weights_of(&[(100, 1 << 66), (400, 1 << 66)], LinkWeight::Heard(24));
         assert!((wide[1] as f64 / wide[0] as f64 - 0.25).abs() < 1e-6);

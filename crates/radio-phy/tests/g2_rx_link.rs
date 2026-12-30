@@ -236,9 +236,10 @@ fn wide_words_against_the_float(link_weight: LinkWeight) {
             let most = weight.iter().copied().fold(0.0, f64::max);
             for (w, f) in weight.iter().zip(&float) {
                 if let LinkWeight::Heard(bits) = link_weight {
-                    // Both are over the largest: each is rounded to 2^-bits of itself.
+                    // Both are over the largest: each is rounded to 2^-bits of itself, and its
+                    // three operands, cut to bits + 2, put it off by -1/2 to +1 of that.
                     let ratio = w / most / f;
-                    let off = 2.05 * (-f64::from(bits)).exp2() + 1e-4;
+                    let off = 3.6 * (-f64::from(bits)).exp2() + 1e-4;
                     assert!((ratio - 1.0).abs() <= off, "{bits} bits: {ratio}");
                     let m = (w * one) as i64;
                     assert!((m >> m.trailing_zeros()) < 1 << bits, "{bits} bits: {m:b}");
@@ -511,8 +512,10 @@ fn an_almost_dead_chain_leaves_the_others_in() {
 /// no more than a few frames against the three others alone (R0-20). On a subcarrier the tone is
 /// a signal without noise to the two training symbols: weighed as one, it sets the gains. Up to a
 /// quarter of a spacing beside it, it still passes for a signal, on every subcarrier it leaks to;
-/// so it does beside a bin that holds no subcarrier (DC, the band's edge). At this rate and SNR
-/// the same tones on top of the packet cost no more either.
+/// so it does beside a bin that holds no subcarrier (DC, the band's edge). On top of the packet
+/// the same tones cost at most a tenth of the frames; not every tone does: one of 60 to 80 steps on
+/// a subcarrier or up to a fifth of a spacing beside it costs up to 43 points
+/// (`docs/gates/rx_ofdm.md`, 2026-12-30), and is not held here.
 #[test]
 fn a_tone_on_one_chain_does_not_drown_the_others() {
     let mut rng = Rng::new(0x20_7000);
@@ -535,7 +538,8 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
         .flat_map(|(b, t)| [(b, t, 0), (b, t, 1)])
     {
         let (mut with, mut without) = (0, 0);
-        for _ in 0..40 {
+        let frames = if heard == 1 { 200 } else { 40 };
+        for _ in 0..frames {
             let mut zs = chains(&x, &[0; 4], &[-1.0; 4], 512.0, 12, &mut rng);
             let deaf = zs.len() - 1;
             without += decoded(&zs[..deaf], &[0; 3]);
@@ -548,10 +552,10 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
             with += decoded(&zs, &[0; 4]);
         }
         println!(
-            "tone of {tone} at {bin}, packet {heard}: {with} of 40, {without} without the chain"
+            "tone of {tone} at {bin}, packet {heard}: {with} of {frames}, {without} without the chain"
         );
-        assert!(without >= 30, "{without}");
-        if with + 4 < without {
+        assert!(without * 4 >= frames * 3, "{without}");
+        if with + frames / 10 < without {
             drowned.push((bin, tone, heard, with, without));
         }
     }
