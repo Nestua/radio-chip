@@ -1906,8 +1906,10 @@ mod tests {
         t[32] = (1000, 0);
         assert!(tones(&t, &t).is_empty());
         // The median's 5 bits and four more are 9: 500 has them, 512 has ten.
-        t[fft_bin(-3)] = (11, 2);
         t[fft_bin(7)] = (11, 2);
+        // 26 of the 52 still hold 4: the median is the upper of the two middle ones, 16.
+        assert!(tones(&t, &t).is_empty());
+        t[fft_bin(-3)] = (11, 2);
         assert!(tones(&t, &t).is_empty());
         t[fft_bin(7)] = (8, 8);
         assert_eq!(tones(&t, &t), [fft_bin(7)]);
@@ -1978,6 +1980,20 @@ mod tests {
         z[0][b] = (-3 * link.hs[0][b].0.signum(), 0);
         z[1][b] = (0, -48 * link.hs[1][b].1.signum());
         assert_eq!(link_product(&z, &link, 0, -25, &fx), (-84, 0));
+        // Two bits are kept, not one: 602·5·5/64 = 235.2 to 235, 58.75 to 59. In halves it were
+        // 117/2 = 58.5, to 58.
+        z[0][b].0 = 5 * link.hs[0][b].0.signum();
+        z[1][b] = (0, 0);
+        assert_eq!(link_product(&z, &link, 0, -25, &fx), (59, 0));
+        // A louder chain with far more noise: its |Hs|² has 23 bits, its weight about 15 fewer
+        // than chain 0's. It does not move the shift.
+        for (n, k) in (-26i8..=26).filter(|&k| k != 0).enumerate() {
+            t1[1][fft_bin(k)] = (0, 1000);
+            t2[1][fft_bin(k)] = (0, 1000 + 400 * (n % 2) as i64);
+        }
+        let link = link_from_bins(&t1, &t2, &[0, 0], &fx).unwrap();
+        assert!(link.weight[1] > 0 && link.weight[1] < top >> 14);
+        assert_eq!(link.shift, 60 - 15);
     }
 
     /// (S − D)/(S·D) by hand: 2/3 of (1, 3), 1/3 of (2, 6), 1/4 of (3, 12), 7/80 of (10, 80),
