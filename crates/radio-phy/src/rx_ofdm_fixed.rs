@@ -43,11 +43,12 @@ pub enum LinkWeight {
     /// Every chain alike.
     #[default]
     Equal,
-    /// 2^−s, s = ⌊log₂ Dᵢ⌉ less the least chain's: a shift of each chain's products. A chain
-    /// more than 2^[`WEIGHT_BITS`] times noisier is left out.
-    PowerOfTwo,
-    /// D/Dᵢ in [`WEIGHT_BITS`] fractional bits: a multiplier a chain. Reference for the shift.
-    Quotient,
+    /// 2^−s, the least s with 2·Dᵢ ≤ 3·2^s·D: a shift of each chain's products. The ratio is
+    /// rounded, not each logarithm: chains of equal noise, whose Dᵢ spread by 14 %, stay alike.
+    /// A chain more than 1.5·2^[`WEIGHT_BITS`] times noisier is left out.
+    Shift,
+    /// D/Dᵢ rounded to this many fractional bits, at most [`WEIGHT_BITS`]: a small multiplier.
+    Quotient(u32),
 }
 
 /// The fractional bits of [`FixedLink::weight`].
@@ -56,18 +57,20 @@ pub const WEIGHT_BITS: u32 = 7;
 /// The chains' weights from their Dᵢ. A chain without noise, a dead one among them, has the
 /// weight of the best.
 fn weights_of(d: &[i128], by: LinkWeight) -> Vec<i64> {
-    // ⌊log₂ D⌉ = ⌊(⌊log₂ D²⌋ + 1)/2⌋, and bit_len(D²) = ⌊log₂ D²⌋ + 1.
-    let log = |v: i128| bit_len(v * v) / 2;
+    let one = 1i64 << WEIGHT_BITS;
     let least = d.iter().copied().filter(|&v| v > 0).min();
     let of = |&v: &i128| match (by, least) {
-        (LinkWeight::PowerOfTwo, Some(least)) if v > 0 => {
-            (1i64 << WEIGHT_BITS) >> (log(v) - log(least)).min(63)
-        }
-        (LinkWeight::Quotient, Some(least)) if v > 0 => {
-            (((least << (WEIGHT_BITS + 1)) / v + 1) >> 1) as i64
-        }
         (LinkWeight::Equal, _) => 1,
-        _ => 1 << WEIGHT_BITS,
+        (LinkWeight::Shift, Some(least)) if v > 0 => {
+            one >> (0..=WEIGHT_BITS)
+                .take_while(|&s| 2 * v > (3 * least) << s)
+                .count()
+        }
+        (LinkWeight::Quotient(bits), Some(least)) if v > 0 => {
+            let bits = bits.min(WEIGHT_BITS);
+            ((((least << (bits + 1)) / v + 1) >> 1) as i64) << (WEIGHT_BITS - bits)
+        }
+        _ => one,
     };
     d.iter().map(of).collect()
 }

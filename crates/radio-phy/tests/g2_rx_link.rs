@@ -187,8 +187,9 @@ fn wide_words_give_the_float_transceivers_soft_values() {
 /// float's soft values.
 #[test]
 fn wide_words_give_the_weighted_float_soft_values() {
-    wide_words_against_the_float(LinkWeight::PowerOfTwo);
-    wide_words_against_the_float(LinkWeight::Quotient);
+    wide_words_against_the_float(LinkWeight::Shift);
+    wide_words_against_the_float(LinkWeight::Quotient(3));
+    wide_words_against_the_float(LinkWeight::Quotient(WEIGHT_BITS));
 }
 
 fn wide_words_against_the_float(link_weight: LinkWeight) {
@@ -234,16 +235,18 @@ fn wide_words_against_the_float(link_weight: LinkWeight) {
             for (w, f) in weight.iter().zip(noise_weights(&of).unwrap()) {
                 match link_weight {
                     LinkWeight::Equal => assert_eq!(*w, 1.0 / one),
-                    // The nearest power of two in the logarithm, both ends of the quotient
-                    // rounded: within a factor of two; 0 under 2^-7.
-                    LinkWeight::PowerOfTwo if *w > 0.0 => {
-                        assert!((0.5..=2.0).contains(&(w / f)), "{w} for {f}");
-                        assert_eq!(w.log2().fract(), 0.0);
+                    // 2^-s for a ratio 1/f in (1.5·2^(s−1), 1.5·2^s], s = 0 up to 1.5.
+                    LinkWeight::Shift => {
+                        let s = (1.0 / f / 1.5).log2().ceil().max(0.0);
+                        let want = if s > 7.0 { 0.0 } else { (-s).exp2() };
+                        assert_eq!(*w, want, "for {f}");
                         seen.insert((w * one) as i64);
                     }
-                    LinkWeight::PowerOfTwo => assert!(f < 2.0 / one, "0 for {f}"),
-                    LinkWeight::Quotient => {
-                        assert!((w - f).abs() <= 0.51 / one, "{w} for {f}");
+                    LinkWeight::Quotient(bits) => {
+                        assert!(
+                            (w - f).abs() <= 0.501 * (-f64::from(bits)).exp2(),
+                            "{w} for {f}"
+                        );
                         seen.insert((w * one) as i64);
                     }
                 }
@@ -280,7 +283,7 @@ fn wide_words_against_the_float(link_weight: LinkWeight) {
             );
         }
     }
-    assert!(equal || seen.len() > 3, "{seen:?}");
+    assert!(equal || seen.len() >= 3, "{seen:?}");
 }
 
 #[test]
