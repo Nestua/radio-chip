@@ -1143,12 +1143,14 @@ fn weights(frames: usize) -> ExitCode {
     let r24 = |around| (Rate::R24, 1000, [6.0, 8.0, 10.0], around);
     let r54 = |around| (Rate::R54, 1000, [16.0, 18.0, 20.0], around);
     type Row = (&'static str, (Rate, usize, [f64; 3], Around));
-    let rows: [Row; 14] = [
+    let rows: [Row; 16] = [
         ("alike", r6(a)),
         ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
         ("chain 0's gain -6 dB", r6(apart([-6.0, 0.0]))),
         ("chain 1's gain -12 dB", r6(apart([0.0, -12.0]))),
         ("chain 0's gain -12 dB", r6(apart([-12.0, 0.0]))),
+        ("chain 1's gain -40 dB", r6(apart([0.0, -40.0]))),
+        ("chain 0's gain -40 dB", r6(apart([-40.0, 0.0]))),
         ("chain 1's noise +3 dB", r6(noisy([0.0, 3.0]))),
         ("chain 1's noise +6 dB", r6(noisy([0.0, 6.0]))),
         ("chain 0's noise +6 dB", r6(noisy([6.0, 0.0]))),
@@ -1165,8 +1167,8 @@ fn weights(frames: usize) -> ExitCode {
         ),
         ("eight chains", (Rate::R6, 60, [-4.0, -3.0, -1.0], eight)),
     ];
-    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by a shift  by 3 bits  by 7 bits  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric, rebuilt: alike  by a shift  by 3 bits | behind A,B (shipped): alike  by 3 bits");
-    println!("# then lost/gained against alike: perfect front by a shift, by 3 bits; metric by a shift, by 3 bits; shipped by 3 bits");
+    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by a shift  by the quotient  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric, rebuilt: alike  by a shift | behind A,B (shipped): alike  by a shift");
+    println!("# then lost/gained against alike: by the shift, for the three fronts");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
         for snr in snrs {
@@ -1198,27 +1200,25 @@ fn weights(frames: usize) -> ExitCode {
                         Some([
                             genie_on(&s, &all, LinkWeight::Equal),
                             genie_on(&s, &all, LinkWeight::Shift),
-                            genie_on(&s, &all, LinkWeight::Quotient(3)),
-                            genie_on(&s, &all, LinkWeight::Quotient(7)),
+                            genie_on(&s, &all, LinkWeight::Quotient),
                             genie_on(&s, &rest, LinkWeight::Equal),
                             front(&metric, LinkWeight::Equal)?,
                             front(&metric, LinkWeight::Shift)?,
-                            front(&metric, LinkWeight::Quotient(3))?,
                             front(&front_of(1), LinkWeight::Equal)?,
-                            front(&front_of(1), LinkWeight::Quotient(3))?,
+                            front(&front_of(1), LinkWeight::Shift)?,
                         ])
                     })
                     .collect::<Vec<_>>()
             });
-            let all: Vec<[bool; 10]> = r.into_iter().flatten().collect();
+            let all: Vec<[bool; 8]> = r.into_iter().flatten().collect();
             if all.len() != frames {
                 eprintln!("rxlink weights: {} of {frames} frames run", all.len());
             }
-            let count = |f: &dyn Fn(&[bool; 10]) -> bool| all.iter().filter(|&o| f(o)).count();
-            let c: Vec<String> = (0..10)
+            let count = |f: &dyn Fn(&[bool; 8]) -> bool| all.iter().filter(|&o| f(o)).count();
+            let c: Vec<String> = (0..8)
                 .map(|i| format!("{:.4}", count(&|o| o[i]) as f64 / all.len().max(1) as f64))
                 .collect();
-            let pairs = [(0, 1), (0, 2), (5, 6), (5, 7), (8, 9)].map(|(a, b)| {
+            let pairs = [(0, 1), (4, 5), (6, 7)].map(|(a, b)| {
                 let (l, g) = (count(&|o| o[a] && !o[b]), count(&|o| !o[a] && o[b]));
                 format!("{l}/{g}")
             });

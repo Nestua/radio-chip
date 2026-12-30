@@ -23,9 +23,9 @@ use radio_phy::rx_ofdm::{
     ChannelEstimate, RxOfdmConfig, Tracking,
 };
 use radio_phy::rx_ofdm_fixed::{
-    estimate_channel_fixed, estimate_link_fixed, link_tracker_constants, symbol_soft_fixed,
-    symbol_soft_link, to_fixed, tracker_constants, FixedOfdmConfig, FixedTracking, LinkWeight,
-    WEIGHT_BITS,
+    decode_ppdu_link, estimate_channel_fixed, estimate_link_fixed, link_tracker_constants,
+    symbol_soft_fixed, symbol_soft_link, to_fixed, tracker_constants, FixedOfdmConfig,
+    FixedTracking, LinkWeight, WEIGHT_BITS,
 };
 
 fn frame(psdu: &[u8], rate: Rate) -> Vec<Sample> {
@@ -188,8 +188,7 @@ fn wide_words_give_the_float_transceivers_soft_values() {
 #[test]
 fn wide_words_give_the_weighted_float_soft_values() {
     wide_words_against_the_float(LinkWeight::Shift);
-    wide_words_against_the_float(LinkWeight::Quotient(3));
-    wide_words_against_the_float(LinkWeight::Quotient(WEIGHT_BITS));
+    wide_words_against_the_float(LinkWeight::Quotient);
 }
 
 fn wide_words_against_the_float(link_weight: LinkWeight) {
@@ -238,15 +237,11 @@ fn wide_words_against_the_float(link_weight: LinkWeight) {
                     // 2^-s for a ratio 1/f in (1.5·2^(s−1), 1.5·2^s], s = 0 up to 1.5.
                     LinkWeight::Shift => {
                         let s = (1.0 / f / 1.5).log2().ceil().max(0.0);
-                        let want = if s > 7.0 { 0.0 } else { (-s).exp2() };
-                        assert_eq!(*w, want, "for {f}");
+                        assert_eq!(*w, (-s).exp2(), "for {f}");
                         seen.insert((w * one) as i64);
                     }
-                    LinkWeight::Quotient(bits) => {
-                        assert!(
-                            (w - f).abs() <= 0.501 * (-f64::from(bits)).exp2(),
-                            "{w} for {f}"
-                        );
+                    LinkWeight::Quotient => {
+                        assert!((w - f).abs() <= 1.0 / one + 1e-4 * f, "{w} for {f}");
                         seen.insert((w * one) as i64);
                     }
                 }
@@ -474,4 +469,35 @@ fn step_link_of_one_set_is_step() {
         b.move_window(&fx);
     }
     assert_eq!(b.step_link(&[], &c, 61, &fx), None);
+}
+
+/// A chain whose antenna is all but dead, one or two steps of the ADC with no signal, has the
+/// least noise of all. It must not cost the link its good chains (R0-20): the frame decodes on
+/// the other three, whatever the weights.
+#[test]
+fn an_almost_dead_chain_leaves_the_others_in() {
+    let mut rng = Rng::new(0x20_d000);
+    let body = psdu(60, &mut rng);
+    let x = frame(&body, Rate::R6);
+    let groups = [0usize, 0, 1, 1];
+    for link_weight in [LinkWeight::Equal, LinkWeight::Shift, LinkWeight::Quotient] {
+        let fx = FixedOfdmConfig {
+            link_weight,
+            ..FixedOfdmConfig::default()
+        };
+        for dead in 0..4 {
+            let mut zs = chains(&x, &groups, &[15.0; 4], 2048.0, 12, &mut rng);
+            for v in &mut zs[dead] {
+                *v = (
+                    (rng.gaussian() * 0.6).round() as i64,
+                    (rng.gaussian() * 0.6).round() as i64,
+                );
+            }
+            let zs: Vec<&[IQ]> = zs.iter().map(Vec::as_slice).collect();
+            let start = FixedTracking::unknown(&fx);
+            let got = decode_ppdu_link(&zs, &groups, 188, &RxOfdmConfig::default(), &fx, start);
+            let psdu = got.map(|d| d.psdu);
+            assert_eq!(psdu.as_ref(), Ok(&body), "{link_weight:?}, chain {dead}");
+        }
+    }
 }

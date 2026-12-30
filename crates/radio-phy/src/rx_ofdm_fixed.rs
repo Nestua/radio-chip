@@ -45,14 +45,16 @@ pub enum LinkWeight {
     Equal,
     /// 2^−s, the least s with 2·Dᵢ ≤ 3·2^s·D: a shift of each chain's products. The ratio is
     /// rounded, not each logarithm: chains of equal noise, whose Dᵢ spread by 14 %, stay alike.
-    /// A chain more than 1.5·2^[`WEIGHT_BITS`] times noisier is left out.
     Shift,
-    /// D/Dᵢ rounded to this many fractional bits, at most [`WEIGHT_BITS`]: a small multiplier.
-    Quotient(u32),
+    /// D/Dᵢ in [`WEIGHT_BITS`] fractional bits. Reference for the shift.
+    Quotient,
 }
 
-/// The fractional bits of [`FixedLink::weight`].
-pub const WEIGHT_BITS: u32 = 7;
+/// The fractional bits of [`FixedLink::weight`]. They must span all ratios of noise the ADC can
+/// show (one step of 12 bits against full scale is 2^22 in power): a chain with next to no
+/// signal and next to no noise has the least Dᵢ, and the good chains, weighed against it, must
+/// not round to nothing. The hardware needs no wide word for them, only a shift a chain.
+pub const WEIGHT_BITS: u32 = 24;
 
 /// The chains' weights from their Dᵢ. A chain without noise, a dead one among them, has the
 /// weight of the best.
@@ -66,9 +68,8 @@ fn weights_of(d: &[i128], by: LinkWeight) -> Vec<i64> {
                 .take_while(|&s| 2 * v > (3 * least) << s)
                 .count()
         }
-        (LinkWeight::Quotient(bits), Some(least)) if v > 0 => {
-            let bits = bits.min(WEIGHT_BITS);
-            ((((least << (bits + 1)) / v + 1) >> 1) as i64) << (WEIGHT_BITS - bits)
+        (LinkWeight::Quotient, Some(least)) if v > 0 => {
+            (((least << (WEIGHT_BITS + 1)) / v + 1) >> 1) as i64
         }
         _ => one,
     };
