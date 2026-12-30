@@ -1058,7 +1058,7 @@ fn hard(frames: usize) -> ExitCode {
         deaf: Some((c, noise, tone)),
         ..a
     };
-    let rows: [Row; 20] = [
+    let rows: [Row; 21] = [
         ("as measured on 2026-12-22", r6(a)),
         ("6 dB lower, all chains", r6(noisy([0.0, 0.0]))),
         ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
@@ -1081,6 +1081,10 @@ fn hard(frames: usize) -> ExitCode {
         (
             "chain 1 hears a tone, 0.6 steps, 4 steps of tone",
             r6(deaf(1, 0.6, 4.0)),
+        ),
+        (
+            "chain 0 hears a tone, 0.6 steps, 400 steps of tone",
+            r6(deaf(0, 0.6, 400.0)),
         ),
         (
             "chain 1 hears a tone, 0.6 steps, 400 steps of tone",

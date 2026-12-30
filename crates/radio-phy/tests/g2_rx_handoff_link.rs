@@ -1160,15 +1160,20 @@ fn a_rebuilt_history_is_the_new_masters() {
     assert!(found[0] < 48 && found[1] >= 62, "{found:?}");
 }
 
-/// A chain that hears no packet but a constant tone, weaker or louder than the other chain's
-/// signal, is not the master where the metric asks for a risen level: the tone was there before.
-/// To the metric it is the cleanest signal of all.
+/// A chain that hears no packet but a constant tone, well under the other chain's level, does not
+/// hide the packet where the metric asks for a risen level: the tone was there before. The frame
+/// is found at its place. To the metric the tone is the cleanest signal of all. (A tone near the
+/// packet's level or above it is not stood: the search has a candidate before the packet comes.)
 #[test]
-fn a_tone_is_never_the_master_by_the_rise() {
+fn a_quiet_tone_does_not_hide_the_packet_by_the_rise() {
     let cfg = RxConfig::new(FS);
     let found = |by: MasterBy, tone: f64, deaf: usize| -> usize {
         let of = |seed: u64| {
             let mut adc = scene(2, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xad00 + seed);
+            // Where a front with the other chain alone finds the frame.
+            let mut alone = RxFrontFixed::new(cfg.clone(), summed(1));
+            let place = adc[1 - deaf].iter().find_map(|&x| alone.push(x));
+            let place = place.unwrap().fft_start;
             let mut rng = Rng::new(seed);
             for (n, v) in adc[deaf].iter_mut().enumerate() {
                 let (sin, cos) = (std::f64::consts::TAU * 9.0 / 64.0 * n as f64).sin_cos();
@@ -1181,9 +1186,8 @@ fn a_tone_is_never_the_master_by_the_rise() {
                 ..summed(2)
             };
             let mut front = RxFrontFixed::new(cfg.clone(), fx);
-            usize::from(
-                (0..adc[0].len()).any(|n| front.push_link(adc[0][n], &[adc[1][n]]).is_some()),
-            )
+            let a = (0..adc[0].len()).find_map(|n| front.push_link(adc[0][n], &[adc[1][n]]));
+            usize::from(a.is_some_and(|a| a.fft_start.abs_diff(place) <= 2))
         };
         (0..16).map(of).sum()
     };
