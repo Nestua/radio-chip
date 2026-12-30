@@ -1272,6 +1272,69 @@ fn a_chain_with_a_steady_tone_leaves_the_search() {
     assert!(hidden >= 32, "{hidden}");
 }
 
+/// How many of 16 frames, near sample 500 of `scene`, two searching chains find at their place
+/// with the tone of 400 steps from sample `from` on chain `deaf`, the other chain's packet over a
+/// spur of `spur` steps.
+fn found_under_a_tone(by: MasterBy, deaf: usize, from: usize, spur: f64) -> usize {
+    let cfg = RxConfig::new(FS);
+    let of = |seed: u64| {
+        let mut adc = scene(2, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xb200 + seed);
+        let mut alone = RxFrontFixed::new(cfg.clone(), summed(1));
+        let place = adc[1 - deaf].iter().find_map(|&x| alone.push(x));
+        let place = place.unwrap().fft_start;
+        let mut rng = Rng::new(seed);
+        // Before the packet its chain has the spur alone, 0.6 steps of noise under it.
+        for (n, v) in adc[1 - deaf].iter_mut().enumerate().take(500) {
+            if spur > 0.0 {
+                let (sin, cos) = (std::f64::consts::TAU * 5.0 / 64.0 * n as f64).sin_cos();
+                let mut at = |t: f64| (spur * t + 0.6 * rng.gaussian()).round() as i16;
+                *v = (at(cos), at(sin));
+            }
+        }
+        // And the tone's chain nothing but noise before the tone.
+        let end = adc[0].len();
+        adc[deaf].fill((0, 0));
+        let adc = with_tone(adc, deaf, 0.0, 0..from, &mut rng);
+        let adc = with_tone(adc, deaf, 400.0, from..end, &mut rng);
+        let got = first(&cfg, steady(by, 256), &adc);
+        usize::from(got.is_some_and(|f| f.abs_diff(place) <= 2))
+    };
+    (0..16).map(of).sum()
+}
+
+/// Both chains hear a tone before the packet, the packet's own a weak one: none leaves until the
+/// packet covers the weak one, and then the search on the other's tone has to end.
+#[test]
+fn a_tone_on_both_chains_ends_with_the_packet_on_one() {
+    for deaf in [0, 1] {
+        for spur in [2.0, 4.0, 30.0, 100.0] {
+            for by in [MasterBy::Metric, MasterBy::MetricRisen] {
+                let got = found_under_a_tone(by, deaf, 0, spur);
+                assert_eq!(got, 16, "{by:?}, tone on {deaf}, spur {spur}");
+            }
+        }
+    }
+}
+
+/// The tone starts shortly before the packet, so that its chain leaves inside it: the search
+/// that has moved to the packet's chain goes on, the one still on the tone's ends with its
+/// decision. At 50 and 100 samples only the metric among the risen finds the packet.
+#[test]
+fn a_tone_shortly_before_the_packet_does_not_end_its_search() {
+    use MasterBy::{Metric, MetricRisen};
+    for deaf in [0, 1] {
+        for (from, by) in [
+            (450, MetricRisen),
+            (400, MetricRisen),
+            (350, MetricRisen),
+            (350, Metric),
+        ] {
+            let got = found_under_a_tone(by, deaf, from, 0.0);
+            assert!(got >= 15, "{by:?}, tone on {deaf} from {from}: {got}");
+        }
+    }
+}
+
 /// The chain is back when its tone ends: with the other chain dead the packet that follows is
 /// found on it.
 #[test]

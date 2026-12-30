@@ -280,13 +280,16 @@ pub struct FixedRxConfig {
     /// Samples in a row that a chain's own metric, detector A's |C|²/(P₁·P₂), is at 1/2 or
     /// above before the chain leaves the search's sum and the choice of the master: a constant
     /// tone. It is back at the first sample under 1/2. A preamble's short symbols hold the
-    /// metric for at most 160 samples. With every chain of the front out, all stay. When the
-    /// master leaves, the search in progress ends: its samples are the tone's. 0: no chain
-    /// leaves. A model for a measurement (`rxlink hard`), not a decision.
+    /// metric for at most 160 samples; the DC blocker's tail after a strong frame can hold it
+    /// for longer, with no frame lost to it (`docs/gates/rx_front.md`, 2026-12-30). With every
+    /// chain of the front steady none leaves. When the master leaves, the search in progress
+    /// ends: its samples are the tone's. 0: no chain leaves. A model for a measurement
+    /// (`rxlink hard`), not a decision.
     pub steady_out: usize,
     /// θ² of detector A ([`FixedRxConfig::theta_num`]) while a searching chain is out: one
-    /// chain's, for any number left. The sum of fewer chains under the θ of all would fire on
-    /// noise a thousand times too often.
+    /// chain's, right for two chains with one left. The sum's own θ on one chain fires on noise
+    /// some 900 times over the budget (the same entry). With more than one left it is stricter
+    /// than need be and costs acquisitions at low SNR.
     pub theta_num_out: i64,
     /// The rise ([`FixedRxConfig::rho_num`]) while a searching chain is out, one chain's.
     pub rho_num_out: i64,
@@ -398,6 +401,8 @@ impl FixedRxConfig {
             && (0..1 << THETA_BITS).contains(&self.theta_num)
             && (0..1 << THETA_B_BITS).contains(&self.theta_b_num)
             && (0..1 << 16).contains(&self.rho_num)
+            && (0..1 << THETA_BITS).contains(&self.theta_num_out)
+            && (0..1 << 16).contains(&self.rho_num_out)
             && self.rho_shift <= 16
             && (1..=4).contains(&self.search_chains)
             && (1..=8).contains(&self.master_chains)
@@ -1432,6 +1437,8 @@ pub struct RxFrontFixed {
     /// saturating there; and its sums at this sample.
     steady: Vec<usize>,
     own: Vec<DetSums>,
+    /// The chains out of the search at the last sample, a bit each.
+    gone: u32,
     det_b: DetBFixed,
     count: usize,
     /// Detector A's search enable for the next samples (Q18; `rx_front.sv`'s `search_en`).
@@ -1557,6 +1564,7 @@ impl RxFrontFixed {
             master: 0,
             steady: vec![0; fx.front_chains().clamp(1, 8)],
             own: Vec::with_capacity(8),
+            gone: 0,
             det_b: DetBFixed::new(),
             cfg,
             fx,
@@ -1798,28 +1806,28 @@ impl RxFrontFixed {
             return 0;
         }
         let mut gone = 0u32;
-        let mut master_leaves = false;
         for (i, (run, own)) in self.steady.iter_mut().zip(&self.own).enumerate() {
-            let before = *run;
             *run = if own.steady() {
-                (before + 1).min(most)
+                (*run + 1).min(most)
             } else {
                 0
             };
-            if *run == most {
-                gone |= 1 << i;
-                master_leaves |= i == self.master && before < most;
-            }
+            gone |= u32::from(*run == most) << i;
         }
         if gone.count_ones() as usize == self.own.len() {
-            return 0;
+            gone = 0;
         }
-        if master_leaves {
+        // The edge of the set that is out, not of the chain's own count: that one is over while
+        // every chain is steady, before another's packet brings that chain back.
+        // The run and the waiver end as after an acquisition; no frame was seen to hang on these
+        // two.
+        if gone & !self.gone & (1 << self.master) != 0 {
             self.search.close();
             self.pending = None;
             self.count = 0;
             self.waive_until = 0;
         }
+        self.gone = gone;
         gone
     }
 
