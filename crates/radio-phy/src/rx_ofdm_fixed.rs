@@ -37,14 +37,16 @@ use crate::viterbi::{decode, decode_windowed, Termination, TRACEBACK_DEPTH};
 
 /// How the integer path weighs the chains of a link (R0-20, `docs/gates/rx_ofdm.md`): from
 /// Dᵢ = Σ|T1ᵢ(k) − T2ᵢ(k)|² and Sᵢ = Σ|T1ᵢ(k) + T2ᵢ(k)|² over the used subcarriers, noise alone
-/// and the channel with its noise.
+/// and the channel with its noise. (D over the 12 other bins where that is more: a tone there.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LinkWeight {
     /// Every chain alike.
     #[default]
     Equal,
     /// (Sᵢ − Dᵢ)/(Sᵢ·Dᵢ), the float receiver's ρᵢ/σᵢ² (`rx_ofdm::link_weights`), rounded to this
-    /// many leading bits (1 to 24) and a shift: 1 is a power of two.
+    /// many leading bits (1 to 24) and a shift: 1 is a power of two. A chain's subcarriers with
+    /// a tone on them ([`TONE_SHIFT`]) are left out of its S and of the link, not of its D; a
+    /// link of one chain keeps them.
     Heard(u32),
 }
 
@@ -54,6 +56,30 @@ pub enum LinkWeight {
 /// good chains must not round to 0 against it. The hardware needs no wide word for them, only a
 /// longer shift.
 pub const WEIGHT_BITS: u32 = 40;
+
+/// A subcarrier of a chain whose |T1 + T2|² is over 2^`TONE_SHIFT` times the median of the
+/// chain's 52 is taken for a tone, not a channel. A tone on a subcarrier is the same in both
+/// training symbols: to D and S it is a signal without noise. A fading channel is taken for one
+/// too now and then: in TGn D without noise about one chain in 250 loses its strongest
+/// subcarriers, five on average (simulated, `docs/gates/rx_ofdm.md`).
+pub const TONE_SHIFT: u32 = 4;
+
+/// The FFT bins of the used subcarriers of a chain that hold a tone (see [`TONE_SHIFT`]).
+fn tones(t1: &[IQ; FFT_SIZE], t2: &[IQ; FFT_SIZE]) -> Vec<usize> {
+    let power = |k: usize| {
+        let r = i128::from(t1[k].0 + t2[k].0);
+        let i = i128::from(t1[k].1 + t2[k].1);
+        r * r + i * i
+    };
+    let used = || (-26i8..=26).filter(|&k| k != 0).map(fft_bin);
+    let mut sorted: Vec<i128> = used().map(power).collect();
+    sorted.sort_unstable();
+    // The upper of the two middle ones of 52.
+    let median = sorted.get(26).copied().unwrap_or(0);
+    used()
+        .filter(|&k| power(k) > median << TONE_SHIFT)
+        .collect()
+}
 
 /// The chains' weights from their (D, S), the largest in [2^([`WEIGHT_BITS`] − 1),
 /// 2^`WEIGHT_BITS`]. 0 for a chain with S ≤ D: it hears no signal (or is dead). D counts as at
@@ -1349,25 +1375,39 @@ pub fn link_from_bins(
         return None;
     }
     let mut hs = Vec::with_capacity(n);
-    // Σ|T1 + sign·T2|² over the used subcarriers.
-    let energy = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE], sign: i64| {
-        let used = (-26i8..=26).filter(|&k| k != 0).map(fft_bin);
-        used.map(|k| {
-            let r = i128::from(a[k].0 + sign * b[k].0);
-            let i = i128::from(a[k].1 + sign * b[k].1);
-            r * r + i * i
-        })
-        .sum::<i128>()
+    // Σ|T1 + sign·T2|² over the used subcarriers, or over the 12 other bins.
+    let energy = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE], sign: i64, used: bool| {
+        (-32i8..32)
+            .filter(|&k| (k != 0 && k.abs() <= 26) == used)
+            .map(fft_bin)
+            .map(|k| {
+                let r = i128::from(a[k].0 + sign * b[k].0);
+                let i = i128::from(a[k].1 + sign * b[k].1);
+                r * r + i * i
+            })
+            .sum::<i128>()
     };
-    let ds: Vec<(i128, i128)> = t1
-        .iter()
-        .zip(t2)
-        .map(|(a, b)| (energy(a, b, -1), energy(a, b, 1)))
-        .collect();
+    // D over all of them, S without the tones: a tone beside a subcarrier leaks to the others as
+    // a signal does, but where it stands it differs between T1 and T2 by more than it leaks. It
+    // may stand beside one of the 12 bins that hold no subcarrier: they count where they hold
+    // more than all 52, which noise alone does not give them.
+    let noise = |(a, b)| energy(a, b, -1, true).max(energy(a, b, -1, false));
+    let d: Vec<i128> = t1.iter().zip(t2).map(noise).collect();
+    let (mut t1, mut t2) = (t1.to_vec(), t2.to_vec());
+    if fx.link_weight != LinkWeight::Equal && n > 1 {
+        for (a, b) in t1.iter_mut().zip(&mut t2) {
+            for k in tones(a, b) {
+                a[k] = (0, 0);
+                b[k] = (0, 0);
+            }
+        }
+    }
+    let s = t1.iter().zip(&t2).map(|(a, b)| energy(a, b, 1, true));
+    let ds: Vec<(i128, i128)> = d.into_iter().zip(s).collect();
     let weight = weights_of(&ds, fx.link_weight);
     // wᵢ·|Hs_i|² at full width, per chain.
     let mut fulls = Vec::with_capacity(n);
-    for ((a, b), &w) in t1.iter().zip(t2).zip(&weight) {
+    for ((a, b), &w) in t1.iter().zip(&t2).zip(&weight) {
         let ch = channel_from_bins(a, b, fx)?;
         let mut full = [0i128; FFT_SIZE];
         for (f, h) in full.iter_mut().zip(&ch.hs) {
@@ -1806,6 +1846,40 @@ pub fn decode_ppdu_link(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subcarrier_over_sixteen_medians_holds_a_tone() {
+        // |T1 + T2|² is 4 at 26 of the 52 subcarriers and 16, the median, at the others.
+        let mut t = [(0i64, 0i64); FFT_SIZE];
+        for k in (-26i8..=26).filter(|&k| k != 0) {
+            t[fft_bin(k)] = if k < 0 { (1, 0) } else { (0, 2) };
+        }
+        // The unused bins do not count.
+        t[0] = (1000, 0);
+        t[32] = (1000, 0);
+        assert!(tones(&t, &t).is_empty());
+        // 256 is 16 medians, 260 over it.
+        t[fft_bin(-3)] = (8, 0);
+        t[fft_bin(7)] = (8, 0);
+        assert!(tones(&t, &t).is_empty());
+        t[fft_bin(7)] = (8, 1);
+        assert_eq!(tones(&t, &t), [fft_bin(7)]);
+        // The sum of the two symbols, not one of them.
+        let mut u = t;
+        u[fft_bin(7)] = (-8, 1);
+        assert!(tones(&t, &u).is_empty());
+        // Left out of a weighted link, kept in one that is not.
+        let mut fx = FixedOfdmConfig::default();
+        let equal = link_from_bins(&[t, t], &[t, t], &[0, 0], &fx).unwrap();
+        fx.link_weight = LinkWeight::Heard(3);
+        let heard = link_from_bins(&[t, t], &[t, t], &[0, 0], &fx).unwrap();
+        assert_ne!(equal.hs[0][fft_bin(7)], (0, 0));
+        assert_eq!(heard.hs[0][fft_bin(7)], (0, 0));
+        assert_eq!(heard.hs[1][fft_bin(-3)], equal.hs[1][fft_bin(-3)]);
+        // A link of one chain is `channel_from_bins`'s, tone or not.
+        let one = link_from_bins(&[t], &[t], &[0], &fx).unwrap();
+        assert_eq!(one.hs[0], equal.hs[0]);
+    }
 
     /// (S − D)/(S·D) by hand: 2/3 of (1, 3), 1/3 of (2, 6), 1/4 of (3, 12), 7/80 of (10, 80),
     /// 0 where S ≤ D. Over 2/3 they are 1, 1/2, 3/8, 21/160.

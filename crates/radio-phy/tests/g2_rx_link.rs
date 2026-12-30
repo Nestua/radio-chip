@@ -506,3 +506,54 @@ fn an_almost_dead_chain_leaves_the_others_in() {
         }
     }
 }
+
+/// A chain that hears no packet but a constant tone of 4, 40 or 400 steps costs the weighted link
+/// no more than a few frames against the three others alone (R0-20). On a subcarrier the tone is
+/// a signal without noise to the two training symbols: weighed as one, it sets the gains. Up to a
+/// quarter of a spacing beside it, it still passes for a signal, on every subcarrier it leaks to;
+/// so it does beside a bin that holds no subcarrier (DC, the band's edge). At this rate and SNR
+/// the same tones on top of the packet cost no more either.
+#[test]
+fn a_tone_on_one_chain_does_not_drown_the_others() {
+    let mut rng = Rng::new(0x20_7000);
+    let body = psdu(60, &mut rng);
+    let x = frame(&body, Rate::R6);
+    let fx = FixedOfdmConfig {
+        link_weight: LinkWeight::Heard(3),
+        ..FixedOfdmConfig::default()
+    };
+    let decoded = |zs: &[Vec<IQ>], groups: &[usize]| {
+        let zs: Vec<&[IQ]> = zs.iter().map(Vec::as_slice).collect();
+        let start = FixedTracking::unknown(&fx);
+        let got = decode_ppdu_link(&zs, groups, 188, &RxOfdmConfig::default(), &fx, start);
+        usize::from(got.is_ok_and(|d| d.psdu == body))
+    };
+    let mut drowned = Vec::new();
+    for (bin, tone, heard) in [9.0, 9.02, 9.05, 9.1, 9.2, 9.5, -20.15, 0.05, 27.05, 31.9]
+        .into_iter()
+        .flat_map(|b| [(b, 4.0), (b, 40.0), (b, 400.0)])
+        .flat_map(|(b, t)| [(b, t, 0), (b, t, 1)])
+    {
+        let (mut with, mut without) = (0, 0);
+        for _ in 0..40 {
+            let mut zs = chains(&x, &[0; 4], &[-1.0; 4], 512.0, 12, &mut rng);
+            let deaf = zs.len() - 1;
+            without += decoded(&zs[..deaf], &[0; 3]);
+            for (n, v) in zs[deaf].iter_mut().enumerate() {
+                let (sin, cos) = (std::f64::consts::TAU * bin / 64.0 * n as f64).sin_cos();
+                let mut at = |t: f64| (tone * t + 0.6 * rng.gaussian()).round() as i64;
+                let own = (v.0 * heard, v.1 * heard);
+                *v = (own.0 + at(cos), own.1 + at(sin));
+            }
+            with += decoded(&zs, &[0; 4]);
+        }
+        println!(
+            "tone of {tone} at {bin}, packet {heard}: {with} of 40, {without} without the chain"
+        );
+        assert!(without >= 30, "{without}");
+        if with + 4 < without {
+            drowned.push((bin, tone, heard, with, without));
+        }
+    }
+    assert!(drowned.is_empty(), "{drowned:?}");
+}

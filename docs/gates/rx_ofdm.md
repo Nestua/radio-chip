@@ -2268,7 +2268,41 @@ than that; a real link's air is not full. Not shown: samples arriving from a rad
 - *Seven fractional bits.* An antenna fallen off, with next to no noise, has the largest weight by far, and the good chains' rounded to 0: nothing decoded. The weights now span 40 bits, in hardware a longer shift, and the test by hand holds a ratio of 2^36 (`an_almost_dead_chain_leaves_the_others_in` fails up to 10 bits).
 
 **Still open, before any RTL**
-- **A chain that hears no packet but a constant tone** on a subcarrier (0.6 steps of noise, 4 of tone): 0.654 decoded against 0.884 not weighted. The tone is the same in both training symbols, so it passes for a signal without noise. Probably its one bin sets the link's shift and mean gain; not verified. A floor under D (a noise no working chain is below) or a bound on one bin's gain are to be tried.
+- (Closed the same day for the data path, see the next entry.) **A chain that hears no packet but a constant tone** on a subcarrier (0.6 steps of noise, 4 of tone): 0.654 decoded against 0.884 not weighted. The tone is the same in both training symbols, so it passes for a signal without noise. Probably its one bin sets the link's shift and mean gain; not verified. A floor under D (a noise no working chain is below) or a bound on one bin's gain are to be tried.
 - In the same row the two searching chains decode nothing at all, weighted or not: the metric takes the tone's chain for the master. That is the front's matter (R0-17).
 - The area is not known: S and D per chain, the quotient to three bits, a shift per chain before the sum.
 - Not measured: interference bursts, phase noise, a moving channel, more than one bad chain in a link of this simulation.
+
+## 2026-12-30 · R0-20 · A chain that hears only a tone no longer drowns the weighted link: its subcarriers are left out, its noise is not
+
+**Question.** The first open point of the entry above. A chain that hears no packet but a constant tone passes for one with a signal and next to no noise, gets the largest weight and sets the link's shift and gains.
+
+**G0.** Under `LinkWeight::Heard`, in a link of more than one chain:
+- A subcarrier of a chain whose |T1 + T2|² is over 16 times the median of the chain's 52 is taken for a tone: 0 in both training symbols, so in Hs, in the gains and in S (`TONE_SHIFT`).
+- **D stays over all 52.** A tone exactly on a subcarrier is the same in T1 and T2 and is gone with its subcarrier. One a little beside it turns between T1 and T2 and leaks to all the others, where it still looks like a signal. How much it leaks and how much it differs between T1 and T2 where it stands grow alike (both as sin²πδ, δ its distance in subcarriers), the difference by more: with those subcarriers in D the chain comes out as noise and gets the weight 0.
+- **D is taken over the 12 other bins where that is more**: a tone may stand beside DC or outside ±26 and leak from there (the second review's finding and cure). Noise alone does not give 12 bins more than 52.
+- A link of one chain, and `LinkWeight::Equal`, the default, are as before.
+
+**Test, failing first** (`a_tone_on_one_chain_does_not_drown_the_others`, `g2_rx_link.rs`): four chains, 6 Mb/s, −1 dB, 40 frames a case, tones of 4, 40 and 400 steps at ten places, on a subcarrier, beside one, between two, beside DC and beyond the band's edge. At most 4 frames fewer than on the three other chains.
+- Without the change 0 of 40 against 36, 4 steps on a subcarrier. With the subcarriers left out of D too, as first built, over half of the cases beside a subcarrier failed, down to 0 of 40: the first review's finding, the test had no such tone then. Without the 12 other bins 6 of the 9 cases beside them failed, 0 to 2 of 40.
+- Now, with the tone alone on the chain, all 30 are within one frame of the three others. With the tone on top of the packet all 30 pass, at this rate and SNR.
+- By hand, `a_subcarrier_over_sixteen_medians_holds_a_tone`: the limit, the median, the used subcarriers, the sum of both symbols, one chain, `Equal`. **Mutants:** 16 of 16 fail (one lived at first and sharpened the test).
+
+**Frames decoded** (`rxlink weights 1000`, commit 55add59 of the branch, the PR "[R0-20] A chain that hears only a tone", `reports/rx_link_weights.txt`), perfect front, four chains, 6 Mb/s, chain 1 with the tone only, at −1 / 0 / +2 dB:
+
+| | not weighted | 3 bits, before | 3 bits | without the chain |
+|---|---|---|---|---|
+| 4 steps of tone | 0.355 / 0.606 / 0.884 | 0.247 / 0.427 / 0.654 | 0.372 / 0.620 / 0.892 | 0.355 / 0.606 / 0.884 |
+| 400 steps | 0.160 / 0.273 / 0.471 | not measured | **0.372 / 0.620 / 0.892** | 0.355 / 0.606 / 0.884 |
+
+- Against a loud tone the weights are now a gain: not weighted such a chain costs half the frames. Behind the shipped front, chain 0 its searcher, 0.444 → 0.811 at +2 dB.
+- **What it costs:** in the 54 points without a tone at most 0.4 points (54 Mb/s, 16 dB), elsewhere at most 0.2. The 12 other bins in D change none of the 60 points. The report now holds this run, so figures of the entry above can differ from it by that much.
+- Why it costs anything: a fading channel's strongest subcarriers are taken for a tone now and then. The review simulated it (outside the reports, 50 000 channels or more a row): in TGn D without noise 1 chain in 250 loses some, five on average and 40 % of its power; with a strong line of sight none.
+- A limit of 8 cost up to 2 points in a trial of 200 frames, 32 left more of the tone.
+
+**Still open, before any RTL**
+- The area: now also a median of 52 (or something cheaper in its place), beside S and D, the quotient and the shift.
+- **The search.** With the tone the two searching chains decode nothing in this report: their master goes by the metric. `MasterBy::MetricRisen` stands the quiet tone, no rule the loud one (`rx_front.md`, same day).
+- **A tone under the limit on top of a packet's chain**, 40 steps, some 10 dB under the packet. At 6 Mb/s it costs nothing, at higher rates much, weighted or not (the review, 200 frames, chain left out 193 and 198): 24 Mb/s, 7 dB 115 against 112 not weighted, 54 Mb/s, 17 dB 1 against 0.
+- One chain alone with a tone on top of its packet keeps the tone. The review saw 300 of 300 frames against 0 with it left out (24 Mb/s, 20 dB, a strong tone on a subcarrier; beside one it does not help): worth its own step, in the stream's one-chain path too.
+- Not measured: two tones, a tone wider than a few subcarriers, tones over more than one transceiver.
