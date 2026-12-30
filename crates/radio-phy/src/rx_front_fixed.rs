@@ -320,7 +320,13 @@ pub enum MasterBy {
     Correlation,
     /// Detector A's metric |C|²/(P₁·P₂): neither a gain nor the noise's level moves it but
     /// through the SNR. A chain without power (P₁·P₂ = 0) has the metric 0.
+    /// A chain that hears no packet but a constant tone has the best metric of all.
     Metric,
+    /// The rise of the chain's own level, detector A's recent power over its reference power
+    /// before ([`DetSums::rise`]'s sums): 1 + SNR once the packet fills the recent window, so no
+    /// gain moves it, a noisier chain has less of it, and what was there before the packet
+    /// (noise or a tone) has none.
+    Rise,
 }
 
 impl Default for FixedRxConfig {
@@ -897,6 +903,12 @@ impl DetSums {
                 let p = |s: &Self| (i128::from(s.p1) * i128::from(s.p2)).unsigned_abs();
                 // A chain without power has no metric to cross-multiply: any other beats it.
                 c2(self) > 0 && (p(o) == 0 || c2(self) * p(o) > c2(o) * p(self))
+            }
+            MasterBy::Rise => {
+                // Both sums are under 2^40 (128 samples of 2^25): the products fit i128. A
+                // chain without power has not risen.
+                let (a, b) = (i128::from(self.short), i128::from(o.short));
+                a > 0 && (b == 0 || a * i128::from(o.long) > b * i128::from(self.long))
             }
         }
     }

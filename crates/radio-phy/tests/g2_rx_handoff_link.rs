@@ -1033,7 +1033,7 @@ fn the_choice_does_not_depend_on_the_chains_searched() {
 #[test]
 fn each_rule_for_the_master_goes_by_its_own_measure() {
     let cfg = RxConfig::new(FS);
-    let mut right = [[0; 3]; 3];
+    let mut right = [[0; 4]; 3];
     for seed in 0..16u64 {
         let clean = scene(1, 30.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xa900 + seed).remove(0);
         let mut rng = Rng::new(seed);
@@ -1053,12 +1053,17 @@ fn each_rule_for_the_master_goes_by_its_own_measure() {
         };
         let own = heard(0.5, 0.15);
         let cases = [
-            (heard(0.25, 0.75), [1, 0, 0]),
-            (heard(1.0, 0.7), [1, 1, 0]),
-            (heard(0.25, 0.0), [0, 0, 1]),
+            (heard(0.25, 0.75), [1, 0, 0, 0]),
+            (heard(1.0, 0.7), [1, 1, 0, 0]),
+            (heard(0.25, 0.0), [0, 0, 1, 1]),
         ];
         for (i, (other, want)) in cases.iter().enumerate() {
-            let rules = [MasterBy::Power, MasterBy::Correlation, MasterBy::Metric];
+            let rules = [
+                MasterBy::Power,
+                MasterBy::Correlation,
+                MasterBy::Metric,
+                MasterBy::Rise,
+            ];
             for (by, &want) in rules.into_iter().zip(want) {
                 let fx = FixedRxConfig {
                     master_chains: 2,
@@ -1097,7 +1102,12 @@ fn each_rule_for_the_master_goes_by_its_own_measure() {
 #[test]
 fn a_dead_chain_is_never_the_master() {
     let cfg = RxConfig::new(FS);
-    for by in [MasterBy::Power, MasterBy::Correlation, MasterBy::Metric] {
+    for by in [
+        MasterBy::Power,
+        MasterBy::Correlation,
+        MasterBy::Metric,
+        MasterBy::Rise,
+    ] {
         for dead in [0, 1] {
             let mut found = 0;
             for seed in 0..16u64 {
@@ -1148,4 +1158,43 @@ fn a_rebuilt_history_is_the_new_masters() {
         }
     }
     assert!(found[0] < 48 && found[1] >= 62, "{found:?}");
+}
+
+/// A chain that hears no packet but a constant tone, weaker or louder than the other chain's
+/// signal, is not the master by the rise of the level: the tone was there before the packet.
+/// To the metric it is the cleanest signal of all.
+#[test]
+fn a_tone_is_never_the_master_by_the_rise() {
+    let cfg = RxConfig::new(FS);
+    let found = |by: MasterBy, tone: f64, deaf: usize| -> usize {
+        let of = |seed: u64| {
+            let mut adc = scene(2, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xad00 + seed);
+            let mut rng = Rng::new(seed);
+            for (n, v) in adc[deaf].iter_mut().enumerate() {
+                let (sin, cos) = (std::f64::consts::TAU * 9.0 / 64.0 * n as f64).sin_cos();
+                let mut at = |t: f64| (tone * t + 0.6 * rng.gaussian()).round() as i16;
+                *v = (at(cos), at(sin));
+            }
+            let fx = FixedRxConfig {
+                master_chains: 2,
+                master_by: by,
+                ..summed(2)
+            };
+            let mut front = RxFrontFixed::new(cfg.clone(), fx);
+            usize::from(
+                (0..adc[0].len()).any(|n| front.push_link(adc[0][n], &[adc[1][n]]).is_some()),
+            )
+        };
+        (0..16).map(of).sum()
+    };
+    for deaf in [0, 1] {
+        for tone in [4.0, 40.0] {
+            assert_eq!(
+                found(MasterBy::Rise, tone, deaf),
+                16,
+                "tone {tone}, chain {deaf}"
+            );
+        }
+    }
+    assert!(found(MasterBy::Metric, 4.0, 0) < 4);
 }
