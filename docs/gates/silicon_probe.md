@@ -5461,7 +5461,7 @@ The RTL passed all its gates and a review and is kept on the branch `r0-19-word-
 | 6 Mb/s | 92.1 | 91.4 |
 | Noise search | 49.8 | 50.5 |
 | Only the clock running | 20.1 | 19.7 |
-| IR drop, 54 Mb/s | 0.11 % | @IR@ |
+| IR drop, 54 Mb/s | 0.11 % | 0.15 % |
 
 - No setup or hold violations at the typical corner, no hold violations at the fast and the slow one, no routing violations; setup at the slow corner misses as in every layout. In each mode's replay every output value is right (235 968 in all).
 - **By cell, traced through the netlist** (the same in a noise search and at 54 Mb/s): the memories' word gates take 0.08 mW where they took 0.42, and their new gates 0.02. The buffers on the free clock before all gates take 8.74 mW (391) against 9.04 (403).
