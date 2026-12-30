@@ -1093,7 +1093,7 @@ fn hard(frames: usize) -> ExitCode {
             (Rate::R6, 1000, [-1.0, 0.0, 2.0], moving(20.0)),
         ),
     ];
-    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master | 2A,B, the master of two by power  by |C|  by |C|^2/(P1 P2)  the same, the history rebuilt  by the level's rise  the same, rebuilt | a perfect front  one without the row's changed chain (without chain 1 where none is)");
+    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master | 2A,B, the master of two by power  by |C|  by |C|^2/(P1 P2)  the same, the history rebuilt  by the metric among the chains whose level rose  the same, rebuilt | a perfect front  one without the row's changed chain (without chain 1 where none is)");
     println!("# then for each of the six choices: frames it does not decode and the shipped one does / the reverse");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
@@ -1134,8 +1134,8 @@ fn hard(frames: usize) -> ExitCode {
                             by(MasterBy::Correlation, false)?,
                             by(MasterBy::Metric, false)?,
                             by(MasterBy::Metric, true)?,
-                            by(MasterBy::Rise, false)?,
-                            by(MasterBy::Rise, true)?,
+                            by(MasterBy::MetricRisen, false)?,
+                            by(MasterBy::MetricRisen, true)?,
                             genie(&s),
                             genie_on(&s, &rest, LinkWeight::Equal),
                         ])

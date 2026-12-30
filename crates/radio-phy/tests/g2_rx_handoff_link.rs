@@ -1062,7 +1062,7 @@ fn each_rule_for_the_master_goes_by_its_own_measure() {
                 MasterBy::Power,
                 MasterBy::Correlation,
                 MasterBy::Metric,
-                MasterBy::Rise,
+                MasterBy::MetricRisen,
             ];
             for (by, &want) in rules.into_iter().zip(want) {
                 let fx = FixedRxConfig {
@@ -1106,7 +1106,7 @@ fn a_dead_chain_is_never_the_master() {
         MasterBy::Power,
         MasterBy::Correlation,
         MasterBy::Metric,
-        MasterBy::Rise,
+        MasterBy::MetricRisen,
     ] {
         for dead in [0, 1] {
             let mut found = 0;
@@ -1161,7 +1161,7 @@ fn a_rebuilt_history_is_the_new_masters() {
 }
 
 /// A chain that hears no packet but a constant tone, weaker or louder than the other chain's
-/// signal, is not the master by the rise of the level: the tone was there before the packet.
+/// signal, is not the master where the metric asks for a risen level: the tone was there before.
 /// To the metric it is the cleanest signal of all.
 #[test]
 fn a_tone_is_never_the_master_by_the_rise() {
@@ -1190,7 +1190,7 @@ fn a_tone_is_never_the_master_by_the_rise() {
     for deaf in [0, 1] {
         for tone in [4.0, 40.0] {
             assert_eq!(
-                found(MasterBy::Rise, tone, deaf),
+                found(MasterBy::MetricRisen, tone, deaf),
                 16,
                 "tone {tone}, chain {deaf}"
             );
