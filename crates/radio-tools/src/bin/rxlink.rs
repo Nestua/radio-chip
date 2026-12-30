@@ -506,6 +506,11 @@ fn noise(million: usize) -> ExitCode {
         ("2A,B by |C|", MasterBy::Correlation, false),
         ("2A,B by the metric", MasterBy::Metric, false),
         ("2A,B by the metric, rebuilt", MasterBy::Metric, true),
+        (
+            "2A,B by the metric, level risen, rebuilt",
+            MasterBy::MetricRisen,
+            true,
+        ),
     ] {
         let fx = FixedRxConfig {
             master_by,
@@ -516,7 +521,7 @@ fn noise(million: usize) -> ExitCode {
     }
     let n = threads();
     let r = par(|t| {
-        let mut c = [[0usize; 2]; SEARCHES.len() + 3];
+        let mut c = [[0usize; 2]; SEARCHES.len() + 4];
         for b in (t..blocks).step_by(n) {
             let mut rng = Rng::new(mix(0x0173_0000, b as u64));
             let sigma = f64::from(ADC_FULL_SCALE) * 10f64.powf(-30.0 / 20.0) / 2f64.sqrt();
@@ -1028,7 +1033,7 @@ fn pair(frames: usize) -> ExitCode {
 /// What ADR 0013's amendment of 2026-12-22 left unmeasured, on TGn D: the search over two chains
 /// with the stronger as the master, where "stronger" can be the wrong word (the chains' gains
 /// apart, or their noise), on longer frames and another rate, over eight chains and in a
-/// channel that moves. Every row's receivers take the same frames; the SNR is the one
+/// channel that moves; and with a chain that hears no packet, only noise or a tone. Every row's receivers take the same frames; the SNR is the one
 /// before [`Around::noise_db`].
 fn hard(frames: usize) -> ExitCode {
     let a = Around::default();
