@@ -2447,7 +2447,17 @@ Behind the front with its master by the metric 3 bits lose 0.09 points on averag
 - 54 Mb/s, 16 dB, 20 steps on 9 (400 frames): 36.8 to 48.5 %, 66.0 without the chain. 24 Mb/s, 40 on a pilot: 27.5 to 58.0, 56.2 without it.
 
 **The whole report** (`rxlink weights 1000`, 5bf7e97, `reports/rx_link_weights.txt`, 60 points):
-@TABLE5@
+
+| 3 bits behind a perfect front | points | against the entry above, mean | worst |
+|---|---|---|---|
+| 6 Mb/s, four chains | 45 | −0.34 | −1.2 |
+| 6 Mb/s, eight chains | 3 | −0.7 | −0.8 |
+| 24 Mb/s | 6 | +0.02 | −0.2 |
+| 54 Mb/s | 6 | 0.00 | 0.0 |
+| **all** | 60 | **−0.29** | −1.2 |
+
+- **This is four times the −0.07 of the table of what was tried:** that one has only 6 of its 15 points at 6 Mb/s, of 500 frames. Its figures rank the rules, the price of the one taken is this 0.29. Behind the front with its master by the metric it is 0.21, behind the shipped one 0.16. Taken all the same: 18 to 39 points come back where a tone does stand.
+- Weighing with 3 bits still decodes 12.0 points more on average than not weighing (12.3 before), 2 bits 0.32 less than 3.
 
 **For the hardware:** two more lengths of 8 bits held in the pass that makes S, one subcarrier of delay, three comparisons a chain. Not in the area sketch above, and not synthesised.
 
