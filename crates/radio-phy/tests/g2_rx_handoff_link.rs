@@ -1290,11 +1290,12 @@ fn found_under_a_tone(by: MasterBy, deaf: usize, tone: f64, from: usize, spur: f
         let place = adc[1 - deaf].iter().find_map(|&x| alone.push(x));
         let place = place.unwrap().fft_start;
         let mut rng = Rng::new(seed);
-        // Before the packet its chain has the spur alone, 0.6 steps of noise under it.
+        // Before the packet its chain has the spur alone, a tenth of it as noise under it: the
+        // tone's metric is the better one, and its chain the master.
         for (n, v) in adc[1 - deaf].iter_mut().enumerate().take(500) {
             if spur > 0.0 {
                 let (sin, cos) = (std::f64::consts::TAU * 5.0 / 64.0 * n as f64).sin_cos();
-                let mut at = |t: f64| (spur * t + 0.6 * rng.gaussian()).round() as i16;
+                let mut at = |t: f64| (spur * (t + 0.1 * rng.gaussian())).round() as i16;
                 *v = (at(cos), at(sin));
             }
         }
