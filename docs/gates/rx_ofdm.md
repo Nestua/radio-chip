@@ -2320,7 +2320,16 @@ than that; a real link's air is not full. Not shown: samples arriving from a rad
 **Tests, each seen to fail first:** `a_weighted_term_is_cut_before_the_sum` (gains, products, the shift, the order of the cuts, by hand), `a_subcarrier_far_over_the_quieter_groups_holds_a_tone`, two more cases in `the_weights_are_rounded_to_their_leading_bits`, `a_middling_tone_over_a_packet_costs_no_more_than_measured`. The float comparison's tolerance now follows from the widths and holds both ways. **Mutants** at d8d36ce: 18 of 18 fail.
 
 **Frames decoded** (`rxlink weights 1000`, commit d8d36ce, `reports/rx_link_weights.txt`, 60 points):
-@TABLE@
+
+| Behind a perfect front, mean over the points | against the entry above | largest loss, largest gain in one point | against 3 bits here |
+|---|---|---|---|
+| 1 bit | −0.28 points | −2.8, +2.8 | −1.17 |
+| 2 bits | −0.23 | −1.7, +0.9 | −0.26 |
+| **3 bits** | **−0.12** | −0.9, +0.7 | |
+| 24 bits | −0.15 | −1.4, +0.2 | +0.15 |
+| not weighted | 0 to the digit | | −12.30 |
+
+Behind the front with its master by the metric 3 bits lose 0.09 points on average against the entry above, behind the shipped one 0.08.
 
 **A tone on top of a packet's chain** (1500 frames a case, d8d36ce, 6 Mb/s, −1 dB, four chains, the test's two-path channel, outside the reports), in per cent:
 
@@ -2377,7 +2386,7 @@ than that; a real link's air is not full. Not shown: samples arriving from a rad
 - Placed and routed: 0.315 mm² of cells, no routing violation, +0.45 ns of setup slack at the end (+0.09 ns by the estimate before the detailed routing). Hold and the other corners were not read.
 - That is 0.08 mm² a chain, near 5 % of the 1.6 mm² a chain beyond the first costs (`silicon_probe.md`).
 - **Not in it:** the control, a stage of tags in the symbol path. Not taken off: the adders over the chains, which get narrower. The sketch's limit is 9 where the rule's is 10, and its shifts lack the constant 14 to be taken off and the floor at 0, without which its terms are 0: a small subtraction (the second review). The divider's check compares the shifts without it.
-- It has weights of 2 bits. In the report they cost @TWO@ points on average against 3. With 3 bits, multiplied before the shift and the median by counts, a first sketch had 0.557 mm².
+- It has weights of 2 bits. In the report they cost 0.26 points on average against 3. With 3 bits, multiplied before the shift and the median by counts, a first sketch had 0.557 mm².
 - **Time, counted by hand:** D is made while T2's bins come, on the squares |Hs|² needs later. Then three passes over the 52 where there is one now (the groups; S, the tones written back as 0; the gains), 10 clocks for the fourth group, 45 for the weights: about **170 clocks more, 1.06 µs, over four chains**, about 215, 1.3 µs, over eight. ADR 0010 leaves some 9 µs of the SIFS, the radio's own share of them unknown until R1.
 
 **Still open, before any RTL**
