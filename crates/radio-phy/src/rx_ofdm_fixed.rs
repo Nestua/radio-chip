@@ -37,7 +37,7 @@ use crate::viterbi::{decode, decode_windowed, Termination, TRACEBACK_DEPTH};
 
 /// How the integer path weighs the chains of a link (R0-20, `docs/gates/rx_ofdm.md`): from
 /// Dᵢ = Σ|T1ᵢ(k) − T2ᵢ(k)|² and Sᵢ = Σ|T1ᵢ(k) + T2ᵢ(k)|² over the used subcarriers, noise alone
-/// and the channel with its noise.
+/// and the channel with its noise. (D over the 12 other bins where that is more: a tone there.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LinkWeight {
     /// Every chain alike.
@@ -1375,19 +1375,24 @@ pub fn link_from_bins(
         return None;
     }
     let mut hs = Vec::with_capacity(n);
-    // Σ|T1 + sign·T2|² over the used subcarriers.
-    let energy = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE], sign: i64| {
-        let used = (-26i8..=26).filter(|&k| k != 0).map(fft_bin);
-        used.map(|k| {
-            let r = i128::from(a[k].0 + sign * b[k].0);
-            let i = i128::from(a[k].1 + sign * b[k].1);
-            r * r + i * i
-        })
-        .sum::<i128>()
+    // Σ|T1 + sign·T2|² over the used subcarriers, or over the 12 other bins.
+    let energy = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE], sign: i64, used: bool| {
+        (-32i8..32)
+            .filter(|&k| (k != 0 && k.abs() <= 26) == used)
+            .map(fft_bin)
+            .map(|k| {
+                let r = i128::from(a[k].0 + sign * b[k].0);
+                let i = i128::from(a[k].1 + sign * b[k].1);
+                r * r + i * i
+            })
+            .sum::<i128>()
     };
     // D over all of them, S without the tones: a tone beside a subcarrier leaks to the others as
-    // a signal does, but where it stands it differs between T1 and T2 by more than it leaks.
-    let d: Vec<i128> = t1.iter().zip(t2).map(|(a, b)| energy(a, b, -1)).collect();
+    // a signal does, but where it stands it differs between T1 and T2 by more than it leaks. It
+    // may stand beside one of the 12 bins that hold no subcarrier: they count where they hold
+    // more than all 52, which noise alone does not give them.
+    let noise = |(a, b)| energy(a, b, -1, true).max(energy(a, b, -1, false));
+    let d: Vec<i128> = t1.iter().zip(t2).map(noise).collect();
     let (mut t1, mut t2) = (t1.to_vec(), t2.to_vec());
     if fx.link_weight != LinkWeight::Equal && n > 1 {
         for (a, b) in t1.iter_mut().zip(&mut t2) {
@@ -1397,7 +1402,7 @@ pub fn link_from_bins(
             }
         }
     }
-    let s = t1.iter().zip(&t2).map(|(a, b)| energy(a, b, 1));
+    let s = t1.iter().zip(&t2).map(|(a, b)| energy(a, b, 1, true));
     let ds: Vec<(i128, i128)> = d.into_iter().zip(s).collect();
     let weight = weights_of(&ds, fx.link_weight);
     // wᵢ·|Hs_i|² at full width, per chain.

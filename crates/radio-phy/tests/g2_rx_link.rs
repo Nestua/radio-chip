@@ -510,8 +510,9 @@ fn an_almost_dead_chain_leaves_the_others_in() {
 /// A chain that hears no packet but a constant tone of 4, 40 or 400 steps costs the weighted link
 /// no more than a few frames against the three others alone (R0-20). On a subcarrier the tone is
 /// a signal without noise to the two training symbols: weighed as one, it sets the gains. Up to a
-/// quarter of a spacing beside it, it still passes for a signal, on every subcarrier it leaks to.
-/// The same tones on top of the packet cost no more either.
+/// quarter of a spacing beside it, it still passes for a signal, on every subcarrier it leaks to;
+/// so it does beside a bin that holds no subcarrier (DC, the band's edge). At this rate and SNR
+/// the same tones on top of the packet cost no more either.
 #[test]
 fn a_tone_on_one_chain_does_not_drown_the_others() {
     let mut rng = Rng::new(0x20_7000);
@@ -528,7 +529,7 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
         usize::from(got.is_ok_and(|d| d.psdu == body))
     };
     let mut drowned = Vec::new();
-    for (bin, tone, heard) in [9.0, 9.02, 9.05, 9.1, 9.2, 9.5, -20.15]
+    for (bin, tone, heard) in [9.0, 9.02, 9.05, 9.1, 9.2, 9.5, -20.15, 0.05, 27.05, 31.9]
         .into_iter()
         .flat_map(|b| [(b, 4.0), (b, 40.0), (b, 400.0)])
         .flat_map(|(b, t)| [(b, t, 0), (b, t, 1)])
