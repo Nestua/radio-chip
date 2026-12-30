@@ -2303,6 +2303,92 @@ than that; a real link's air is not full. Not shown: samples arriving from a rad
 **Still open, before any RTL**
 - The area: now also a median of 52 (or something cheaper in its place), beside S and D, the quotient and the shift.
 - **The search.** With the tone the two searching chains decode nothing in this report: their master goes by the metric. `MasterBy::MetricRisen` stands the quiet tone, no rule the loud one (`rx_front.md`, same day).
-- **A tone under the limit on top of a packet's chain**, 40 steps, some 10 dB under the packet. At 6 Mb/s it costs nothing, at higher rates much, weighted or not (the review, 200 frames, chain left out 193 and 198): 24 Mb/s, 7 dB 115 against 112 not weighted, 54 Mb/s, 17 dB 1 against 0.
+- **A tone under the limit on top of a packet's chain**, 40 steps, some 10 dB under the packet. At 6 Mb/s 40 steps on subcarrier 9 cost next to nothing (50 and 60, and any of them on a pilot, far more: the entry below), at higher rates much, weighted or not (the review, 200 frames, chain left out 193 and 198): 24 Mb/s, 7 dB 115 against 112 not weighted, 54 Mb/s, 17 dB 1 against 0.
 - One chain alone with a tone on top of its packet keeps the tone. The review saw 300 of 300 frames against 0 with it left out (24 Mb/s, 20 dB, a strong tone on a subcarrier; beside one it does not help): worth its own step, in the stream's one-chain path too.
 - Not measured: two tones, a tone wider than a few subcarriers, tones over more than one transceiver.
+
+## 2026-12-30 · R0-20 · The weights in a form the hardware can take, and a first area: about 0.3 mm² for four chains
+
+**Question.** What weighing the chains costs in silicon, the condition of the two entries above. Four things in the model were dear: a median of 52, a sum of terms of 74 bits, a pass over the weighted sums only to find the link's shift, a division of 60-bit words.
+
+**G0, what changed under `LinkWeight::Heard`** (`rx_ofdm_fixed.rs`; `Equal`, the default, is untouched to the bit, the review's comparison of 12 000 random links):
+- **The tone's limit** (`TONE_LIMIT`). The length of a power is four times its bit length plus the two bits under the leading one, near four times its logarithm. The subcarriers fall into eight groups by their FFT bin over 8. A subcarrier is a tone if the length of its |T1 + T2|² is more than 10 (a ratio of about 6) over the fourth smallest of the groups' largest. Eight words of 8 bits a chain, no sort.
+- **Terms cut before the sum** (`WEIGHT_GUARD`). Each |Hs_i|² and Z_i·Hs_i* is shifted by its weight's leading bit and the link's shift and cut (floor) 2 bits under the result's unit, then multiplied by the weight over its leading bit and cut again, then summed, then rounded as before.
+- **The link's shift from a bound:** the bits of each chain's largest |Hs_i|² and of its weight, the largest over the chains, plus ⌈log₂ N⌉. The largest gain then has 12 to 14 of its 15 bits with chains alike, 11 or 12 with one of eight far over the others (the review).
+- **The weight from short words** (`WEIGHT_OPERAND`): S − D, S and D cut to 2 bits more than the weight is rounded to.
+
+**Tests, each seen to fail first:** `a_weighted_term_is_cut_before_the_sum` (gains, products, the shift, the order of the cuts, by hand), `a_subcarrier_far_over_the_quieter_groups_holds_a_tone`, two more cases in `the_weights_are_rounded_to_their_leading_bits`, `a_middling_tone_over_a_packet_costs_no_more_than_measured`. The float comparison's tolerance now follows from the widths and holds both ways. **Mutants** at d8d36ce: 18 of 18 fail.
+
+**Frames decoded** (`rxlink weights 1000`, commit d8d36ce, `reports/rx_link_weights.txt`, 60 points):
+
+| Behind a perfect front, mean over the points | against the entry above | largest loss, largest gain in one point | against 3 bits here |
+|---|---|---|---|
+| 1 bit | −0.28 points | −2.8, +2.8 | −1.17 |
+| 2 bits | −0.23 | −1.7, +0.9 | −0.26 |
+| **3 bits** | **−0.12** | −0.9, +0.7 | |
+| 24 bits | −0.15 | −1.4, +0.2 | +0.15 |
+| not weighted | 0 to the digit | | −12.30 |
+
+Behind the front with its master by the metric 3 bits lose 0.09 points on average against the entry above, behind the shipped one 0.08.
+
+**A tone on top of a packet's chain** (1500 frames a case, d8d36ce, 6 Mb/s, −1 dB, four chains, the test's two-path channel, outside the reports), in per cent:
+
+| Tone, steps and place | without the chain | weighted | not weighted |
+|---|---|---|---|
+| 30 on a subcarrier | 94.0 | 97.9 | 98.9 |
+| 40 on it | 94.6 | 90.6 | 94.2 |
+| **50 on it** | 94.1 | **79.4** | 61.3 |
+| 60 on it | 94.4 | 83.8 | 13.9 |
+| 80 on it | 95.0 | 99.1 | 1.1 |
+| 60, a tenth of a spacing beside | 94.6 | 81.0 | 20.3 |
+| 70, a fifth beside | 94.9 | 87.1 | 19.7 |
+| 60, half a spacing beside | 94.1 | 97.7 | 99.3 |
+| 200 on it | 95.3 | 99.5 | 0.0 |
+
+- **On a pilot it is far worse**, found by the second review (1000 frames a case, the same set-up):
+
+| Tone, steps and subcarrier | without the chain | weighted | by the rule of the entry above | not weighted |
+|---|---|---|---|---|
+| 30 on pilot −7 | 94.7 | 65.5 | – | 68.1 |
+| 40 on pilot −21 | 95.0 | 41.1 | 35.7 | 22.7 |
+| 40 on pilot −7 | 95.0 | 36.1 | 28.3 | 14.4 |
+| 40 on pilot 7 | 94.6 | 43.4 | 35.9 | 23.1 |
+| **40 on pilot 21** | 94.8 | **34.3** | 28.0 | 13.0 |
+| 60 on pilot 21 | 94.8 | 77.3 | 73.5 | 0.0 |
+| 80 on pilot 7 | 94.4 | 98.4 | 98.2 | 0.0 |
+| 50 on 8, beside a pilot | 92.2 | 69.9 | 63.9 | 32.9 |
+
+- Tones of about 30 to 80 steps, on or near a subcarrier, are too weak to be told from the channel and still do harm against leaving the chain out: up to about 17 points on a data subcarrier, 25 beside a pilot, 60 on one. A limit of 8 for all the subcarriers wins 19 to 27 points back on a pilot at 40 and 50 steps and costs 0.85 without a tone. The rule of the entry above loses up to 20 there; the test then had only 4, 40 and 400 steps.
+- **A wrong turn, found by the review.** The limit was first made from whole bit lengths, of the median and then of the groups. It passed the tests and the report and lost far more to these tones. 18 of them, 50 to 100 steps among them, 1000 frames each, decoded in all; and what the rule costs without a tone (500 frames, 15 points, 3 bits, against the median's rule):
+
+| Limit | 18 middling tones | without a tone |
+|---|---|---|
+| 16 times the median (the entry above) | 16 278 | 0 |
+| groups, whole bits, 3 over | 13 765 | not measured against this rule |
+| groups, quarters, 11 over | 15 889 | −0.09 |
+| **groups, quarters, 10 over** | **16 568** | **−0.17 points** |
+| groups, halves, 5 over | 16 230 | −0.16 |
+| groups, quarters, 9 over | 17 058 | −0.41 |
+| groups, quarters, 8 over | 17 396 | −0.85 |
+| the chain left out | 16 890 | |
+
+- The other steps, tried one by one (500 frames a point, 3 bits behind a perfect front, means over the points): a guard of 2 bits 0.00 points, of 0 bits −0.03 (single points to −0.4); the shift from the bound −0.06, single points by 0.6 both ways; operands of 5 bits against 8, +0.02, single points by up to 1.
+
+**Area, a sketch** (not in the repo and not a gate: the weights' divider alone was simulated, against exact arithmetic, 800 000 weights; IHP SG13G2, typical corner, 6.25 ns; on the build server `probe_run.sh start rxw4 T_rxw4 src-rxw4 SYNTH_HIERARCHICAL=1`, `synth_stat.txt` and `6_report.log` of `asic-rxw4`). It is what weighing adds over four chains:
+
+| Part, four chains | After synthesis |
+|---|---|
+| T1 − T2 and its way into the present squarers, D, S, the groups, the limit | 0.169 mm² |
+| the weights and shifts, one chain after another | 0.032 mm² |
+| a shift and an add for each chain's gain and the two parts of its product | 0.094 mm² |
+| **all** | **0.295 mm²** |
+
+- Placed and routed: 0.315 mm² of cells, no routing violation, +0.45 ns of setup slack at the end (+0.09 ns by the estimate before the detailed routing). Hold and the other corners were not read.
+- That is 0.08 mm² a chain, near 5 % of the 1.6 mm² a chain beyond the first costs (`silicon_probe.md`).
+- **Not in it:** the control, a stage of tags in the symbol path. Not taken off: the adders over the chains, which get narrower. The sketch's limit is 9 where the rule's is 10, and its shifts lack the constant 14 to be taken off and the floor at 0, without which its terms are 0: a small subtraction (the second review). The divider's check compares the shifts without it.
+- It has weights of 2 bits. In the report they cost 0.26 points on average against 3. With 3 bits, multiplied before the shift and the median by counts, a first sketch had 0.557 mm².
+- **Time, counted by hand:** D is made while T2's bins come, on the squares |Hs|² needs later. Then three passes over the 52 where there is one now (the groups; S, the tones written back as 0; the gains), 10 clocks for the fourth group, 45 for the weights: about **170 clocks more, 1.06 µs, over four chains**, about 215, 1.3 µs, over eight. ADR 0010 leaves some 9 µs of the SIFS, the radio's own share of them unknown until R1.
+
+**Still open, before any RTL**
+- The founder's yes (Q44).
+- The middling tones above, on the pilots first: a stricter limit for the four pilots alone is the first thing to try. And what the entry above lists but for the area.
