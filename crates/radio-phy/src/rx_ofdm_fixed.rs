@@ -57,6 +57,11 @@ pub enum LinkWeight {
 /// longer shift.
 pub const WEIGHT_BITS: u32 = 40;
 
+/// The bits a weighted chain's term of u and g keeps under their unit: each term is cut to them
+/// (floor) before the sum over the chains, so that the hardware's adders need the result's
+/// width and not the products'.
+pub const WEIGHT_GUARD: u32 = 2;
+
 /// A subcarrier of a chain whose |T1 + T2|² is more than `TONE_SHIFT` bits longer than the median
 /// of the chain's 52 is taken for a tone, not a channel: the limit lies 8 to 32 times over the
 /// median. Only bit lengths are compared, so the hardware needs the count of each length and no
@@ -1339,7 +1344,8 @@ pub struct FixedLink {
     pub transceiver: Vec<usize>,
     /// The weight wᵢ of each chain's Z·Hs* and |Hs|², all 1 for [`LinkWeight::Equal`].
     pub weight: Vec<i64>,
-    /// The per-link right shift of u and g: the largest Σᵢ wᵢ·|Hs_i|² fits U − 1 bits.
+    /// The per-link right shift of u and g: the largest Σᵢ wᵢ·|Hs_i|² fits U − 1 bits, of a
+    /// weighted link the bound on it that needs no sum.
     pub shift: u32,
     /// g(k) = Σᵢ wᵢ·|Hs_i(k)|² after the shift, U − 1 bits.
     pub gain: [i64; FFT_SIZE],
@@ -1405,14 +1411,14 @@ pub fn link_from_bins(
     let s = t1.iter().zip(&t2).map(|(a, b)| energy(a, b, 1, true));
     let ds: Vec<(i128, i128)> = d.into_iter().zip(s).collect();
     let weight = weights_of(&ds, fx.link_weight);
-    // wᵢ·|Hs_i|² at full width, per chain.
+    // |Hs_i|² at full width, per chain.
     let mut fulls = Vec::with_capacity(n);
-    for ((a, b), &w) in t1.iter().zip(&t2).zip(&weight) {
+    for (a, b) in t1.iter().zip(&t2) {
         let ch = channel_from_bins(a, b, fx)?;
         let mut full = [0i128; FFT_SIZE];
         for (f, h) in full.iter_mut().zip(&ch.hs) {
             let (r, i) = (i128::from(h.0), i128::from(h.1));
-            *f = i128::from(w) * (r * r + i * i);
+            *f = r * r + i * i;
         }
         hs.push(ch.hs);
         fulls.push(full);
@@ -1421,13 +1427,39 @@ pub fn link_from_bins(
         let mut chains = chains;
         chains.try_fold(0i128, |a, f| a.checked_add(f[b]))
     }
+    let top = |f: &[i128; FFT_SIZE]| f.iter().copied().max().unwrap_or(0);
+    // One shift for the link: the largest summed gain just fits U − 1 bits. Of a weighted link
+    // it is a bound on it, from the bits of each chain's largest |Hs|² and of its weight and
+    // from the number of chains: no pass over the weighted sums is needed before the shift.
+    let shift = if fx.link_weight == LinkWeight::Equal {
+        let mut largest = 0;
+        for b in 0..FFT_SIZE {
+            largest = sum(fulls.iter(), b)?.max(largest);
+        }
+        bit_len(largest)
+    } else {
+        let bits = |(f, &w): (_, &i64)| {
+            if w == 0 {
+                0
+            } else {
+                bit_len(top(f)) + bit_len(w.into())
+            }
+        };
+        let most = fulls.iter().zip(&weight).map(bits).max().unwrap_or(0);
+        most + n.next_power_of_two().trailing_zeros()
+    }
+    .saturating_sub(fx.prod_bits - 1);
+    if fx.link_weight != LinkWeight::Equal {
+        for (full, &w) in fulls.iter_mut().zip(&weight) {
+            for f in full.iter_mut() {
+                *f = weigh(w, *f, shift);
+            }
+        }
+    }
     let mut full = [0i128; FFT_SIZE];
     for (b, f) in full.iter_mut().enumerate() {
         *f = sum(fulls.iter(), b)?;
     }
-    // One shift for the link: the largest summed gain just fits U − 1 bits.
-    let largest = full.iter().copied().max().unwrap_or(0);
-    let shift = bit_len(largest).saturating_sub(fx.prod_bits - 1);
     let mut gain = [0i64; FFT_SIZE];
     for (g, f) in gain.iter_mut().zip(&full) {
         *g = sat(rsh_even(*f, shift), fx.prod_bits);
@@ -1571,7 +1603,15 @@ fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConst
     finish_constants(no, ni, spread, fx)
 }
 
-/// u_t(c) = Σ_{i∈t} wᵢ·Z_i·Hs_i* at full width, then the link's shift and U bits (R0-17).
+/// A weighted chain's term of a sum that is then shifted right by `shift`, its bits under
+/// [`WEIGHT_GUARD`] of the result cut off (floor).
+fn weigh(w: i64, v: i128, shift: u32) -> i128 {
+    let c = shift.saturating_sub(WEIGHT_GUARD);
+    ((i128::from(w) * v) >> c) << c
+}
+
+/// u_t(c) = Σ_{i∈t} wᵢ·Z_i·Hs_i* at full width, then the link's shift and U bits (R0-17); of a
+/// weighted link each term cut first ([`WEIGHT_GUARD`]).
 fn link_product(
     zs: &[[IQ; FFT_SIZE]],
     link: &FixedLink,
@@ -1581,6 +1621,13 @@ fn link_product(
 ) -> IQ {
     let b = fft_bin(c);
     let (mut re, mut im) = (0i128, 0i128);
+    let term = |w: i64, v: i128| {
+        if fx.link_weight == LinkWeight::Equal {
+            i128::from(w) * v
+        } else {
+            weigh(w, v, link.shift)
+        }
+    };
     for (((z, hs), &w), _) in zs
         .iter()
         .zip(&link.hs)
@@ -1590,8 +1637,8 @@ fn link_product(
     {
         let (zr, zi) = (i128::from(z[b].0), i128::from(z[b].1));
         let (hr, hi) = (i128::from(hs[b].0), i128::from(hs[b].1));
-        re += i128::from(w) * (zr * hr + zi * hi);
-        im += i128::from(w) * (zi * hr - zr * hi);
+        re += term(w, zr * hr + zi * hi);
+        im += term(w, zi * hr - zr * hi);
     }
     (
         sat(rsh_even(re, link.shift), fx.prod_bits),
@@ -1891,6 +1938,46 @@ mod tests {
         // A link of one chain is `channel_from_bins`'s, tone or not.
         let one = link_from_bins(&[t], &[t], &[0], &fx).unwrap();
         assert_eq!(one.hs[0], equal.hs[0]);
+    }
+
+    /// Two weighted chains worked by hand: one subcarrier's gain and product, the shift from
+    /// the chains' own largest gains.
+    #[test]
+    fn a_weighted_term_is_cut_before_the_sum() {
+        // Chain 0's bins alternate between 300 and 302 in T2 against 300 in T1, chain 1's
+        // between 100 and 104 against 100. Of the 52 subcarriers 26 have the odd value.
+        let (mut t1, mut t2) = ([[(0i64, 0i64); FFT_SIZE]; 2], [[(0i64, 0i64); FFT_SIZE]; 2]);
+        for (n, k) in (-26i8..=26).filter(|&k| k != 0).enumerate() {
+            let odd = (n % 2) as i64;
+            t1[0][fft_bin(k)] = (300, 0);
+            t2[0][fft_bin(k)] = (300 + 2 * odd, 0);
+            t1[1][fft_bin(k)] = (0, 100);
+            t2[1][fft_bin(k)] = (0, 100 + 4 * odd);
+        }
+        let mut fx = FixedOfdmConfig::default();
+        fx.link_weight = LinkWeight::Heard(3);
+        let link = link_from_bins(&t1, &t2, &[0, 0], &fx).unwrap();
+        // D = 26·4 = 104 and 26·16 = 416, S far over them: the weights are 1/104 and 1/416 to
+        // 3 bits, 5·2^-9 and 5·2^-11: a quarter.
+        let top = 5i64 << (WEIGHT_BITS - 3);
+        assert_eq!(link.weight, [top, top / 4]);
+        // The largest gains 602² = 362 404 (19 bits) and 204² = 41 616 (16), the weights of 40
+        // and 38 bits: a term under 2^59, two of them under 2^60, a gain of 15 bits.
+        assert_eq!(link.shift, 60 - 15);
+        // With 2 bits under the unit each term is floor(5·|Hs|²·2^(37 − 43)) and
+        // floor(5·|Hs|²·2^(35 − 43)): 5·362404/64 = 28312.8, 5·41616/256 = 812.8 at an odd
+        // subcarrier; 5·360000/64 = 28125, 5·40000/256 = 781.25 at an even one.
+        assert_eq!(WEIGHT_GUARD, 2);
+        assert_eq!(link.gain[fft_bin(-25)], 7281); // (28312 + 812)/4 = 7281.0
+        assert_eq!(link.gain[fft_bin(-26)], 7226); // (28125 + 781)/4 = 7226.5, half to even
+                                                   // A product at an odd subcarrier, −3 along chain 0's Hs and −48 along chain 1's:
+                                                   // −602·3·5/64 = −141.09 to −142, −204·48·5/256 = −191.25 to −192: −334/4 = −83.5 to
+                                                   // −84. Cut after the sum it were −333/4, towards 0 or not at all −332/4: −83.
+        let mut z = [[(0i64, 0i64); FFT_SIZE]; 2];
+        let b = fft_bin(-25);
+        z[0][b] = (-3 * link.hs[0][b].0.signum(), 0);
+        z[1][b] = (0, -48 * link.hs[1][b].1.signum());
+        assert_eq!(link_product(&z, &link, 0, -25, &fx), (-84, 0));
     }
 
     /// (S − D)/(S·D) by hand: 2/3 of (1, 3), 1/3 of (2, 6), 1/4 of (3, 12), 7/80 of (10, 80),
