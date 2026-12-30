@@ -2284,11 +2284,11 @@ than that; a real link's air is not full. Not shown: samples arriving from a rad
 - A link of one chain, and `LinkWeight::Equal`, the default, are as before.
 
 **Test, failing first** (`a_tone_on_one_chain_does_not_drown_the_others`, `g2_rx_link.rs`): four chains, 6 Mb/s, −1 dB, 40 frames a case, tones of 4, 40 and 400 steps at ten places, on a subcarrier, beside one, between two, beside DC and beyond the band's edge. At most 4 frames fewer than on the three other chains.
-- Without the change 0 of 40 against 36, 4 steps on a subcarrier. With the subcarriers left out of D too, as first built, about half of the cases beside a subcarrier failed, down to 0 of 40: the first review's finding, the test had no such tone then. Without the 12 other bins 6 of the 9 cases beside them failed, 0 to 2 of 40.
+- Without the change 0 of 40 against 36, 4 steps on a subcarrier. With the subcarriers left out of D too, as first built, over half of the cases beside a subcarrier failed, down to 0 of 40: the first review's finding, the test had no such tone then. Without the 12 other bins 6 of the 9 cases beside them failed, 0 to 2 of 40.
 - Now, with the tone alone on the chain, all 30 are within one frame of the three others. With the tone on top of the packet all 30 pass, at this rate and SNR.
 - By hand, `a_subcarrier_over_sixteen_medians_holds_a_tone`: the limit, the median, the used subcarriers, the sum of both symbols, one chain, `Equal`. **Mutants:** 16 of 16 fail (one lived at first and sharpened the test).
 
-**Frames decoded** (`rxlink weights 1000`, commit @C@ of the branch, the PR "[R0-20] A chain that hears only a tone", `reports/rx_link_weights.txt`), perfect front, four chains, 6 Mb/s, chain 1 with the tone only, at −1 / 0 / +2 dB:
+**Frames decoded** (`rxlink weights 1000`, commit 55add59 of the branch, the PR "[R0-20] A chain that hears only a tone", `reports/rx_link_weights.txt`), perfect front, four chains, 6 Mb/s, chain 1 with the tone only, at −1 / 0 / +2 dB:
 
 | | not weighted | 3 bits, before | 3 bits | without the chain |
 |---|---|---|---|---|
@@ -2296,7 +2296,7 @@ than that; a real link's air is not full. Not shown: samples arriving from a rad
 | 400 steps | 0.160 / 0.273 / 0.471 | not measured | **0.372 / 0.620 / 0.892** | 0.355 / 0.606 / 0.884 |
 
 - Against a loud tone the weights are now a gain: not weighted such a chain costs half the frames. Behind the shipped front, chain 0 its searcher, 0.444 → 0.811 at +2 dB.
-- **What it costs:** in the 54 points without a tone at most 0.4 points (54 Mb/s, 16 dB), elsewhere at most 0.2. The report now holds this run, so figures of the entry above can differ from it by that much.
+- **What it costs:** in the 54 points without a tone at most 0.4 points (54 Mb/s, 16 dB), elsewhere at most 0.2. The 12 other bins in D change none of the 60 points. The report now holds this run, so figures of the entry above can differ from it by that much.
 - Why it costs anything: a fading channel's strongest subcarriers are taken for a tone now and then. The review simulated it (outside the reports, 50 000 channels or more a row): in TGn D without noise 1 chain in 250 loses some, five on average and 40 % of its power; with a strong line of sight none.
 - A limit of 8 cost up to 2 points in a trial of 200 frames, 32 left more of the tone.
 
