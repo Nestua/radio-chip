@@ -279,7 +279,7 @@ pub struct FixedRxConfig {
     pub master_rebuild: bool,
     /// Samples in a row that a chain's own metric, detector A's |C|²/(P₁·P₂), is at 1/2 or
     /// above before the chain leaves the search's sum and the choice of the master: a constant
-    /// tone. It is back at the first sample under 1/2. A preamble's short symbols hold the
+    /// tone, if a quarter or more of the chains' power ([`STEADY_SHARE`]). It is back at the first sample under 1/2. A preamble's short symbols hold the
     /// metric for at most 160 samples; the DC blocker's tail after a strong frame can hold it
     /// for longer, with no frame lost to it (`docs/gates/rx_front.md`, 2026-12-30). With every
     /// chain of the front steady none leaves. When the master leaves, the search in progress
@@ -963,6 +963,11 @@ impl DetSums {
                 >= i128::from(fx.theta_num) * i128::from(self.p1) * i128::from(self.p2)
     }
 }
+
+/// A chain with a steady tone leaves the search ([`FixedRxConfig::steady_out`]) if its power P₁
+/// is once at least one in so many of all the chains': under 0.35 of the sum a tone does not fire two
+/// chains' θ by itself (0.35² = 126/2^10; for four chains' 50/2^10 it is 0.22, not covered).
+const STEADY_SHARE: i64 = 4;
 
 /// Samples the energy rise spans: its recent window, the gap, its reference window.
 const RISE_SPAN: usize = RISE_SHORT + RISE_GAP + RISE_LONG;
@@ -1806,13 +1811,18 @@ impl RxFrontFixed {
             return 0;
         }
         let mut gone = 0u32;
+        // Up to eight chains' sums, each under 2^31.
+        let all: i64 = self.own.iter().map(|o| o.p1).sum();
         for (i, (run, own)) in self.steady.iter_mut().zip(&self.own).enumerate() {
             *run = if own.steady() {
                 (*run + 1).min(most)
             } else {
                 0
             };
-            gone |= u32::from(*run == most) << i;
+            // Only a chain loud beside the others: a quiet tone hides nothing in the sum. Once
+            // out it stays, though a packet on the others makes its share small.
+            let loud = STEADY_SHARE * own.p1 >= all || self.gone >> i & 1 == 1;
+            gone |= u32::from(*run == most && loud) << i;
         }
         if gone.count_ones() as usize == self.own.len() {
             gone = 0;

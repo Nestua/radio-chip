@@ -1240,9 +1240,10 @@ fn first(cfg: &RxConfig, fx: FixedRxConfig, adc: &[Vec<(i16, i16)>]) -> Option<u
         .map(|a| a.fft_start)
 }
 
-/// A chain that hears no packet but a constant tone, quiet, near the packet's level or twice it,
-/// does not hide the packet once it leaves the search: the frame is found at its place, by the
-/// metric as by the metric among the risen. With no chain leaving the loud ones hide it.
+/// A chain that hears no packet but a constant tone near the packet's level or twice it does not
+/// hide the packet once it leaves the search: the frame is found at its place, by the metric as
+/// by the metric among the risen; with no chain leaving these tones hide it. A quiet tone's chain
+/// stays, and the metric among the risen finds the frame.
 #[test]
 fn a_chain_with_a_steady_tone_leaves_the_search() {
     let cfg = RxConfig::new(FS);
@@ -1261,10 +1262,16 @@ fn a_chain_with_a_steady_tone_leaves_the_search() {
     };
     let mut hidden = 0;
     for deaf in [0, 1] {
-        for tone in [4.0, 40.0, 400.0, 1100.0] {
+        for tone in [4.0, 40.0, 200.0, 400.0, 1100.0] {
             for by in [MasterBy::Metric, MasterBy::MetricRisen] {
+                // A quiet tone's chain stays, and the metric alone takes it.
+                if tone < 100.0 && by == MasterBy::Metric {
+                    continue;
+                }
                 let got = found(by, 256, tone, deaf);
-                assert_eq!(got, 16, "{by:?}, tone {tone}, chain {deaf}");
+                // Without the rule the quiet ones hide a frame now and then too.
+                let least = if tone < 100.0 { 15 } else { 16 };
+                assert!(got >= least, "{by:?}, tone {tone}, chain {deaf}: {got}");
             }
             hidden += 16 - found(MasterBy::MetricRisen, 0, tone, deaf);
         }
@@ -1378,6 +1385,48 @@ fn a_packet_is_no_steady_tone() {
         let mut rng = Rng::new(seed);
         let adc = with_tone(adc, 0, 400.0, 0..end, &mut rng);
         both(&with_tone(adc, 1, 300.0, 0..end, &mut rng));
+    }
+}
+
+/// A chain whose tone is quiet beside the other's noise stays: the front is the same to the bit
+/// as without the rule. One at the same level as the noise leaves, and stays out while a packet
+/// on the other chain makes its share small.
+#[test]
+fn a_quiet_tones_chain_stays_in_the_search() {
+    const SAMPLES: usize = 6000;
+    let cfg = RxConfig::new(FS);
+    // Noise of 100 steps rms, from sample 3000 on ten times as loud.
+    let of = |tone: f64| {
+        let mut rng = Rng::new(0xb300);
+        let mut adc = vec![vec![(0i16, 0i16); SAMPLES]; 2];
+        for (n, v) in adc[0].iter_mut().enumerate() {
+            let s = if n < 3000 { 70.7 } else { 707.0 };
+            let mut at = || (s * rng.gaussian()).round().clamp(-2048.0, 2047.0) as i16;
+            *v = (at(), at());
+        }
+        let adc = with_tone(adc, 1, tone, 0..SAMPLES, &mut rng);
+        // With no θ and no rise for a chain left alone: an event every few samples while the
+        // tone's chain is out.
+        let fx = FixedRxConfig {
+            theta_num_out: 0,
+            rho_num_out: 0,
+            ..steady(MasterBy::MetricRisen, 256)
+        };
+        let mut front = RxFrontFixed::new(cfg.clone(), fx);
+        front.set_search_b(false);
+        let events: Vec<usize> = (0..SAMPLES)
+            .filter(|&n| front.push_link_traced(adc[0][n], &[adc[1][n]]).1.event)
+            .collect();
+        let count = |r: std::ops::Range<usize>| events.iter().filter(|n| r.contains(n)).count();
+        [count(1000..3000), count(3500..SAMPLES)]
+    };
+    // A tone's share of the power: 0.06, 0.14, 0.31 and 0.5 before the noise rises (over the 48
+    // samples of the sums it moves by a fifth).
+    assert_eq!(of(25.0), [0, 0]);
+    assert_eq!(of(40.0), [0, 0]);
+    for tone in [67.0, 100.0] {
+        let got = of(tone);
+        assert!(got[0] >= 200 && got[1] >= 250, "{tone}: {got:?}");
     }
 }
 
