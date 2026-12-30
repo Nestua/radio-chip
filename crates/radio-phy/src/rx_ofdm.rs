@@ -295,6 +295,38 @@ pub fn estimate_channel(ltf: &[Sample]) -> Option<ChannelEstimate> {
     Some(h)
 }
 
+/// The noise of one chain's bins from its two long training symbols (128 samples from the FFT
+/// window's start): both carry the same H·L (IEEE 802.11-2020 §17.3.3), so their difference is
+/// noise alone, twice one symbol's: σ² = Σ|T1(k) − T2(k)|² / (2·52) over the used subcarriers.
+/// A carrier offset left between the two symbols counts as noise in proportion to the chain's
+/// signal. `None` if the field is shorter.
+pub fn noise_variance(ltf: &[Sample]) -> Option<f64> {
+    let t1 = fft64(ltf.get(..FFT_SIZE)?)?;
+    let t2 = fft64(ltf.get(FFT_SIZE..2 * FFT_SIZE)?)?;
+    let used = (-26i8..=26).filter(|&k| k != 0).map(fft_bin);
+    let sum: f64 = used
+        .map(|b| abs2((t1[b].0 - t2[b].0, t1[b].1 - t2[b].1)))
+        .sum();
+    Some(sum / 104.0)
+}
+
+/// The weights of a link's chains for [`equalise_weighted`], 1/σᵢ² of [`noise_variance`] over
+/// the largest of them: in (0, 1]. A chain without noise (a dead one gives zeros) has the
+/// weight 1. `None` for a short field.
+pub fn noise_weights(ltfs: &[&[Sample]]) -> Option<Vec<f64>> {
+    let var = ltfs
+        .iter()
+        .map(|l| noise_variance(l))
+        .collect::<Option<Vec<_>>>()?;
+    let least = var
+        .iter()
+        .copied()
+        .filter(|&v| v > 0.0)
+        .fold(f64::INFINITY, f64::min);
+    let weight = |&v: &f64| if v > 0.0 { least / v } else { 1.0 };
+    Some(var.iter().map(weight).collect())
+}
+
 /// Soft metrics of one axis value `v` (grid units) for `n` bits, appended to `out`.
 ///
 /// Gray levels of §17.3.5.8: the first bit is the sign, each further bit folds the axis about
@@ -488,7 +520,37 @@ pub fn equalise_transceivers(
     cfg: &RxOfdmConfig,
     tracking: &mut Tracking,
 ) -> Option<(Equalised, Vec<f64>)> {
-    if windows.is_empty() || windows.len() != channels.len() || transceiver.len() != windows.len() {
+    let equal = vec![1.0; windows.len()];
+    equalise_weighted(
+        windows,
+        channels,
+        &equal,
+        transceiver,
+        polarity_index,
+        modulation,
+        cfg,
+        tracking,
+    )
+}
+
+/// [`equalise_transceivers`] with a weight wᵢ per chain (R0-20): wᵢ·Zᵢ·Hᵢ* and wᵢ·|Hᵢ|² in
+/// place of Zᵢ·Hᵢ* and |Hᵢ|² in every sum. Maximal-ratio combining takes a chain by H*/σ²
+/// (Goldsmith, Wireless Communications, §7.2.4), so wᵢ is 1/σᵢ² up to a common factor
+/// ([`noise_weights`]); all equal, it is [`equalise_transceivers`]. `None` also for another
+/// number of weights.
+#[allow(clippy::too_many_arguments)]
+pub fn equalise_weighted(
+    windows: &[&[Sample]],
+    channels: &[ChannelEstimate],
+    weight: &[f64],
+    transceiver: &[usize],
+    polarity_index: usize,
+    modulation: Modulation,
+    cfg: &RxOfdmConfig,
+    tracking: &mut Tracking,
+) -> Option<(Equalised, Vec<f64>)> {
+    if windows.is_empty() || [channels.len(), weight.len(), transceiver.len()] != [windows.len(); 3]
+    {
         return None;
     }
     let n_tx = transceiver.iter().max().map_or(0, |&m| m + 1);
@@ -504,16 +566,21 @@ pub fn equalise_transceivers(
     let u = |t: usize, b: usize| {
         zs.iter()
             .zip(channels)
+            .zip(weight)
             .zip(transceiver)
             .filter(|(_, &x)| x == t)
-            .map(|((z, h), _)| cmul(z[b], conj(h[b])))
+            .map(|(((z, h), &w), _)| {
+                let v = cmul(z[b], conj(h[b]));
+                (w * v.0, w * v.1)
+            })
             .reduce(add)
             .unwrap_or((0.0, 0.0))
     };
     let g = |b: usize| {
         channels
             .iter()
-            .map(|h| abs2(h[b]))
+            .zip(weight)
+            .map(|(h, &w)| w * abs2(h[b]))
             .reduce(|a, v| a + v)
             .unwrap_or(0.0)
     };
@@ -541,9 +608,10 @@ pub fn equalise_transceivers(
                     PILOT_SUBCARRIERS.map(|c| {
                         channels
                             .iter()
+                            .zip(weight)
                             .zip(transceiver)
                             .filter(|(_, &x)| x == t)
-                            .map(|(h, _)| abs2(h[fft_bin(c)]))
+                            .map(|((h, &w), _)| w * abs2(h[fft_bin(c)]))
                             .reduce(|a, v| a + v)
                             .unwrap_or(0.0)
                     })

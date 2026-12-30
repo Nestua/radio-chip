@@ -12,7 +12,10 @@
 use radio_phy::channel::{ifft, Rng, Sample};
 use radio_phy::modulation::Modulation;
 use radio_phy::ofdm::{data_subcarriers, fft_bin, PILOT_SUBCARRIERS};
-use radio_phy::rx_ofdm::{equalise, equalise_chains, ChannelEstimate, RxOfdmConfig, Tracking};
+use radio_phy::rx_ofdm::{
+    equalise, equalise_chains, equalise_weighted, noise_variance, noise_weights, ChannelEstimate,
+    RxOfdmConfig, Tracking,
+};
 
 /// A complex Gaussian sample of variance `var` (var/2 per axis).
 fn cn(rng: &mut Rng, var: f64) -> Sample {
@@ -408,4 +411,116 @@ fn mismatched_chains_are_refused() {
         equalise_chains(&[&w[..63]], &[h], 0, q, &cfg, &mut t).is_none(),
         "short window"
     );
+}
+
+/// The error variance of 1500 equalised QPSK symbols over chains with a flat channel of
+/// magnitude `gain[i]` and random phase, and noise `n0[i]` a bin, in units of the point's
+/// energy: the inverse of the combined SNR. With `weighted`, each chain has the weight
+/// `noise_weights` gives it from two training symbols of its own.
+fn combined_error(gain: &[f64], n0: &[f64], weighted: bool) -> f64 {
+    let cfg = no_tracking();
+    let mut rng = Rng::new(0x20_0000);
+    let k_mod = std::f64::consts::FRAC_1_SQRT_2;
+    let (mut e2, mut k) = (0.0, 0usize);
+    for sym in 0..1500 {
+        let x: [Sample; 48] = std::array::from_fn(|_| {
+            let mut s = || if rng.uniform() < 0.5 { -1.0 } else { 1.0 };
+            (s(), s())
+        });
+        let air = x.map(|v| (v.0 * k_mod, v.1 * k_mod));
+        let hs: Vec<ChannelEstimate> = gain
+            .iter()
+            .map(|g| {
+                let mut h = [(0.0, 0.0); 64];
+                for c in (-26i8..=26).filter(|&c| c != 0) {
+                    let a = 2.0 * std::f64::consts::PI * rng.uniform();
+                    h[fft_bin(c)] = (g * a.cos(), g * a.sin());
+                }
+                h
+            })
+            .collect();
+        let ltfs: Vec<Vec<Sample>> = hs
+            .iter()
+            .zip(n0)
+            .map(|(h, &n0)| training(h, n0, &mut rng))
+            .collect();
+        let weight = if weighted {
+            noise_weights(&ltfs.iter().map(Vec::as_slice).collect::<Vec<_>>()).unwrap()
+        } else {
+            vec![1.0; gain.len()]
+        };
+        let ws: Vec<Vec<Sample>> = hs
+            .iter()
+            .zip(n0)
+            .map(|(h, &n0)| received(&air, h, n0, &mut rng))
+            .collect();
+        let wr: Vec<&[Sample]> = ws.iter().map(Vec::as_slice).collect();
+        let mut t = Tracking::from_clock_offset(0.0);
+        let one = vec![0; gain.len()];
+        let (eq, _) =
+            equalise_weighted(&wr, &hs, &weight, &one, sym, Modulation::Qpsk, &cfg, &mut t)
+                .unwrap();
+        for (p, xv) in eq.points.iter().zip(&x) {
+            e2 += ((p.0 - xv.0).powi(2) + (p.1 - xv.1).powi(2)) / 2.0;
+            k += 1;
+        }
+    }
+    e2 / k as f64
+}
+
+/// Two long training symbols through `h`, noise `n0` a bin.
+fn training(h: &ChannelEstimate, n0: f64, rng: &mut Rng) -> Vec<Sample> {
+    let l = radio_phy::ppdu::long_training_sequence();
+    let mut out = Vec::new();
+    for _ in 0..2 {
+        let mut z = [(0.0, 0.0); 64];
+        for (c, &l) in (-26i8..=26).zip(l.iter()).filter(|(c, _)| *c != 0) {
+            let b = fft_bin(c);
+            let v = cmul(h[b], (f64::from(l), 0.0));
+            let n = cn(rng, n0);
+            z[b] = (v.0 + n.0, v.1 + n.1);
+        }
+        out.extend(window_of(&z));
+    }
+    out
+}
+
+/// Goldsmith §7.2.4: maximal-ratio combining's SNR is the sum of the chains' own, γᵢ = gᵢ²/n0ᵢ,
+/// whatever the noises are; that takes each chain by its noise, not its channel alone.
+#[test]
+fn unequal_noise_gives_the_sum_of_the_snrs() {
+    for (gain, n0) in [
+        ([1.0, 1.0, 1.0, 1.0], [0.1, 0.1, 0.1, 0.1]),
+        ([1.0, 1.0, 1.0, 1.0], [0.1, 0.4, 0.1, 0.1]),
+        ([1.0, 1.0, 1.0, 1.0], [0.8, 0.1, 0.2, 0.1]),
+        // A gain behind the noise: the chain is as good as the others.
+        ([0.25, 1.0, 1.0, 1.0], [0.1 / 16.0, 0.1, 0.1, 0.1]),
+    ] {
+        let snr: f64 = gain.iter().zip(&n0).map(|(g, n)| g * g / n).sum();
+        let loss = |weighted| 10.0 * (combined_error(&gain, &n0, weighted) * snr).log10();
+        let (with, without) = (loss(true), loss(false));
+        println!("gains {gain:?}, noise {n0:?}: {with:.3} dB off the sum, unweighted {without:.3}");
+        // The weights are estimates of 52 values each: 14 % of spread, under 0.1 dB.
+        assert!((-0.05..0.12).contains(&with), "{gain:?} {n0:?}: {with} dB");
+    }
+}
+
+/// E|T1 − T2|²/2 over the used subcarriers is the noise of one bin (two independent
+/// observations of the same value), whatever the channel.
+#[test]
+fn the_training_symbols_give_the_noise() {
+    let mut rng = Rng::new(0x20_1000);
+    for n0 in [0.01, 0.3] {
+        let mut sum = 0.0;
+        for _ in 0..2000 {
+            let mut h = [(0.0, 0.0); 64];
+            for c in (-26i8..=26).filter(|&c| c != 0) {
+                h[fft_bin(c)] = cn(&mut rng, 1.0);
+            }
+            sum += noise_variance(&training(&h, n0, &mut rng)).unwrap();
+        }
+        let got = sum / 2000.0 / n0;
+        // 2000 × 52 exponential values: 0.31 % of standard deviation.
+        assert!((got - 1.0).abs() < 0.013, "n0 {n0}: {got}");
+    }
 }
