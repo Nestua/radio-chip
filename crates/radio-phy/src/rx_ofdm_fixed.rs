@@ -1798,3 +1798,36 @@ pub fn decode_ppdu_link(
     .map_err(RxOfdmError::Viterbi)?;
     descramble(&bits, signal, log)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// (S − D)/(S·D) by hand: 2/3 of (1, 3), 1/3 of (2, 6), 1/4 of (3, 12), 7/80 of (10, 80),
+    /// 0 where S ≤ D. Over 2/3 they are 1, 1/2, 3/8, 21/160.
+    #[test]
+    fn the_weights_are_rounded_to_their_leading_bits() {
+        let ds = [(1, 3), (2, 6), (3, 12), (10, 80), (4, 3), (5, 5), (0, 0)];
+        let full = weights_of(&ds, LinkWeight::Heard(24));
+        for (w, want) in full
+            .iter()
+            .zip([1.0, 0.5, 0.375, 21.0 / 160.0, 0.0, 0.0, 0.0])
+        {
+            let got = *w as f64 / full[0] as f64;
+            assert!((got - want).abs() < 1e-6, "{got} for {want}");
+        }
+        // To 3 bits, each by itself: 0.1010..b to 0.101b, 0.01010..b to 0.0101b, 0.01b,
+        // 0.0001011..b (0.0875) up to 0.000110b (0.09375); in eighths of the top: 5, 2.5, 2, 0.75.
+        let unit = 1i64 << (WEIGHT_BITS - 5);
+        let want = [20, 10, 8, 3, 0, 0, 0].map(|v| v * unit);
+        assert_eq!(weights_of(&ds, LinkWeight::Heard(3)), want);
+        // To one bit: 2/3 to 1/2 (0.1010..b, the next bit 0), 1/3 to 1/4, 1/4, 0.0875 to 1/16
+        // (0.0001011..b, the next bit 0).
+        let want = [16, 8, 8, 2, 0, 0, 0].map(|v| v * unit);
+        assert_eq!(weights_of(&ds, LinkWeight::Heard(1)), want);
+        // No chain hears a signal: all alike. No noise at all counts as 1.
+        assert_eq!(weights_of(&[(4, 3), (0, 0)], LinkWeight::Heard(3)), [1, 1]);
+        let w = weights_of(&[(0, 1 << 30), (1, 1 << 30)], LinkWeight::Heard(3));
+        assert_eq!(w[0], w[1]);
+    }
+}
