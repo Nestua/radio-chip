@@ -2214,3 +2214,61 @@ than that; a real link's air is not full. Not shown: samples arriving from a rad
   `release 20`; `rxfront slotbfix 200`, `g2 100`.
 - **Mutants:** 12, 10 refused. "Old trace values left in place" lived at first: a sample refused for a missing chain would have told the one before; a test
   was added. The two that live: 32 bits never used (slower, the same), and used up to Z + T = 25, where the bound is exceeded but the real taps' sum is not.
+
+## 2026-12-30 · R0-20 · Chains combined by what each hears: a weight of three bits and a shift, from the two long training symbols, takes back, behind a perfect front, nearly all that a quiet chain costs and most of what a noisy one does
+
+**Question.** Σ Z·H* takes every chain as equally noisy. With one of four chains 6 dB noisier the receiver behind a perfect front decodes 0.57 of the frames where the other three alone give 0.89 (`rx_front.md`, 2026-12-30). Model only: the default is as it was (`LinkWeight::Equal`), no RTL and no vector changes.
+
+**G0.** Maximal-ratio combining takes chain i by Hᵢ*/σᵢ² and has the sum of the chains' SNRs (Goldsmith, Wireless Communications, §7.2.4). The receiver has only an estimate Ĥ of H, off by σ²/2 from two symbols; the linear estimate with the least mean square error is ρ·Ĥ, ρ = P/(P + σ²/2), P the mean of |H|² (the Wiener factor; Kay, Estimation Theory, §12).
+- Both long training symbols carry the same H·L (IEEE 802.11-2020 §17.3.3). Over the 52 used subcarriers D = Σ|T1 − T2|² is 104·σ², noise alone, and S = Σ|T1 + T2|² is 208·(P + σ²/2). So ρ = (S − D)/S.
+- The weight is ρᵢ/σᵢ², up to a common factor (Sᵢ − Dᵢ)/(Sᵢ·Dᵢ); 0 where S ≤ D. It is known when the channel is, before SIGNAL, and goes on Zᵢ·Hsᵢ* and |Hsᵢ|² in every sum: data, pilots, the timing's gains; the link's shift is taken after it.
+- A choice, not a derivation: ρ goes once on both sums, so a chain's own points keep the scale 1/ρ they have now, and the estimate's error is not added to σ².
+- Integer path: `LinkWeight::Heard(bits)`, the weight rounded to its leading bits, and a shift.
+
+**G1** (`g1_rx_combine.rs`, float: `noise_variance`, `signal_share`, `link_weights`, `equalise_weighted`; tracking off, so these references cover the data's sums and the weights):
+
+| Four chains, flat, the channel known | off the sum of the SNRs, weighted | not weighted |
+|---|---|---|
+| alike | 0.10 dB | 0.02 dB |
+| one with 6 dB more noise | 0.10 | 1.56 |
+| noise +9, 0, +3, 0 dB | 0.10 | 2.96 |
+| one with its gain 12 dB down behind the noise | 0.10 | 1.08 |
+
+- The noise measured is the noise put in, within 1.3 % over 2000 fields.
+- ρ·Ĥ is off the channel by 0.0476, 0.1310, 0.3409 in the mean square at σ² = 0.1, 0.3, 1, against P·e/(P + e) = 0.0476, 0.1304, 0.3333 (e = σ²/2), and by less than Ĥ, 0.7ρ·Ĥ and 1.4ρ·Ĥ (at most 1.3·Ĥ) are.
+- A fourth chain that hears no signal, at any level of noise, moves the error of the other three by 0.01 dB.
+
+**Integer path:** with wide words its soft values are the weighted float's within 1 (99.5 % equal) over 2, 4 and 8 chains and four rates, at 1, 2, 3 and 24 bits (`g2_rx_link.rs`; this alone holds the weights on the pilots and the timing); the weights' rounding by hand; the streaming path decodes what the buffer decodes with weights (`g2_rx_data_link.rs`).
+**Mutants:** 16 of 16 fail. Two lived at first (the rounding, the chain with S ≤ D) and brought the test by hand.
+
+**Frames decoded** (`rxlink weights 1000`, commit e4d18ba, `reports/rx_link_weights.txt`; 1000 frames a point, TGn D, four chains, 6 Mb/s and 60 octets at +2 dB where not said). "Two searching" is two chains with the master by the metric, rebuilt (`rx_front.md`):
+
+| | perfect front: alike | 1 bit | **3 bits** | 24 bits | without the changed chain | two searching: alike | 3 bits |
+|---|---|---|---|---|---|---|---|
+| all alike | 0.972 | 0.972 | 0.976 | 0.977 | – | 0.957 | 0.966 |
+| all alike, −1 dB | 0.586 | 0.580 | 0.599 | 0.601 | – | 0.539 | 0.550 |
+| eight chains, −1 dB | 0.786 | 0.779 | 0.806 | 0.809 | – | 0.685 | 0.702 |
+| chain 1's gain −12 dB | 0.910 | 0.972 | 0.977 | 0.978 | 0.884 | 0.890 | 0.951 |
+| chain 1's noise +3 dB | 0.900 | 0.941 | 0.945 | 0.946 | 0.885 | 0.860 | 0.906 |
+| chain 1's noise +6 dB | 0.568 | 0.905 | **0.920** | 0.917 | 0.885 | 0.508 | **0.778** |
+| chain 0's noise +6 dB | 0.570 | 0.898 | **0.905** | 0.901 | 0.873 | 0.483 | **0.711** |
+| chain 1 only noise, 20 steps of the ADC | 0.883 | 0.883 | 0.890 | 0.889 | 0.884 | 0.854 | 0.855 |
+| 54 Mb/s, 1000 octets, alike, 16 dB | 0.816 | 0.766 | 0.802 | 0.806 | – | 0.815 | 0.791 |
+| the same, chain 1's gain −12 dB | 0.554 | 0.762 | 0.803 | 0.808 | 0.514 | 0.556 | 0.799 |
+
+- A gain behind the noise no longer costs anything: behind the perfect front those rows are the row with all chains alike within 0.5 points, down to −40 dB.
+- The front stays the limit where it is one: with 6 dB more noise on chain 0, the only one it searches, the shipped front goes from 0.182 to 0.222 with the weights; a quiet chain still costs the two searching chains up to 5.3 points.
+- A noisier chain, behind the perfect front, is worth having again: more frames with it than without it, at every point.
+- **Three bits are enough**, at most 1.2 points under 24; a bare power of two up to 4.6 (54 Mb/s, 16 dB) and gains nothing with four chains alike.
+- **What it costs:** at 24 and 54 Mb/s with all chains alike, at the lower SNRs, 1.4 points behind the perfect front and 2.4 behind the two searching chains (54 Mb/s, 16 dB: 29 frames of 1000 lost, 5 gained). The weights are estimates and the chains were alike already.
+
+**What was tried first and dropped** (runs not kept in the reports)
+- *1/σ² without ρ.* A chain that hears nothing got a full weight, and the noise of its estimate with it: with 160 frames at +2 dB 0.83 decoded against 0.91 not weighted (the review's finding).
+- *A shift from each chain's own logarithm.* Equal chains came out a factor of two apart whenever an estimate fell beside a boundary.
+- *Seven fractional bits.* An antenna fallen off, with next to no noise, has the largest weight by far, and the good chains' rounded to 0: nothing decoded. The weights now span 40 bits, in hardware a longer shift, and the test by hand holds a ratio of 2^36 (`an_almost_dead_chain_leaves_the_others_in` fails up to 10 bits).
+
+**Still open, before any RTL**
+- **A chain that hears no packet but a constant tone** on a subcarrier (0.6 steps of noise, 4 of tone): 0.654 decoded against 0.884 not weighted. The tone is the same in both training symbols, so it passes for a signal without noise. Probably its one bin sets the link's shift and mean gain; not verified. A floor under D (a noise no working chain is below) or a bound on one bin's gain are to be tried.
+- In the same row the two searching chains decode nothing at all, weighted or not: the metric takes the tone's chain for the master. That is the front's matter (R0-17).
+- The area is not known: S and D per chain, the quotient to three bits, a shift per chain before the sum.
+- Not measured: interference bursts, phase noise, a moving channel, more than one bad chain in a link of this simulation.

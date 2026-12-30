@@ -14,7 +14,9 @@ use radio_phy::ppdu::{build_ppdu, Rate};
 use radio_phy::rx_data_fixed::{LinkBeat, RxDataEnd, RxDataEvent, RxDataFixed};
 use radio_phy::rx_front_fixed::{HandoffBeat, HandoffConfig, HandoffEnd, HandoffStart, IQ};
 use radio_phy::rx_ofdm::{RxOfdmConfig, RxOfdmError};
-use radio_phy::rx_ofdm_fixed::{decode_ppdu_link, to_fixed, FixedOfdmConfig, FixedTracking};
+use radio_phy::rx_ofdm_fixed::{
+    decode_ppdu_link, to_fixed, FixedOfdmConfig, FixedTracking, LinkWeight,
+};
 
 /// A frame from T1's window on (the stream's first beat), with 200 samples of silence after.
 fn frame(psdu: &[u8], rate: Rate) -> Vec<Sample> {
@@ -85,8 +87,7 @@ fn start(k: usize) -> Option<HandoffStart> {
 }
 
 /// The stream model's events over the link, the stream closed by a stop mark.
-fn stream(zs: &[Vec<IQ>], map: &[usize]) -> Vec<RxDataEvent> {
-    let fx = FixedOfdmConfig::default();
+fn stream(zs: &[Vec<IQ>], map: &[usize], fx: FixedOfdmConfig) -> Vec<RxDataEvent> {
     let mut m = RxDataFixed::new_link(
         RxOfdmConfig::default(),
         fx,
@@ -123,14 +124,28 @@ fn one_chain_is_the_one_chain_stream() {
                 want.extend(one.push(HandoffBeat::Sample { z, first: start(k) }));
             }
             want.extend(one.push(HandoffBeat::End(HandoffEnd::Stopped)));
-            assert_eq!(stream(&zs, &[0]), want, "{rate:?} {snr} dB");
+            assert_eq!(stream(&zs, &[0], fx), want, "{rate:?} {snr} dB");
         }
     }
 }
 
 #[test]
 fn the_link_stream_decodes_what_the_link_buffer_decodes() {
-    let fx = FixedOfdmConfig::default();
+    stream_against_buffer(LinkWeight::Equal);
+}
+
+/// The same with the chains weighed by what they hear (R0-20), the first chain at an eighth of
+/// the others' level, signal and noise.
+#[test]
+fn the_weighted_link_stream_decodes_what_the_link_buffer_decodes() {
+    stream_against_buffer(LinkWeight::Heard(3));
+}
+
+fn stream_against_buffer(link_weight: LinkWeight) {
+    let fx = FixedOfdmConfig {
+        link_weight,
+        ..FixedOfdmConfig::default()
+    };
     let cfg = RxOfdmConfig::default();
     let maps: [&[usize]; 6] = [
         &[0, 0],
@@ -146,8 +161,11 @@ fn the_link_stream_decodes_what_the_link_buffer_decodes() {
         for rate in [Rate::R6, Rate::R24, Rate::R54] {
             for snr in [-8.0, 0.0, 6.0, 12.0, 25.0] {
                 let data: Vec<u8> = (0..150).map(|_| rng.next_u64() as u8).collect();
-                let zs = link(&frame(&data, rate), map, snr, &mut rng);
-                let ev = stream(&zs, map);
+                let mut zs = link(&frame(&data, rate), map, snr, &mut rng);
+                if link_weight != LinkWeight::Equal {
+                    zs[0].iter_mut().for_each(|v| *v = (v.0 >> 3, v.1 >> 3));
+                }
+                let ev = stream(&zs, map, fx);
                 let zr: Vec<&[IQ]> = zs.iter().map(|z| z.as_slice()).collect();
                 let whole = decode_ppdu_link(&zr, map, 0, &cfg, &fx, FixedTracking::unknown(&fx));
                 let octets: Vec<u8> = ev

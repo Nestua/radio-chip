@@ -22,6 +22,7 @@ fn link(rng: &mut Rng, t: usize, spread: f64) -> FixedLink {
     FixedLink {
         hs: Vec::new(),
         transceiver: (0..t).collect(),
+        weight: vec![1; t],
         shift: 0,
         gain: [0; 64],
         gain_sum: ((total / 4.0) * 13.0 * (0.5 + rng.uniform())) as i64,
@@ -103,6 +104,7 @@ fn the_rails_of_the_per_factor_form() {
         let l = FixedLink {
             hs: Vec::new(),
             transceiver: (0..t).collect(),
+            weight: vec![1; t],
             shift: 0,
             gain: [0; 64],
             gain_sum: 52 * ((1 << 15) - 1),
