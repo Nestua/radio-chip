@@ -1091,3 +1091,61 @@ fn each_rule_for_the_master_goes_by_its_own_measure() {
         "right choices of 16, by case and rule: {right:?}"
     );
 }
+
+/// A chain that gives nothing (its ADC all zeros) is no master under any rule, whichever of the
+/// two it is: the summed search fires on the other one, and that one is taken.
+#[test]
+fn a_dead_chain_is_never_the_master() {
+    let cfg = RxConfig::new(FS);
+    for by in [MasterBy::Power, MasterBy::Correlation, MasterBy::Metric] {
+        for dead in [0, 1] {
+            let mut found = 0;
+            for seed in 0..16u64 {
+                let mut adc = scene(2, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xaa00 + seed);
+                adc[dead].fill((0, 0));
+                let fx = FixedRxConfig {
+                    master_chains: 2,
+                    master_by: by,
+                    ..summed(2)
+                };
+                let mut front = RxFrontFixed::new(cfg.clone(), fx);
+                found += (0..adc[0].len())
+                    .filter(|&n| front.push_link(adc[0][n], &[adc[1][n]]).is_some())
+                    .count();
+            }
+            assert_eq!(found, 16, "{by:?}, chain {dead} dead");
+        }
+    }
+}
+
+/// `master_rebuild`: chain 0 under loud noise finds the event, and chain 1, a twentieth of its
+/// level and clean, hears nothing before sample 620, so that the metric makes it the master late in
+/// the short symbols. The correlator's windows over the change hold chain 0's loud samples
+/// without the rebuild and chain 1's own with it.
+#[test]
+fn a_rebuilt_history_is_the_new_masters() {
+    let cfg = RxConfig::new(FS);
+    let mut found = [0; 2];
+    for seed in 0..64u64 {
+        let clean = scene(1, 25.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xab00 + seed).remove(0);
+        let loud = scene(1, 1.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xab00 + seed).remove(0);
+        let mut quiet: Vec<_> = clean.iter().map(|v| (v.0 / 20, v.1 / 20)).collect();
+        quiet[..620].fill((0, 0));
+        let place = {
+            let mut front = RxFrontFixed::new(cfg.clone(), FixedRxConfig::default());
+            clean.iter().find_map(|&x| front.push(x)).unwrap().fft_start
+        };
+        for (found, master_rebuild) in found.iter_mut().zip([false, true]) {
+            let fx = FixedRxConfig {
+                master_chains: 2,
+                master_by: MasterBy::Metric,
+                master_rebuild,
+                ..summed(2)
+            };
+            let mut front = RxFrontFixed::new(cfg.clone(), fx);
+            let a = (0..loud.len()).find_map(|n| front.push_link(loud[n], &[quiet[n]]));
+            *found += usize::from(a.is_some_and(|a| a.fft_start.abs_diff(place) <= 2));
+        }
+    }
+    assert!(found[0] < 48 && found[1] >= 62, "{found:?}");
+}

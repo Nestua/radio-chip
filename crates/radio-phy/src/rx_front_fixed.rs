@@ -273,6 +273,10 @@ pub struct FixedRxConfig {
     /// What makes a chain the stronger of [`FixedRxConfig::master_chains`]. A model for a
     /// measurement (`rxlink hard`) but for its default, ADR 0013's amendment.
     pub master_by: MasterBy,
+    /// Whether a change of the master rotates the new master's last samples into the history
+    /// of the LTF correlators (the reach of one window, at the event's new step), in place of
+    /// leaving the old master's there. A model for a measurement (`rxlink hard`).
+    pub master_rebuild: bool,
     /// Whether an event of detector A opens the rise's waiver only when the rise holds at the
     /// event itself, so that events under the waiver do not renew it. `false`: every event
     /// of A does (R0-08c's rule, the RTL). Read by [`RxFrontFixed`] alone. A model for a
@@ -315,7 +319,7 @@ pub enum MasterBy {
     /// |C|, detector A's lag-16 correlation: noise adds nothing to its mean, a gain does.
     Correlation,
     /// Detector A's metric |C|²/(P₁·P₂): neither a gain nor the noise's level moves it but
-    /// through the SNR.
+    /// through the SNR. A chain without power (P₁·P₂ = 0) has the metric 0.
     Metric,
 }
 
@@ -333,6 +337,7 @@ impl Default for FixedRxConfig {
             search_chains: 1,
             master_chains: 1,
             master_by: MasterBy::Power,
+            master_rebuild: false,
             waiver_needs_rise: false,
             cordic_iters: 16,
             cordic_bits: 18,
@@ -890,7 +895,8 @@ impl DetSums {
                 // One chain's |C|² ≤ P₁·P₂ < 2^64 (`fire`): the products fit u128.
                 let c2 = |s: &Self| iabs2(s.c).unsigned_abs();
                 let p = |s: &Self| (i128::from(s.p1) * i128::from(s.p2)).unsigned_abs();
-                c2(self) * p(o) > c2(o) * p(self)
+                // A chain without power has no metric to cross-multiply: any other beats it.
+                c2(self) > 0 && (p(o) == 0 || c2(self) * p(o) > c2(o) * p(self))
             }
         }
     }
@@ -1659,6 +1665,7 @@ impl RxFrontFixed {
             (self.since_event + 1).min(EVENT_GAP)
         };
         if event {
+            let before = self.master;
             // The master stays while the search has a candidate or a decision is under way:
             // both rest on its samples.
             if self.pending.is_none() && !self.search.has_candidate() {
@@ -1670,6 +1677,14 @@ impl RxFrontFixed {
                 // The correction step is +∠/16 per sample (rx_front: step = −2π·cfo/fs).
                 let angle = cordic_with(c.0, c.1, &fx, &self.cordic);
                 self.step = self.per_sample(angle, STF_PERIOD as u32);
+            }
+            if fx.master_rebuild && self.master != before {
+                for k in n.saturating_sub(PAIR_LEN - 1)..n {
+                    let back = self.phase - self.step * (n - k) as i64;
+                    let phase = back.rem_euclid(1i64 << fx.nco_phase_bits);
+                    let zv = nco_mix_with(self.history().get(k), phase, &fx, &self.nco);
+                    self.z.put(k, zv);
+                }
             }
         }
 
@@ -2699,5 +2714,56 @@ mod tests {
         assert!(detector_a_trace_fixed(&y, &cfg, &off)
             .iter()
             .all(|t| t.rise));
+    }
+
+    /// The samples `master_rebuild` puts back are turned back by the event's step: a signal
+    /// of period 16 with a carrier offset stands still over them, 16 samples apart.
+    #[test]
+    fn a_rebuilt_history_turns_with_the_step() {
+        let mut rng = crate::channel::Rng::new(0xac00);
+        let mut noise = |a: f64| (a * rng.gaussian(), a * rng.gaussian());
+        let period: Vec<(f64, f64)> = (0..16).map(|_| noise(1.0)).collect();
+        for step in [0.05f64, -0.07] {
+            // Chain 0 has the signal under noise from sample 600, chain 1 has it clean and
+            // quieter from sample 660: the master moves to chain 1 by the metric.
+            let at = |n: usize, gain: f64| {
+                let (p, a) = (period[n % 16], step * n as f64);
+                let (s, c) = a.sin_cos();
+                (gain * (p.0 * c - p.1 * s), gain * (p.0 * s + p.1 * c))
+            };
+            let fx = FixedRxConfig {
+                search_chains: 2,
+                theta_num: 126,
+                rho_num: 1289,
+                theta_b_num: 1023,
+                master_chains: 2,
+                master_by: MasterBy::Metric,
+                master_rebuild: true,
+                ..FixedRxConfig::default()
+            };
+            let mut front = RxFrontFixed::new(RxConfig::new(20e6), fx);
+            let mut moved = false;
+            for n in 0..900 {
+                let (w, v) = (noise(100.0), noise(1.0));
+                let x = if n < 600 { (0.0, 0.0) } else { at(n, 250.0) };
+                let y = if n < 660 { (0.0, 0.0) } else { at(n, 120.0) };
+                let adc = |a: (f64, f64), b: (f64, f64)| ((a.0 + b.0) as i16, (a.1 + b.1) as i16);
+                let before = front.master;
+                front.push_link(adc(x, w), &[adc(y, v)]);
+                if before == 0 && front.master == 1 && n >= 660 + 40 {
+                    moved = true;
+                    // z(k)·z*(k − 16) over the rebuilt samples that hold the signal.
+                    let c = (676..n).fold((0.0, 0.0), |c, k| {
+                        let z = |k: usize| front.z.z.map(|w| f64::from(w[k % PAIR_LEN]));
+                        let ([a0, a1], [b0, b1]) = (z(k), z(k - 16));
+                        (c.0 + a0 * b0 + a1 * b1, c.1 + a1 * b0 - a0 * b1)
+                    });
+                    let angle = f64::atan2(c.1, c.0);
+                    // Uncorrected it is 16·step, 0.8 or 1.1 rad.
+                    assert!(angle.abs() < 0.2, "step {step}: {angle}");
+                }
+            }
+            assert!(moved, "step {step}: the master never moved");
+        }
     }
 }

@@ -343,6 +343,8 @@ struct Around {
     gain_db: [f64; 2],
     /// Chain 0's and chain 1's noise over the stated SNR's, dB.
     noise_db: [f64; 2],
+    /// A chain whose ADC gives nothing.
+    dead: Option<usize>,
     doppler: Doppler,
 }
 
@@ -353,6 +355,7 @@ impl Default for Around {
             level_db: 0.0,
             gain_db: [0.0; 2],
             noise_db: [0.0; 2],
+            dead: None,
             doppler: Doppler::Static,
         }
     }
@@ -390,7 +393,8 @@ fn scene_around(
         .map(|c| {
             let own = |of: &[f64; 2]| of.get(c).copied().unwrap_or(0.0);
             let snr = snr - own(&around.noise_db);
-            let gain = gain * 10f64.powf((around.level_db + own(&around.gain_db)) / 20.0);
+            let on = f64::from(u8::from(around.dead != Some(c)));
+            let gain = on * gain * 10f64.powf((around.level_db + own(&around.gain_db)) / 20.0);
             // `rxfront chains`' gains, an angle of its own, or a TGn D channel of its own.
             let (a, th) = (
                 1.0 - 0.35 * c as f64 / 7.0,
@@ -432,14 +436,18 @@ fn scene_around(
 /// Whether the scene's PSDU comes out of a perfect front: the window at its place and the
 /// true carrier offset, every chain's DC offset still from its own long symbols.
 fn genie(s: &Scene) -> bool {
+    genie_on(s, &(0..s.adc.len()).collect::<Vec<_>>())
+}
+
+/// [`genie`] with the chains of `chains` alone combined.
+fn genie_on(s: &Scene, chains: &[usize]) -> bool {
     let cfg = RxConfig::new(FS);
     let fx = FixedRxConfig::default();
     let fft_start = s.start + 192 - backoff_samples(&cfg);
     let word = s.ppm * 1e-6 * CARRIER / FS * 2f64.powi(fx.nco_phase_bits as i32);
-    let zs: Option<Vec<Vec<IQ>>> = s
-        .adc
+    let zs: Option<Vec<Vec<IQ>>> = chains
         .iter()
-        .map(|x| handoff_fixed(x, fft_start, word.round() as i64, &fx))
+        .map(|&c| handoff_fixed(&s.adc[c], fft_start, word.round() as i64, &fx))
         .collect();
     let Some(zs) = zs else {
         return false;
@@ -447,8 +455,11 @@ fn genie(s: &Scene) -> bool {
     let zs: Vec<&[IQ]> = zs.iter().map(Vec::as_slice).collect();
     let (cfg, fx) = (RxOfdmConfig::default(), FixedOfdmConfig::default());
     let tracking = FixedTracking::from_clock_offset(s.ppm, &fx);
-    decode_ppdu_link(&zs, transceivers(zs.len()), fft_start, &cfg, &fx, tracking)
-        .is_ok_and(|d| d.psdu == s.psdu)
+    let map: Vec<usize> = chains
+        .iter()
+        .map(|&c| transceivers(s.adc.len())[c])
+        .collect();
+    decode_ppdu_link(&zs, &map, fft_start, &cfg, &fx, tracking).is_ok_and(|d| d.psdu == s.psdu)
 }
 
 /// False alarms of the integer front on noise alone: `million` M samples of ±8.3 MHz noise on
@@ -460,18 +471,33 @@ fn noise(million: usize) -> ExitCode {
     const SKIP: usize = 400;
     let h = channel_filter();
     let blocks = million.max(1);
-    let fronts: Vec<FixedRxConfig> = (0..SEARCHES.len())
+    // Each search with the master by power, then "2A,B" with the other rules.
+    let mut fronts: Vec<(String, FixedRxConfig)> = (0..SEARCHES.len())
         .map(|i| {
             let fx = front_of(i);
-            FixedRxConfig {
-                master_chains: fx.search_chains,
+            let master_chains = fx.search_chains;
+            let fx = FixedRxConfig {
+                master_chains,
                 ..fx
-            }
+            };
+            (SEARCHES[i].0.to_string(), fx)
         })
         .collect();
+    for (name, master_by, master_rebuild) in [
+        ("2A,B by |C|", MasterBy::Correlation, false),
+        ("2A,B by the metric", MasterBy::Metric, false),
+        ("2A,B by the metric, rebuilt", MasterBy::Metric, true),
+    ] {
+        let fx = FixedRxConfig {
+            master_by,
+            master_rebuild,
+            ..fronts[3].1
+        };
+        fronts.push((name.to_string(), fx));
+    }
     let n = threads();
     let r = par(|t| {
-        let mut c = [[0usize; 2]; SEARCHES.len()];
+        let mut c = [[0usize; 2]; SEARCHES.len() + 3];
         for b in (t..blocks).step_by(n) {
             let mut rng = Rng::new(mix(0x0173_0000, b as u64));
             let sigma = f64::from(ADC_FULL_SCALE) * 10f64.powf(-30.0 / 20.0) / 2f64.sqrt();
@@ -486,7 +512,7 @@ fn noise(million: usize) -> ExitCode {
                     to_adc(&y, k)
                 })
                 .collect();
-            for (c, fx) in c.iter_mut().zip(&fronts) {
+            for (c, (_, fx)) in c.iter_mut().zip(&fronts) {
                 let mut front = RxFrontFixed::new(RxConfig::new(FS), *fx);
                 for k in 0..BLOCK {
                     let rest = [adc[1][k], adc[2][k], adc[3][k]];
@@ -502,7 +528,7 @@ fn noise(million: usize) -> ExitCode {
     });
     let samples = (blocks * (BLOCK - SKIP)) as f64;
     println!("# rxlink noise: events and acquisitions on {samples:.3e} samples of ±8.3 MHz noise at −30 dBFS; the budget of A gives {:.0} events", samples * 2.5e-8);
-    for (i, (name, ..)) in SEARCHES.iter().enumerate() {
+    for (i, (name, _)) in fronts.iter().enumerate() {
         let sum = |k: usize| r.iter().map(|c| c[i][k]).sum::<usize>();
         println!(
             "  {name:>5}: {} events ({:.2e} a sample), {} acquisitions",
@@ -970,7 +996,7 @@ fn pair(frames: usize) -> ExitCode {
 /// What ADR 0013's amendment of 2026-12-22 left unmeasured, on TGn D: the search over two chains
 /// with the stronger as the master, where "stronger" can be the wrong word (the chains' gains
 /// apart, or their noise), on longer frames and another rate, over eight chains and in a
-/// channel that moves. Every row's four receivers take the same frames; the SNR is the one
+/// channel that moves. Every row's receivers take the same frames; the SNR is the one
 /// before [`Around::noise_db`].
 fn hard(frames: usize) -> ExitCode {
     let a = Around::default();
@@ -990,7 +1016,8 @@ fn hard(frames: usize) -> ExitCode {
     let eight = Around { chains: 8, ..a };
     let r6 = |around| (Rate::R6, 60, [-1.0, 0.0, 2.0], around);
     type Row = (&'static str, (Rate, usize, [f64; 3], Around));
-    let rows: [Row; 14] = [
+    let dead = |c| Around { dead: Some(c), ..a };
+    let rows: [Row; 16] = [
         ("as measured on 2026-12-22", r6(a)),
         ("6 dB lower, all chains", r6(noisy([0.0, 0.0]))),
         ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
@@ -1000,6 +1027,8 @@ fn hard(frames: usize) -> ExitCode {
         ("chain 1's noise +3 dB", r6(noisy([0.0, 3.0]))),
         ("chain 1's noise +6 dB", r6(noisy([0.0, 6.0]))),
         ("chain 0's noise +6 dB", r6(noisy([6.0, 0.0]))),
+        ("chain 0 dead", r6(dead(0))),
+        ("chain 1 dead", r6(dead(1))),
         ("1000 octets", (Rate::R6, 1000, [-1.0, 0.0, 2.0], a)),
         (
             "24 Mb/s, 1000 octets",
@@ -1012,8 +1041,8 @@ fn hard(frames: usize) -> ExitCode {
             (Rate::R6, 1000, [-1.0, 0.0, 2.0], moving(20.0)),
         ),
     ];
-    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master | 2A,B, the master of two by power  by |C|  by |C|^2/(P1 P2) | a perfect front");
-    println!("# then for each of the three choices: frames it does not decode and the shipped one does / the reverse");
+    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master | 2A,B, the master of two by power  by |C|  by |C|^2/(P1 P2)  the same, the history rebuilt | a perfect front  one without the row's changed chain (without chain 1 where none is)");
+    println!("# then for each of the four choices: frames it does not decode and the shipped one does / the reverse");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
         for snr in snrs {
@@ -1022,6 +1051,11 @@ fn hard(frames: usize) -> ExitCode {
                 .iter()
                 .position(|&l| l == snr)
                 .unwrap_or(snr as usize + 100);
+            // The chain a row makes worse, for the perfect front without it.
+            let worse = usize::from(
+                around.dead != Some(0) && around.gain_db[0] == 0.0 && around.noise_db[0] == 0.0,
+            );
+            let rest: Vec<usize> = (0..around.chains).filter(|&c| c != worse).collect();
             let n = threads();
             let r = par(|t| {
                 (t..frames)
@@ -1029,10 +1063,11 @@ fn hard(frames: usize) -> ExitCode {
                     .filter_map(|k| {
                         let seed = mix(section_seed(1, ki), k as u64);
                         let s = scene_around(rate, octets, true, snr, seed, 500, None, &around);
-                        let by = |master_by| {
+                        let by = |master_by, master_rebuild| {
                             let fx = FixedRxConfig {
                                 master_chains: 2,
                                 master_by,
+                                master_rebuild,
                                 ..front_of(3)
                             };
                             closed_loop(&s, &fx, 0).map(|o| o[2])
@@ -1040,23 +1075,25 @@ fn hard(frames: usize) -> ExitCode {
                         Some([
                             closed_loop(&s, &front_of(1), 0)?[2],
                             closed_loop(&s, &front_of(3), 0)?[2],
-                            by(MasterBy::Power)?,
-                            by(MasterBy::Correlation)?,
-                            by(MasterBy::Metric)?,
+                            by(MasterBy::Power, false)?,
+                            by(MasterBy::Correlation, false)?,
+                            by(MasterBy::Metric, false)?,
+                            by(MasterBy::Metric, true)?,
                             genie(&s),
+                            genie_on(&s, &rest),
                         ])
                     })
                     .collect::<Vec<_>>()
             });
-            let all: Vec<[bool; 6]> = r.into_iter().flatten().collect();
+            let all: Vec<[bool; 8]> = r.into_iter().flatten().collect();
             if all.len() != frames {
                 eprintln!("rxlink hard: {} of {frames} frames run", all.len());
             }
-            let count = |f: &dyn Fn(&[bool; 6]) -> bool| all.iter().filter(|&o| f(o)).count();
-            let c: Vec<String> = (0..6)
+            let count = |f: &dyn Fn(&[bool; 8]) -> bool| all.iter().filter(|&o| f(o)).count();
+            let c: Vec<String> = (0..8)
                 .map(|i| format!("{:.4}", count(&|o| o[i]) as f64 / all.len().max(1) as f64))
                 .collect();
-            let pairs: Vec<String> = (2..5)
+            let pairs: Vec<String> = (2..6)
                 .map(|i| {
                     format!(
                         "{}/{}",
