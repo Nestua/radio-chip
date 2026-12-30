@@ -490,8 +490,9 @@ const TONES: [f64; 2] = [4.0, 400.0];
 /// False alarms of the integer front on noise alone: `million` M samples of ±8.3 MHz noise on
 /// four chains at −30 dBFS, each of [`SEARCHES`] with
 /// the master chosen from the chains it sums, its events and its acquisitions. The budget of detector A is 2.5·10⁻⁸ events
-/// a sample (1 a second with a margin of 2); the rows with B add B's. Then the searches of two
-/// chains where a chain with a steady tone leaves, with nothing but such a tone on chain 1.
+/// a sample (1 a second with a margin of 2); the rows with B add B's. Then, for each
+/// of [`TONES`] on chain 1 and nothing but noise on chain 0, the searches of two chains where a
+/// chain with a steady tone leaves, beside the one where none does.
 fn noise(million: usize) -> ExitCode {
     noise_table(million, None);
     for tone in TONES {
