@@ -506,3 +506,43 @@ fn an_almost_dead_chain_leaves_the_others_in() {
         }
     }
 }
+
+/// A chain that hears no packet but a constant tone, on a subcarrier or between two, costs the
+/// weighted link no more than a few frames against the three others alone (R0-20). To the two
+/// training symbols the tone is a signal without noise: weighed as one, it sets the gains.
+#[test]
+fn a_tone_on_a_deaf_chain_does_not_drown_the_others() {
+    let mut rng = Rng::new(0x20_7000);
+    let body = psdu(60, &mut rng);
+    let x = frame(&body, Rate::R6);
+    let fx = FixedOfdmConfig {
+        link_weight: LinkWeight::Heard(3),
+        ..FixedOfdmConfig::default()
+    };
+    let decoded = |zs: &[Vec<IQ>], groups: &[usize]| {
+        let zs: Vec<&[IQ]> = zs.iter().map(Vec::as_slice).collect();
+        let start = FixedTracking::unknown(&fx);
+        let got = decode_ppdu_link(&zs, groups, 188, &RxOfdmConfig::default(), &fx, start);
+        usize::from(got.is_ok_and(|d| d.psdu == body))
+    };
+    for bin in [9.0, 9.5, -20.3] {
+        let (mut with, mut without) = (0, 0);
+        for _ in 0..40 {
+            let mut zs = chains(&x, &[0; 4], &[-1.0; 4], 512.0, 12, &mut rng);
+            let deaf = zs.len() - 1;
+            without += decoded(&zs[..deaf], &[0; 3]);
+            for (n, v) in zs[deaf].iter_mut().enumerate() {
+                let (sin, cos) = (std::f64::consts::TAU * bin / 64.0 * n as f64).sin_cos();
+                let mut at = |t: f64| (4.0 * t + 0.6 * rng.gaussian()).round() as i64;
+                *v = (at(cos), at(sin));
+            }
+            with += decoded(&zs, &[0; 4]);
+        }
+        println!("tone at {bin}: {with} of 40, {without} without the chain");
+        assert!(without >= 30, "{without}");
+        assert!(
+            with + 4 >= without,
+            "tone at {bin}: {with} against {without}"
+        );
+    }
+}

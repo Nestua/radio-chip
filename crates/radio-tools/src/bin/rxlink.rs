@@ -1194,7 +1194,7 @@ fn weights(frames: usize) -> ExitCode {
     let r24 = |around| (Rate::R24, 1000, [6.0, 8.0, 10.0], around);
     let r54 = |around| (Rate::R54, 1000, [16.0, 18.0, 20.0], around);
     type Row = (&'static str, (Rate, usize, [f64; 3], Around));
-    let rows: [Row; 19] = [
+    let rows: [Row; 20] = [
         ("alike", r6(a)),
         ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
         ("chain 0's gain -6 dB", r6(apart([-6.0, 0.0]))),
@@ -1214,6 +1214,10 @@ fn weights(frames: usize) -> ExitCode {
         (
             "chain 1 hears a tone, 0.6 steps, 4 steps of tone",
             r6(deaf(1, 0.6, 4.0)),
+        ),
+        (
+            "chain 1 hears a tone, 0.6 steps, 400 steps of tone",
+            r6(deaf(1, 0.6, 400.0)),
         ),
         ("24 Mb/s, 1000 octets, alike", r24(a)),
         (
