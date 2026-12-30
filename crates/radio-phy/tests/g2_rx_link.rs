@@ -236,10 +236,14 @@ fn wide_words_against_the_float(link_weight: LinkWeight) {
             let most = weight.iter().copied().fold(0.0, f64::max);
             for (w, f) in weight.iter().zip(&float) {
                 if let LinkWeight::Heard(bits) = link_weight {
-                    // Both are over the largest: each is rounded to 2^-bits of itself, and its
-                    // three operands, cut to bits + 2, put it off by -1/2 to +1 of that.
+                    // Both are over the largest. Of each, with x = 2^-bits: rounded, within
+                    // 1 ± x of itself; S and D cut to bits + 2, each at most a factor 1 + x/2
+                    // up; S − D the same down.
+                    let x = (-f64::from(bits)).exp2();
+                    let most_up = (1.0 + x) * (1.0 + x / 2.0).powi(2);
+                    let most_down = (1.0 - x) / (1.0 + x / 2.0);
+                    let off = most_up / most_down - 1.0 + 1e-4;
                     let ratio = w / most / f;
-                    let off = 3.6 * (-f64::from(bits)).exp2() + 1e-4;
                     assert!((ratio - 1.0).abs() <= off, "{bits} bits: {ratio}");
                     let m = (w * one) as i64;
                     assert!((m >> m.trailing_zeros()) < 1 << bits, "{bits} bits: {m:b}");
@@ -508,19 +512,16 @@ fn an_almost_dead_chain_leaves_the_others_in() {
     }
 }
 
-/// A chain that hears no packet but a constant tone of 4, 40 or 400 steps costs the weighted link
-/// no more than a few frames against the three others alone (R0-20). On a subcarrier the tone is
-/// a signal without noise to the two training symbols: weighed as one, it sets the gains. Up to a
-/// quarter of a spacing beside it, it still passes for a signal, on every subcarrier it leaks to;
-/// so it does beside a bin that holds no subcarrier (DC, the band's edge). On top of the packet
-/// the same tones cost at most a tenth of the frames; not every tone does: one of 60 to 80 steps on
-/// a subcarrier or up to a fifth of a spacing beside it costs up to 43 points
-/// (`docs/gates/rx_ofdm.md`, 2026-12-30), and is not held here.
-#[test]
-fn a_tone_on_one_chain_does_not_drown_the_others() {
-    let mut rng = Rng::new(0x20_7000);
-    let body = psdu(60, &mut rng);
-    let x = frame(&body, Rate::R6);
+/// Frames decoded of `frames`, 6 Mb/s through TGn D at −1 dB on four chains, the last hearing a
+/// tone (its bin, its level in steps) and its packet `heard` times: weighted over the four, and
+/// over the three others.
+fn tone_over_a_chain(
+    x: &[Sample],
+    body: &[u8],
+    (bin, tone, heard): (f64, f64, i64),
+    frames: usize,
+    rng: &mut Rng,
+) -> (usize, usize) {
     let fx = FixedOfdmConfig {
         link_weight: LinkWeight::Heard(3),
         ..FixedOfdmConfig::default()
@@ -531,26 +532,42 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
         let got = decode_ppdu_link(&zs, groups, 188, &RxOfdmConfig::default(), &fx, start);
         usize::from(got.is_ok_and(|d| d.psdu == body))
     };
+    let (mut with, mut without) = (0, 0);
+    for _ in 0..frames {
+        let mut zs = chains(x, &[0; 4], &[-1.0; 4], 512.0, 12, rng);
+        let deaf = zs.len() - 1;
+        without += decoded(&zs[..deaf], &[0; 3]);
+        for (n, v) in zs[deaf].iter_mut().enumerate() {
+            let (sin, cos) = (std::f64::consts::TAU * bin / 64.0 * n as f64).sin_cos();
+            let mut at = |t: f64| (tone * t + 0.6 * rng.gaussian()).round() as i64;
+            let own = (v.0 * heard, v.1 * heard);
+            *v = (own.0 + at(cos), own.1 + at(sin));
+        }
+        with += decoded(&zs, &[0; 4]);
+    }
+    (with, without)
+}
+
+/// A chain that hears no packet but a constant tone of 4, 40 or 400 steps costs the weighted link
+/// no more than a few frames against the three others alone (R0-20). On a subcarrier the tone is
+/// a signal without noise to the two training symbols: weighed as one, it sets the gains. Up to a
+/// quarter of a spacing beside it, it still passes for a signal, on every subcarrier it leaks to;
+/// so it does beside a bin that holds no subcarrier (DC, the band's edge). On top of the packet
+/// the same tones cost at most a tenth of the frames; those between them cost more:
+/// `a_middling_tone_over_a_packet_costs_no_more_than_measured`.
+#[test]
+fn a_tone_on_one_chain_does_not_drown_the_others() {
+    let mut rng = Rng::new(0x20_7000);
+    let body = psdu(60, &mut rng);
+    let x = frame(&body, Rate::R6);
     let mut drowned = Vec::new();
     for (bin, tone, heard) in [9.0, 9.02, 9.05, 9.1, 9.2, 9.5, -20.15, 0.05, 27.05, 31.9]
         .into_iter()
         .flat_map(|b| [(b, 4.0), (b, 40.0), (b, 400.0)])
         .flat_map(|(b, t)| [(b, t, 0), (b, t, 1)])
     {
-        let (mut with, mut without) = (0, 0);
         let frames = if heard == 1 { 200 } else { 40 };
-        for _ in 0..frames {
-            let mut zs = chains(&x, &[0; 4], &[-1.0; 4], 512.0, 12, &mut rng);
-            let deaf = zs.len() - 1;
-            without += decoded(&zs[..deaf], &[0; 3]);
-            for (n, v) in zs[deaf].iter_mut().enumerate() {
-                let (sin, cos) = (std::f64::consts::TAU * bin / 64.0 * n as f64).sin_cos();
-                let mut at = |t: f64| (tone * t + 0.6 * rng.gaussian()).round() as i64;
-                let own = (v.0 * heard, v.1 * heard);
-                *v = (own.0 + at(cos), own.1 + at(sin));
-            }
-            with += decoded(&zs, &[0; 4]);
-        }
+        let (with, without) = tone_over_a_chain(&x, &body, (bin, tone, heard), frames, &mut rng);
         println!(
             "tone of {tone} at {bin}, packet {heard}: {with} of {frames}, {without} without the chain"
         );
@@ -560,4 +577,21 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
         }
     }
     assert!(drowned.is_empty(), "{drowned:?}");
+}
+
+/// The tones that cost most on top of a packet, 50 to 70 steps on a subcarrier or a little
+/// beside it: too weak to be told from the channel, too strong to do no harm. They cost up to a
+/// sixth of the frames; the limit here is 22 of 100. Limits from whole bit lengths, 8 to 32 times
+/// the median, lost 20 to 49 (`docs/gates/rx_ofdm.md`, 2026-12-30).
+#[test]
+fn a_middling_tone_over_a_packet_costs_no_more_than_measured() {
+    let mut rng = Rng::new(0x20_7100);
+    let body = psdu(60, &mut rng);
+    let x = frame(&body, Rate::R6);
+    for (bin, tone) in [(9.0, 50.0), (9.0, 60.0), (9.1, 60.0), (9.2, 70.0)] {
+        let (with, without) = tone_over_a_chain(&x, &body, (bin, tone, 1), 300, &mut rng);
+        println!("tone of {tone} at {bin}: {with} of 300, {without} without the chain");
+        assert!(without >= 260, "{without}");
+        assert!(with + 66 >= without, "{tone} at {bin}: {with}, {without}");
+    }
 }
