@@ -67,14 +67,13 @@ pub const WEIGHT_OPERAND: u32 = 2;
 /// width and not the products'.
 pub const WEIGHT_GUARD: u32 = 2;
 
-/// A subcarrier of a chain whose |T1 + T2|² is more than `TONE_SHIFT` bits longer than the median
-/// of the chain's 52 is taken for a tone, not a channel: the limit lies 8 to 32 times over the
-/// median. Only bit lengths are compared, so the hardware needs the count of each length and no
-/// sorting. A tone on a subcarrier is the same in both
-/// training symbols: to D and S it is a signal without noise. A fading channel is taken for one
-/// too now and then: in TGn D without noise about one chain in 250 loses its strongest
-/// subcarriers, five on average (simulated, `docs/gates/rx_ofdm.md`).
-pub const TONE_SHIFT: u32 = 4;
+/// A subcarrier of a chain whose |T1 + T2|² is more than `TONE_SHIFT` bits longer than the
+/// fourth smallest of its eight groups' largest is taken for a tone, not a channel; a group is
+/// the subcarriers of eight neighbouring FFT bins. A tone on a subcarrier is the same in both
+/// training symbols: to D and S it is a signal without noise. Only bit lengths are compared and
+/// eight of them kept: the median of the 52 finds the same tones and needs a count a length
+/// (`docs/gates/rx_ofdm.md`, 2026-12-30). A fading channel is taken for a tone too now and then.
+pub const TONE_SHIFT: u32 = 3;
 
 /// The FFT bins of the used subcarriers of a chain that hold a tone (see [`TONE_SHIFT`]).
 fn tones(t1: &[IQ; FFT_SIZE], t2: &[IQ; FFT_SIZE]) -> Vec<usize> {
@@ -84,11 +83,13 @@ fn tones(t1: &[IQ; FFT_SIZE], t2: &[IQ; FFT_SIZE]) -> Vec<usize> {
         bit_len(r * r + i * i)
     };
     let used = || (-26i8..=26).filter(|&k| k != 0).map(fft_bin);
-    let mut sorted: Vec<u32> = used().map(bits).collect();
-    sorted.sort_unstable();
-    // The upper of the two middle ones of 52.
-    let median = sorted.get(26).copied().unwrap_or(0);
-    used().filter(|&k| bits(k) > median + TONE_SHIFT).collect()
+    let mut largest = [0u32; 8];
+    for k in used() {
+        largest[k >> 3] = largest[k >> 3].max(bits(k));
+    }
+    largest.sort_unstable();
+    let limit = largest[3] + TONE_SHIFT;
+    used().filter(|&k| bits(k) > limit).collect()
 }
 
 /// The chains' weights from their (D, S), the largest in [2^([`WEIGHT_BITS`] − 1),
@@ -1905,8 +1906,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_subcarrier_four_bits_longer_than_the_median_holds_a_tone() {
-        // |T1 + T2|² is 4 at 26 of the 52 subcarriers and 16, the median, at the others.
+    fn a_subcarrier_far_over_the_quieter_groups_holds_a_tone() {
+        // |T1 + T2|² is 4 (3 bits) at the subcarriers below DC, the groups of FFT bins 32 to 63,
+        // and 16 (5 bits) at those above, bins 0 to 31: four groups of each.
         let mut t = [(0i64, 0i64); FFT_SIZE];
         for k in (-26i8..=26).filter(|&k| k != 0) {
             t[fft_bin(k)] = if k < 0 { (1, 0) } else { (0, 2) };
@@ -1915,29 +1917,29 @@ mod tests {
         t[0] = (1000, 0);
         t[32] = (1000, 0);
         assert!(tones(&t, &t).is_empty());
-        // The median's 5 bits and four more are 9: 500 has them, 512 has ten.
-        t[fft_bin(7)] = (11, 2);
-        // 26 of the 52 still hold 4: the median is the upper of the two middle ones, 16.
+        // The fourth from the quietest has 3 bits: 52 has three more, 64 four.
+        t[fft_bin(7)] = (3, 2);
         assert!(tones(&t, &t).is_empty());
-        t[fft_bin(-3)] = (11, 2);
+        t[fft_bin(7)] = (4, 0);
+        assert_eq!(tones(&t, &t), [fft_bin(7)]);
+        // One of the quiet groups louder: the fourth has 5 bits. 200 has 8, 512 ten.
+        t[fft_bin(-3)] = (4, 0);
+        assert!(tones(&t, &t).is_empty());
+        t[fft_bin(7)] = (5, 5);
         assert!(tones(&t, &t).is_empty());
         t[fft_bin(7)] = (8, 8);
         assert_eq!(tones(&t, &t), [fft_bin(7)]);
-        // The same up to a median of 31 (here 20); from 32 on it has a bit more.
-        let median = |m: IQ| {
-            let mut v = t;
-            for k in 1i8..=26 {
-                if k != 7 {
-                    v[fft_bin(k)] = m;
-                }
-            }
-            tones(&v, &v)
-        };
-        assert_eq!(median((2, 1)), [fft_bin(7)]);
-        assert!(median((2, 2)).is_empty());
+        // The groups are eight bins each, bins 7 and 8 of two: the first quiet, the last not.
+        let mut u = t;
+        u[fft_bin(-3)] = (0, 2);
+        u[1..=7].fill((1, 0));
+        u[8] = (5, 5);
+        assert_eq!(tones(&u, &u), [8]);
+        u[7] = (0, 2);
+        assert!(tones(&u, &u).is_empty());
         // The sum of the two symbols, not one of them.
         let mut u = t;
-        u[fft_bin(7)] = (-8, 8);
+        u[fft_bin(7)] = (-8, 4);
         assert!(tones(&t, &u).is_empty());
         // Left out of a weighted link, kept in one that is not.
         let mut fx = FixedOfdmConfig::default();
