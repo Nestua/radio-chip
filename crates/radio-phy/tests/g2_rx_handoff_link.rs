@@ -1280,9 +1280,9 @@ fn a_chain_with_a_steady_tone_leaves_the_search() {
 }
 
 /// How many of 16 frames, near sample 500 of `scene`, two searching chains find at their place
-/// with the tone of 400 steps from sample `from` on chain `deaf`, the other chain's packet over a
+/// with a tone of `tone` steps from sample `from` on chain `deaf`, the other chain's packet over a
 /// spur of `spur` steps.
-fn found_under_a_tone(by: MasterBy, deaf: usize, from: usize, spur: f64) -> usize {
+fn found_under_a_tone(by: MasterBy, deaf: usize, tone: f64, from: usize, spur: f64) -> usize {
     let cfg = RxConfig::new(FS);
     let of = |seed: u64| {
         let mut adc = scene(2, 15.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xb200 + seed);
@@ -1302,22 +1302,30 @@ fn found_under_a_tone(by: MasterBy, deaf: usize, from: usize, spur: f64) -> usiz
         let end = adc[0].len();
         adc[deaf].fill((0, 0));
         let adc = with_tone(adc, deaf, 0.0, 0..from, &mut rng);
-        let adc = with_tone(adc, deaf, 400.0, from..end, &mut rng);
+        let adc = with_tone(adc, deaf, tone, from..end, &mut rng);
         let got = first(&cfg, steady(by, 256), &adc);
         usize::from(got.is_some_and(|f| f.abs_diff(place) <= 2))
     };
     (0..16).map(of).sum()
 }
 
-/// Both chains hear a tone before the packet, the packet's own a weak one: none leaves until the
-/// packet covers the weak one, and then the search on the other's tone has to end.
+/// Both chains hear a tone before the packet: none leaves until the packet covers its own chain's,
+/// and then the search on the other's tone has to end, be that tone the louder of the two or the
+/// quieter.
 #[test]
 fn a_tone_on_both_chains_ends_with_the_packet_on_one() {
     for deaf in [0, 1] {
-        for spur in [2.0, 4.0, 30.0, 100.0] {
+        for (tone, spur) in [
+            (400.0, 2.0),
+            (400.0, 4.0),
+            (400.0, 30.0),
+            (400.0, 100.0),
+            (10.0, 100.0),
+            (30.0, 100.0),
+        ] {
             for by in [MasterBy::Metric, MasterBy::MetricRisen] {
-                let got = found_under_a_tone(by, deaf, 0, spur);
-                assert_eq!(got, 16, "{by:?}, tone on {deaf}, spur {spur}");
+                let got = found_under_a_tone(by, deaf, tone, 0, spur);
+                assert_eq!(got, 16, "{by:?}, tone {tone} on {deaf}, spur {spur}");
             }
         }
     }
@@ -1336,7 +1344,7 @@ fn a_tone_shortly_before_the_packet_does_not_end_its_search() {
             (350, MetricRisen),
             (350, Metric),
         ] {
-            let got = found_under_a_tone(by, deaf, from, 0.0);
+            let got = found_under_a_tone(by, deaf, 400.0, from, 0.0);
             assert!(got >= 15, "{by:?}, tone on {deaf} from {from}: {got}");
         }
     }

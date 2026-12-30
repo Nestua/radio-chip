@@ -279,10 +279,12 @@ pub struct FixedRxConfig {
     pub master_rebuild: bool,
     /// Samples in a row that a chain's own metric, detector A's |C|²/(P₁·P₂), is at 1/2 or
     /// above before the chain leaves the search's sum and the choice of the master: a constant
-    /// tone, if a quarter or more of the chains' power ([`STEADY_SHARE`]). It is back at the first sample under 1/2. A preamble's short symbols hold the
-    /// metric for at most 160 samples; the DC blocker's tail after a strong frame can hold it
-    /// for longer, with no frame lost to it (`docs/gates/rx_front.md`, 2026-12-30). With every
-    /// chain of the front steady none leaves. When the master leaves, the search in progress
+    /// tone, if loud beside the chains that are not steady ([`STEADY_SHARE`]). It is back at the
+    /// first sample under 1/2. A preamble's short symbols hold the metric for at most 160
+    /// samples; the DC blocker's tail after a strong frame can hold it for longer, with no frame
+    /// lost to it (`docs/gates/rx_front.md`, 2026-12-30). With every chain of the front steady
+    /// none leaves. For [`MasterBy::MetricRisen`]: the metric alone takes the chain of a quiet
+    /// tone, which stays, for its master. When the master leaves, the search in progress
     /// ends: its samples are the tone's. 0: no chain leaves. A model for a measurement
     /// (`rxlink hard`), not a decision.
     pub steady_out: usize,
@@ -965,8 +967,10 @@ impl DetSums {
 }
 
 /// A chain with a steady tone leaves the search ([`FixedRxConfig::steady_out`]) if its power P₁
-/// is once at least one in so many of all the chains': under 0.35 of the sum a tone does not fire two
-/// chains' θ by itself (0.35² = 126/2^10; for four chains' 50/2^10 it is 0.22, not covered).
+/// is once at least one in so many of its own and that of the chains that are not steady. Measured
+/// (`docs/gates/rx_front.md`, 2026-12-30): a quieter tone costs more frames by leaving, since the
+/// chains left need the stricter θ, than by staying. A quarter is under the 0.35 of the sum at
+/// which a tone alone fires two chains' θ (0.35² = 126/2^10), over the 0.22 of four chains'.
 const STEADY_SHARE: i64 = 4;
 
 /// Samples the energy rise spans: its recent window, the gap, its reference window.
@@ -1442,7 +1446,9 @@ pub struct RxFrontFixed {
     /// saturating there; and its sums at this sample.
     steady: Vec<usize>,
     own: Vec<DetSums>,
-    /// The chains out of the search at the last sample, a bit each.
+    /// The chains with a steady tone that has been loud, a bit each; and those out of the search at
+    /// the last sample: the same, or none if that is every chain.
+    loud: u32,
     gone: u32,
     det_b: DetBFixed,
     count: usize,
@@ -1569,6 +1575,7 @@ impl RxFrontFixed {
             master: 0,
             steady: vec![0; fx.front_chains().clamp(1, 8)],
             own: Vec::with_capacity(8),
+            loud: 0,
             gone: 0,
             det_b: DetBFixed::new(),
             cfg,
@@ -1810,20 +1817,25 @@ impl RxFrontFixed {
         if most == 0 {
             return 0;
         }
-        let mut gone = 0u32;
-        // Up to eight chains' sums, each under 2^31.
-        let all: i64 = self.own.iter().map(|o| o.p1).sum();
-        for (i, (run, own)) in self.steady.iter_mut().zip(&self.own).enumerate() {
+        for (run, own) in self.steady.iter_mut().zip(&self.own) {
             *run = if own.steady() {
                 (*run + 1).min(most)
             } else {
                 0
             };
-            // Only a chain loud beside the others: a quiet tone hides nothing in the sum. Once
-            // out it stays, though a packet on the others makes its share small.
-            let loud = STEADY_SHARE * own.p1 >= all || self.gone >> i & 1 == 1;
+        }
+        let chains = || self.steady.iter().zip(&self.own);
+        // Up to eight chains' sums, each under 2^32.
+        let rest: i64 = chains().filter(|c| *c.0 < most).map(|c| c.1.p1).sum();
+        let mut gone = 0u32;
+        for (i, (run, own)) in chains().enumerate() {
+            // Only a chain loud beside those that are not steady: a quieter tone is no worse to
+            // the master among the risen than leaving is. Once loud it stays so, though a packet
+            // on the others makes its share small.
+            let loud = STEADY_SHARE * own.p1 >= rest + own.p1 || self.loud >> i & 1 == 1;
             gone |= u32::from(*run == most && loud) << i;
         }
+        self.loud = gone;
         if gone.count_ones() as usize == self.own.len() {
             gone = 0;
         }

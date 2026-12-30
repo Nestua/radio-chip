@@ -484,8 +484,8 @@ fn genie_on(s: &Scene, chains: &[usize], link_weight: LinkWeight) -> bool {
 /// [`FixedRxConfig::steady_out`] where a chain with a steady tone leaves the search.
 const STEADY_OUT: usize = 256;
 
-/// The tone of [`noise`]'s second table, in steps.
-const TONE: f64 = 400.0;
+/// The tones of [`noise`]'s second and third table, in steps: a chain stays, a chain leaves.
+const TONES: [f64; 2] = [4.0, 400.0];
 
 /// False alarms of the integer front on noise alone: `million` M samples of ±8.3 MHz noise on
 /// four chains at −30 dBFS, each of [`SEARCHES`] with
@@ -493,13 +493,15 @@ const TONE: f64 = 400.0;
 /// a sample (1 a second with a margin of 2); the rows with B add B's. Then the searches of two
 /// chains where a chain with a steady tone leaves, with nothing but such a tone on chain 1.
 fn noise(million: usize) -> ExitCode {
-    noise_table(million, false);
-    noise_table(million, true);
+    noise_table(million, None);
+    for tone in TONES {
+        noise_table(million, Some(tone));
+    }
     ExitCode::SUCCESS
 }
 
 /// One table of [`noise`].
-fn noise_table(million: usize, toned: bool) {
+fn noise_table(million: usize, tone: Option<f64>) {
     const BLOCK: usize = 1_000_000;
     const SKIP: usize = 400;
     let h = channel_filter();
@@ -547,8 +549,9 @@ fn noise_table(million: usize, toned: bool) {
         };
         fronts.push((name.to_string(), fx));
     }
-    if toned {
-        fronts.retain(|(_, fx)| fx.steady_out > 0);
+    if tone.is_some() {
+        // The rule, and beside it the front no chain leaves.
+        fronts.retain(|(_, fx)| fx.steady_out > 0 || fx.master_by == MasterBy::MetricRisen);
     }
     let n = threads();
     let r = par(|t| {
@@ -567,10 +570,10 @@ fn noise_table(million: usize, toned: bool) {
                     to_adc(&y, k)
                 })
                 .collect();
-            if toned {
+            if let Some(tone) = tone {
                 for (k, v) in adc[1].iter_mut().enumerate() {
                     let (sin, cos) = (std::f64::consts::TAU * 9.0 / 64.0 * k as f64).sin_cos();
-                    let mut at = |t: f64| (TONE * t + 0.6 * rng.gaussian()).round() as i16;
+                    let mut at = |t: f64| (tone * t + 0.6 * rng.gaussian()).round() as i16;
                     *v = (at(cos), at(sin));
                 }
             }
@@ -589,8 +592,8 @@ fn noise_table(million: usize, toned: bool) {
         c
     });
     let samples = (blocks * (BLOCK - SKIP)) as f64;
-    if toned {
-        println!("\n# with a tone of {TONE} steps on chain 1 and 0.6 of noise");
+    if let Some(tone) = tone {
+        println!("\n# with a tone of {tone} steps on chain 1 and 0.6 of noise");
     } else {
         println!("# rxlink noise: events and acquisitions on {samples:.3e} samples of ±8.3 MHz noise at −30 dBFS; the budget of A gives {:.0} events", samples * 2.5e-8);
     }
