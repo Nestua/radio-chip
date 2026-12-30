@@ -320,7 +320,12 @@ pub enum MasterBy {
     Correlation,
     /// Detector A's metric |C|²/(P₁·P₂): neither a gain nor the noise's level moves it but
     /// through the SNR. A chain without power (P₁·P₂ = 0) has the metric 0.
+    /// A chain that hears no packet but a constant tone has the best metric of all.
     Metric,
+    /// The metric among the chains whose own level has risen, detector A's recent mean power
+    /// at least 3/2 of its reference before ([`DetSums::rise`]'s sums): what was there before
+    /// the packet, a tone, is out. Where none has risen, the master stays.
+    MetricRisen,
 }
 
 impl Default for FixedRxConfig {
@@ -886,6 +891,16 @@ impl DetSums {
                 >= i128::from(fx.rho_num) * i128::from(self.long) * RISE_SHORT as i128
     }
 
+    /// Whether the chain's recent mean power is at least 3/2 of that of its reference window.
+    /// Far under the rise that detector A asks of a packet (`rho_num`): a chain at −1 dB has
+    /// 1.8 once the window is full; a tone of 4 steps under 0.6 of noise has 1 and spreads by 5 %.
+    fn risen(&self) -> bool {
+        // Both sums are under 2^40: the products fit i128.
+        self.short > 0
+            && 2 * i128::from(self.short) * RISE_LONG as i128
+                >= 3 * i128::from(self.long) * RISE_SHORT as i128
+    }
+
     /// Whether this chain's sums make it a better master than `o`'s.
     fn better(&self, o: &Self, by: MasterBy) -> bool {
         match by {
@@ -898,6 +913,10 @@ impl DetSums {
                 // A chain without power has no metric to cross-multiply: any other beats it.
                 c2(self) > 0 && (p(o) == 0 || c2(self) * p(o) > c2(o) * p(self))
             }
+            MasterBy::MetricRisen => match (self.risen(), o.risen()) {
+                (a, b) if a != b => a,
+                _ => self.better(o, MasterBy::Metric),
+            },
         }
     }
 
@@ -1668,7 +1687,10 @@ impl RxFrontFixed {
             let before = self.master;
             // The master stays while the search has a candidate or a decision is under way:
             // both rest on its samples.
-            if self.pending.is_none() && !self.search.has_candidate() {
+            // By `MetricRisen` it stays too where no chain has risen: late in the short symbols
+            // the reference window is full of the packet itself.
+            let known = fx.master_by != MasterBy::MetricRisen || strongest.1.risen();
+            if known && self.pending.is_none() && !self.search.has_candidate() {
                 self.master = strongest.0;
             }
             self.search.event(n);

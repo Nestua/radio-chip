@@ -506,6 +506,11 @@ fn noise(million: usize) -> ExitCode {
         ("2A,B by |C|", MasterBy::Correlation, false),
         ("2A,B by the metric", MasterBy::Metric, false),
         ("2A,B by the metric, rebuilt", MasterBy::Metric, true),
+        (
+            "2A,B by the metric, level risen, rebuilt",
+            MasterBy::MetricRisen,
+            true,
+        ),
     ] {
         let fx = FixedRxConfig {
             master_by,
@@ -516,7 +521,7 @@ fn noise(million: usize) -> ExitCode {
     }
     let n = threads();
     let r = par(|t| {
-        let mut c = [[0usize; 2]; SEARCHES.len() + 3];
+        let mut c = [[0usize; 2]; SEARCHES.len() + 4];
         for b in (t..blocks).step_by(n) {
             let mut rng = Rng::new(mix(0x0173_0000, b as u64));
             let sigma = f64::from(ADC_FULL_SCALE) * 10f64.powf(-30.0 / 20.0) / 2f64.sqrt();
@@ -1028,7 +1033,7 @@ fn pair(frames: usize) -> ExitCode {
 /// What ADR 0013's amendment of 2026-12-22 left unmeasured, on TGn D: the search over two chains
 /// with the stronger as the master, where "stronger" can be the wrong word (the chains' gains
 /// apart, or their noise), on longer frames and another rate, over eight chains and in a
-/// channel that moves. Every row's receivers take the same frames; the SNR is the one
+/// channel that moves; and with a chain that hears no packet, only noise or a tone. Every row's receivers take the same frames; the SNR is the one
 /// before [`Around::noise_db`].
 fn hard(frames: usize) -> ExitCode {
     let a = Around::default();
@@ -1049,7 +1054,11 @@ fn hard(frames: usize) -> ExitCode {
     let r6 = |around| (Rate::R6, 60, [-1.0, 0.0, 2.0], around);
     type Row = (&'static str, (Rate, usize, [f64; 3], Around));
     let dead = |c| Around { dead: Some(c), ..a };
-    let rows: [Row; 16] = [
+    let deaf = |c, noise, tone| Around {
+        deaf: Some((c, noise, tone)),
+        ..a
+    };
+    let rows: [Row; 21] = [
         ("as measured on 2026-12-22", r6(a)),
         ("6 dB lower, all chains", r6(noisy([0.0, 0.0]))),
         ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
@@ -1061,6 +1070,26 @@ fn hard(frames: usize) -> ExitCode {
         ("chain 0's noise +6 dB", r6(noisy([6.0, 0.0]))),
         ("chain 0 dead", r6(dead(0))),
         ("chain 1 dead", r6(dead(1))),
+        (
+            "chain 0 hears nothing, 20 steps of noise",
+            r6(deaf(0, 20.0, 0.0)),
+        ),
+        (
+            "chain 0 hears a tone, 0.6 steps, 4 steps of tone",
+            r6(deaf(0, 0.6, 4.0)),
+        ),
+        (
+            "chain 1 hears a tone, 0.6 steps, 4 steps of tone",
+            r6(deaf(1, 0.6, 4.0)),
+        ),
+        (
+            "chain 0 hears a tone, 0.6 steps, 400 steps of tone",
+            r6(deaf(0, 0.6, 400.0)),
+        ),
+        (
+            "chain 1 hears a tone, 0.6 steps, 400 steps of tone",
+            r6(deaf(1, 0.6, 400.0)),
+        ),
         ("1000 octets", (Rate::R6, 1000, [-1.0, 0.0, 2.0], a)),
         (
             "24 Mb/s, 1000 octets",
@@ -1073,8 +1102,8 @@ fn hard(frames: usize) -> ExitCode {
             (Rate::R6, 1000, [-1.0, 0.0, 2.0], moving(20.0)),
         ),
     ];
-    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master | 2A,B, the master of two by power  by |C|  by |C|^2/(P1 P2)  the same, the history rebuilt | a perfect front  one without the row's changed chain (without chain 1 where none is)");
-    println!("# then for each of the four choices: frames it does not decode and the shipped one does / the reverse");
+    println!("# rxlink hard: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded: A,B (shipped)  2A,B chain 0 the master | 2A,B, the master of two by power  by |C|  by |C|^2/(P1 P2)  the same, the history rebuilt  by the metric among the chains whose level rose  the same, rebuilt | a perfect front  one without the row's changed chain (without chain 1 where none is)");
+    println!("# then for each of the six choices: frames it does not decode and the shipped one does / the reverse");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
         for snr in snrs {
@@ -1085,7 +1114,10 @@ fn hard(frames: usize) -> ExitCode {
                 .unwrap_or(snr as usize + 100);
             // The chain a row makes worse, for the perfect front without it.
             let worse = usize::from(
-                around.dead != Some(0) && around.gain_db[0] == 0.0 && around.noise_db[0] == 0.0,
+                around.dead != Some(0)
+                    && around.deaf.is_none_or(|d| d.0 != 0)
+                    && around.gain_db[0] == 0.0
+                    && around.noise_db[0] == 0.0,
             );
             let rest: Vec<usize> = (0..around.chains).filter(|&c| c != worse).collect();
             let n = threads();
@@ -1111,21 +1143,23 @@ fn hard(frames: usize) -> ExitCode {
                             by(MasterBy::Correlation, false)?,
                             by(MasterBy::Metric, false)?,
                             by(MasterBy::Metric, true)?,
+                            by(MasterBy::MetricRisen, false)?,
+                            by(MasterBy::MetricRisen, true)?,
                             genie(&s),
                             genie_on(&s, &rest, LinkWeight::Equal),
                         ])
                     })
                     .collect::<Vec<_>>()
             });
-            let all: Vec<[bool; 8]> = r.into_iter().flatten().collect();
+            let all: Vec<[bool; 10]> = r.into_iter().flatten().collect();
             if all.len() != frames {
                 eprintln!("rxlink hard: {} of {frames} frames run", all.len());
             }
-            let count = |f: &dyn Fn(&[bool; 8]) -> bool| all.iter().filter(|&o| f(o)).count();
-            let c: Vec<String> = (0..8)
+            let count = |f: &dyn Fn(&[bool; 10]) -> bool| all.iter().filter(|&o| f(o)).count();
+            let c: Vec<String> = (0..10)
                 .map(|i| format!("{:.4}", count(&|o| o[i]) as f64 / all.len().max(1) as f64))
                 .collect();
-            let pairs: Vec<String> = (2..6)
+            let pairs: Vec<String> = (2..8)
                 .map(|i| {
                     format!(
                         "{}/{}",

@@ -8366,3 +8366,47 @@ So "perfect front" is no ceiling for the receiver in the noise rows or the gain 
 **For the founder (Q43):** in the amendment's point 3, the metric in the place of the power, with the history rebuilt. A change of an accepted decision, so it waits; nothing of it is in the RTL.
 **Its price is not known.** The compare is needed only at an event, on sums that detector A forms anyway; the rebuild is 127 rotations. Whether the detector's and the oscillator's own multipliers have the clocks for it is neither modelled nor synthesised.
 **Not measured:** a gain that steps inside the packet, interference instead of noise, three chains, the new rules in AWGN.
+
+## 2026-12-30 · R0-17 · A tone on a chain without a packet makes the metric the wrong master; the metric among the chains whose level rose stands a quiet one, none a loud one
+
+**Question.** The entry above found the metric, rebuilt, to be the better rule for the master of two searching chains (Q43). It did not try a chain that hears no packet but something else. In `rxlink weights` (R0-20) such a chain with a constant tone let the metric's front decode nothing. A tone is the cleanest signal there is to |C|²/(P₁·P₂).
+
+**Rule** (`MasterBy::MetricRisen`, model only, default still the power): a chain counts as risen when its own recent mean power is at least 3/2 of its reference window's, both sums of detector A's rise. A risen chain goes before one that has not; between two alike the metric decides; where none has risen, late in the short symbols, the master stays.
+
+**Tests** (`g2_rx_handoff_link.rs`): `a_quiet_tone_does_not_hide_the_packet_by_the_rise`, a tone of 4 and 40 steps on either chain (the packet has about 550), found at its place 16 of 16 each; the metric under 4 of 16 with the one of 4 on chain 0. The older tests of the rules and the dead chain take the new rule too. 7 of 7 mutants fail (the preference turned or left out, power in the metric's place, the threshold at 1 and at 30, the master not kept, a chain without power counted as risen).
+The test drove two steps of the rule: a threshold of 9/8, at which the noise on a tone "rose", found 14 of 16; with the master kept where none has risen, 15; with 3/2 as well, 16.
+
+**Frames decoded at +2 dB** (`rxlink hard 2000`, commit cf2c994 of the branch, `reports/rx_link_hard.txt`; five rows are new, chains that hear no packet):
+
+| | shipped | sum of 2, chain 0 the master | by power (the amendment) | by \|C\| | metric, rebuilt | **metric, level risen, rebuilt** | perfect front |
+|---|---|---|---|---|---|---|---|
+| all alike | 0.872 | 0.926 | 0.961 | 0.959 | 0.955 | 0.952 | 0.973 |
+| chain 1's gain −12 dB | 0.830 | 0.875 | 0.875 | 0.875 | 0.885 | 0.885 | 0.913 |
+| chain 0's gain −12 dB | 0.807 | 0.852 | 0.848 | 0.850 | 0.884 | 0.882 | 0.904 |
+| chain 1's noise +3 dB | 0.813 | 0.849 | 0.793 | 0.843 | 0.860 | 0.842 | 0.900 |
+| chain 1's noise +6 dB | 0.527 | 0.515 | 0.300 | 0.448 | 0.515 | 0.511 | 0.573 |
+| chain 0's noise +6 dB | 0.188 | 0.311 | 0.340 | 0.431 | 0.501 | 0.493 | 0.577 |
+| chain 0 dead | 0.000 | 0.000 | 0.814 | 0.814 | 0.814 | 0.800 | 0.876 |
+| chain 0 only noise, 20 steps | 0.000 | 0.000 | 0.813 | 0.813 | 0.812 | 0.793 | 0.876 |
+| chain 0 only a tone, 4 steps | 0.000 | 0.000 | 0.814 | 0.814 | 0.000 | 0.799 | 0.876 |
+| chain 1 only a tone, 4 steps | 0.814 | 0.850 | 0.850 | 0.850 | 0.000 | 0.849 | 0.891 |
+| chain 0 only a tone, 400 steps | 0.000 | 0.000 | 0.029 | 0.000 | 0.000 | 0.300 | 0.447 |
+| chain 1 only a tone, 400 steps | 0.450 | 0.358 | 0.031 | 0.000 | 0.000 | 0.354 | 0.485 |
+| 1000 octets | 0.800 | 0.844 | 0.874 | 0.875 | 0.871 | 0.864 | 0.876 |
+| 20 m/s, 60 octets | 0.876 | 0.930 | 0.965 | 0.963 | 0.963 | 0.958 | 0.972 |
+
+- **With a quiet tone** (4 steps) the metric decodes nothing at all, whichever chain has it. The new rule is within 1.6 points of the best other rule.
+- **A loud tone (400 steps, near the packet's level) no rule stands.** With it on chain 1 the new rule has 0.354, but the sum with chain 0 always the master has 0.358, and more at the other two SNRs too: the rule does not find the packet's chain, it mostly stays on chain 0. The review traced why: while the rise's windows fill after the start (208 samples) every chain with power counts as risen, and the tone gives the search a candidate before the packet comes, which holds the master. With the tone on chain 0 it decodes 0.080 / 0.175 / 0.300 at −1 / 0 / +2 dB (perfect front 0.154 / 0.259 / 0.447), the power 0.112 / 0.182 / 0.029, the shipped front, chain 0 its only searcher, nothing. A guard for the first 208 samples alone was tried in the review and is no cure (outside the reports: with the tone on chain 0 0.041 against 0.289 at +2 dB). The shipped front has 0.450 with the tone on chain 1, the chain it does not search.
+- **With unequal noise it keeps nearly all of the metric's gain**: within 1.75 points of it in those rows, 21 points above the power with chain 1 6 dB noisier. The shipped front is still up to 1.6 points ahead there.
+- **What it costs:** over the 51 points without a tone it is under the metric in 38, by up to 2.05 points (a chain 0 that hears only noise; 1.5 where it is dead, 1.75 at 20 m/s and −1 dB); with all alike 0.15 to 0.9. Against the power the most is 2.05 points as well, a loud tone at −1 and 0 dB (up to 3.25) aside.
+- The 48 points of the entry above came out the same to the last digit in every column.
+
+**False events** (`rxlink noise 800`, commit cfbb394 of the branch, `reports/rx_link_noise.txt`): 27 in 8·10⁸ samples as under every other rule, no acquisition.
+
+**Tried and dropped** (runs outside the reports)
+- *The rise alone, the chain with the largest short/long.* With the chains alike 0.512 / 0.740 / 0.934 at −1 / 0 / +2 dB against the metric's 0.539 / 0.777 / 0.955, rebuilt both. Probably the ratio of two short windows is a noisier measure; stopped there.
+- *A threshold of 5/4 instead of 3/2.* 300 frames at +2 dB: the loss with chain 0 dead goes (0.780 → 0.787), but a chain with noise alone is taken more often (0.773 → 0.740), and alike it is 0.947 → 0.933.
+
+**For the founder (Q43, renewed):** in the amendment's point 3, this rule in the place of the power, with the history rebuilt; a loud tone stays open under every rule. Nothing of it is in the RTL. **Its price is not known:** one more compare per chain on sums that detector A forms anyway, beside what the metric and the rebuild need.
+**Open:** a loud tone on a searching chain. The master would have to change though the search has a candidate, or the tone's chain leave the sum.
+**Not measured:** a gain step of the AGC on a tone's chain (it would count as a rise), a tone together with a packet on the same chain, a tone that starts inside a frame, interference that comes and goes, three chains, AWGN.

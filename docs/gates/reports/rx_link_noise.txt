@@ -8,3 +8,4 @@
   2A,B by |C|: 27 events (3.38e-8 a sample), 0 acquisitions
   2A,B by the metric: 27 events (3.38e-8 a sample), 0 acquisitions
   2A,B by the metric, rebuilt: 27 events (3.38e-8 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt: 27 events (3.38e-8 a sample), 0 acquisitions
