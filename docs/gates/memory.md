@@ -93,3 +93,5 @@ The bodies in `tools/syn/ihp_sg13g2/` now put all words of such a memory behind 
 
 **What the review found (2026-12-29).** The new body gave six SRAMs of the whole other instance names (`u_hist.g_two.u_a` for `u_hist.u_a`), and the placement script passes over names it does not find: `co33` went into its floorplan with them left to the flow's own placer, without an error. It was stopped there.
 The scripts have the new names, and `rx_all.sh` now ends the placement with `macros_placed.tcl`, which stops the flow when a macro has no place.
+
+**Power and layout:** `silicon_probe.md`, 2026-12-29, "one gate before the flip-flop memories" (`gd14`, `co36`).
