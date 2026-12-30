@@ -563,7 +563,7 @@ fn the_signal_share_is_the_wiener_factor() {
 }
 
 /// A chain that hears no signal, whatever its noise, costs the link next to nothing, with the
-/// channels estimated: the error is that of the three others within 0.1 dB.
+/// channels estimated: the error is that of the three others within 0.05 dB.
 #[test]
 fn a_chain_without_a_signal_is_kept_out() {
     let cfg = no_tracking();
@@ -611,6 +611,6 @@ fn a_chain_without_a_signal_is_kept_out() {
     for n0 in [1e-6, 0.8, 100.0] {
         let loss = 10.0 * (error(Some(n0)) / three).log10();
         println!("a fourth chain of noise {n0}: {loss:.3} dB");
-        assert!(loss.abs() < 0.1, "noise {n0}: {loss} dB");
+        assert!(loss.abs() < 0.05, "noise {n0}: {loss} dB");
     }
 }

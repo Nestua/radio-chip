@@ -48,7 +48,8 @@ pub enum LinkWeight {
     Heard(u32),
 }
 
-/// The fractional bits of [`FixedLink::weight`]. They must span what 1/D can: a chain with next
+/// The fractional bits of [`FixedLink::weight`]. They span what 1/D can at the
+/// default widths (D under 2^39): a chain with next
 /// to no noise may have the largest weight by far while its channel is next to nothing, and the
 /// good chains must not round to 0 against it. The hardware needs no wide word for them, only a
 /// longer shift.
@@ -64,14 +65,17 @@ fn weights_of(ds: &[(i128, i128)], by: LinkWeight) -> Vec<i64> {
     let bits = bits.clamp(1, 24);
     // v = m·2^e, m of `bits` bits, rounded (half up; a carry leaves 2^bits).
     let of = |&(d, s): &(i128, i128)| {
-        // S and D of the widest words, cut so that their product fits.
-        let cut = bit_len(d.max(s)).saturating_sub(60);
-        let (d, s) = ((d >> cut).max(1), s >> cut);
+        let d = d.max(1);
         if s <= d {
             return None;
         }
-        let up = 126 - bit_len(s - d);
-        let q = ((s - d) << up) / (s * d);
+        // S and D of the widest words, each cut to 60 bits so that their product fits: S's
+        // cut leaves the quotient (S − D)/S as it is, D's goes to the exponent.
+        let cut_s = bit_len(s).saturating_sub(60);
+        let cut = bit_len(d).saturating_sub(60);
+        let num = (s - d) >> cut_s;
+        let up = 126 - bit_len(num);
+        let q = (num << up) / ((s >> cut_s) * (d >> cut));
         let drop = bit_len(q).saturating_sub(bits);
         let m = if drop == 0 {
             q
@@ -1825,6 +1829,12 @@ mod tests {
         // (0.0001011..b, the next bit 0).
         let want = [16, 8, 8, 2, 0, 0, 0].map(|v| v * unit);
         assert_eq!(weights_of(&ds, LinkWeight::Heard(1)), want);
+        // A chain without noise does not push one 2^36 times noisier to 0.
+        let far = weights_of(&[(1, 3), (1 << 36, 3 << 36)], LinkWeight::Heard(1));
+        assert_eq!(far, [1 << (WEIGHT_BITS - 1), 1 << (WEIGHT_BITS - 37)]);
+        // The widest words: D = 100 beside S = 2^66 is not cut with it. (S − D)/S is 1.
+        let wide = weights_of(&[(100, 1 << 66), (400, 1 << 66)], LinkWeight::Heard(24));
+        assert!((wide[1] as f64 / wide[0] as f64 - 0.25).abs() < 1e-6);
         // No chain hears a signal: all alike. No noise at all counts as 1.
         assert_eq!(weights_of(&[(4, 3), (0, 0)], LinkWeight::Heard(3)), [1, 1]);
         let w = weights_of(&[(0, 1 << 30), (1, 1 << 30)], LinkWeight::Heard(3));

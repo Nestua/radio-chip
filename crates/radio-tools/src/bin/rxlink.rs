@@ -10,6 +10,7 @@
 //! over the chains (Q26), see [`search`]; `rxlink ceiling [frames per point]`: the same frames
 //! behind a perfect front, see [`ceiling`]; `rxlink masters [frames per point]`: with the strongest
 //! chain as the master, `rxlink event [frames per point]`: chosen by the front, see [`masters`];
+//! `rxlink weights [frames per point]`: chains combined by what each hears, see [`weights`];
 //! `rxlink noise [million samples]`: their false alarms, see [`noise`]; `rxlink hard [frames per
 //! point]`: that choice with unequal chains, longer frames, eight chains and Doppler, see [`hard`].
 //!
