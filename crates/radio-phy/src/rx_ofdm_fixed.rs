@@ -79,7 +79,18 @@ pub const WEIGHT_GUARD: u32 = 2;
 /// then: about 0.2 points of the frames more than by that median (`docs/gates/rx_ofdm.md`, 2026-12-30).
 pub const TONE_LIMIT: u32 = 10;
 
-/// The FFT bins of the used subcarriers of a chain that hold a tone (see [`TONE_LIMIT`]).
+/// A weaker subcarrier is taken for a tone too if it is longer by more than this, in quarters of a
+/// bit (a power ratio of about 3), than each used subcarrier next to it, and by more than
+/// [`TONE_BESIDE_FLOOR`] than the groups' fourth: a channel changes little from one subcarrier to
+/// the next, a tone stands alone. The floor keeps out the noise of a weak chain, which without it
+/// cost 1.9 points of the frames (`docs/gates/rx_ofdm.md`, 2026-12-30).
+pub const TONE_BESIDE: u32 = 6;
+
+/// See [`TONE_BESIDE`]; a power ratio of about 2.4.
+pub const TONE_BESIDE_FLOOR: u32 = 5;
+
+/// The FFT bins of the used subcarriers of a chain that hold a tone (see [`TONE_LIMIT`] and
+/// [`TONE_BESIDE`]).
 fn tones(t1: &[IQ; FFT_SIZE], t2: &[IQ; FFT_SIZE]) -> Vec<usize> {
     let length = |k: usize| {
         let r = i128::from(t1[k].0 + t2[k].0);
@@ -96,7 +107,16 @@ fn tones(t1: &[IQ; FFT_SIZE], t2: &[IQ; FFT_SIZE]) -> Vec<usize> {
     }
     largest.sort_unstable();
     let limit = largest[3] + TONE_LIMIT;
-    used().filter(|&k| length(k) > limit).collect()
+    let over_beside = |k: usize| {
+        used()
+            .filter(|&n| n + 1 == k || n == k + 1)
+            .all(|n| length(k) > length(n) + TONE_BESIDE)
+    };
+    used()
+        .filter(|&k| {
+            length(k) > limit || (length(k) > largest[3] + TONE_BESIDE_FLOOR && over_beside(k))
+        })
+        .collect()
 }
 
 /// The chains' weights from their (D, S), the largest in [2^([`WEIGHT_BITS`] − 1),
@@ -1937,8 +1957,11 @@ mod tests {
         t[fft_bin(7)] = (5, 2);
         assert_eq!(tones(&t, &none), [fft_bin(7)]);
         // One of the quiet groups louder: the fourth has 20. 100 (1100100b) has 30, 116
-        // (1110100b) 31.
+        // (1110100b) 31. Beside it 32 (100000b, 24), and two louder below DC, so that
+        // none stands over both its neighbours.
         t[fft_bin(-3)] = (0, 4);
+        t[fft_bin(-2)] = (0, 4);
+        t[fft_bin(8)] = (4, 4);
         t[fft_bin(7)] = (10, 0);
         assert!(tones(&t, &none).is_empty());
         t[fft_bin(7)] = (10, 4);
@@ -1969,6 +1992,49 @@ mod tests {
 
     /// Two weighted chains worked by hand: one subcarrier's gain and product, the shift from
     /// the chains' own largest gains.
+    #[test]
+    fn a_subcarrier_standing_over_its_neighbours_holds_a_tone() {
+        // |T1 + T2|² is 100² (10011100010000b, length 4·14 + 0 = 56) everywhere: the limit for a
+        // lone subcarrier is 66; over its neighbours, more than 62 and more than 61.
+        let none = [(0i64, 0i64); FFT_SIZE];
+        let mut flat = none;
+        for k in (-26i8..=26).filter(|&k| k != 0) {
+            flat[fft_bin(k)] = (100, 0);
+        }
+        // Unused bins are nobody's neighbours.
+        flat[0] = (100_000, 0);
+        flat[27] = (100_000, 0);
+        flat[37] = (100_000, 0);
+        let with = |set: &[(i8, i64)]| {
+            let mut t = flat;
+            for &(k, a) in set {
+                t[fft_bin(k)] = (0, a);
+            }
+            tones(&t, &none)
+        };
+        assert!(with(&[]).is_empty());
+        for k in [-26, -21, -1, 1, 7, 12, 26] {
+            // 165² = 27225 (110101001011001b) has 62, 170² = 28900 (111000011100100b) 63.
+            assert!(with(&[(k, 165)]).is_empty(), "{k}");
+            assert_eq!(with(&[(k, 170)]), [fft_bin(k)], "{k}");
+        }
+        // One neighbour of 105² = 11025 (10101100010001b), 57, on either side is enough.
+        assert!(with(&[(12, 170), (11, 105)]).is_empty());
+        assert!(with(&[(12, 170), (13, 105)]).is_empty());
+        // In a hole of the channel, 50² = 2500 (100111000100b), 48, the groups' 56 counts:
+        // 150² = 22500 (101011111100100b) has 61.
+        let hole: Vec<(i8, i64)> = (8..=16).filter(|&k| k != 12).map(|k| (k, 50)).collect();
+        assert!(with(&[&hole[..], &[(12, 150)]].concat()).is_empty());
+        assert_eq!(with(&[&hole[..], &[(12, 165)]].concat()), [12]);
+        // The fourth of the groups' largest, not the third or the fifth: three groups of 48, the
+        // tone's own, three of 200² = 40000 (1001110001000000b), 64.
+        let mut uneven = hole;
+        uneven.extend((17..=26).chain(-8..=-1).map(|k| (k, 50)));
+        uneven.extend((-26..=-9).map(|k| (k, 200)));
+        assert!(with(&[&uneven[..], &[(12, 150)]].concat()).is_empty());
+        assert_eq!(with(&[&uneven[..], &[(12, 165)]].concat()), [12]);
+    }
+
     #[test]
     fn a_weighted_term_is_cut_before_the_sum() {
         // Chain 0's bins alternate between 300 and 302 in T2 against 300 in T1, chain 1's

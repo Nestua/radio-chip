@@ -579,22 +579,23 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
 }
 
 /// The tones that cost most on top of a packet, 50 to 70 steps on a subcarrier or a little
-/// beside it, and 40 on a pilot: too weak to be told from the channel, too strong to do no harm.
-/// They cost up to about a sixth of the frames, on a pilot up to about 60 of 100: a weakness, held
-/// here at 22 and 70 of 100 so that it does not grow unseen. Limits from whole bit lengths, 8 to 32 times
-/// the median, lost 20 to 49 (`docs/gates/rx_ofdm.md`, 2026-12-30).
+/// beside it, and 40 and 50 on a pilot: not far over the channel, but standing over the
+/// subcarriers next to them. On a pilot of 40 steps they still cost about a fifth of the frames,
+/// a weakness held here so that it does not grow unseen. Without the neighbours' condition they
+/// cost up to a sixth elsewhere and 60 of 100 on a pilot (`docs/gates/rx_ofdm.md`, 2026-12-30).
 #[test]
 fn a_middling_tone_over_a_packet_costs_no_more_than_measured() {
     let mut rng = Rng::new(0x20_7100);
     let body = psdu(60, &mut rng);
     let x = frame(&body, Rate::R6);
     for (bin, tone, lost) in [
-        (9.0, 50.0, 66),
-        (9.0, 60.0, 66),
-        (9.1, 60.0, 66),
-        (9.2, 70.0, 66),
-        (-7.0, 40.0, 210),
-        (21.0, 40.0, 210),
+        (9.0, 50.0, 15),
+        (9.0, 60.0, 15),
+        (9.1, 60.0, 15),
+        (9.2, 70.0, 30),
+        (-7.0, 40.0, 81),
+        (21.0, 40.0, 81),
+        (21.0, 50.0, 36),
     ] {
         let (with, without) = tone_over_a_chain(&x, &body, (bin, tone, 1), 300, &mut rng);
         println!("tone of {tone} at {bin}: {with} of 300, {without} without the chain");
