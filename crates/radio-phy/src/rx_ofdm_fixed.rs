@@ -76,7 +76,7 @@ pub const WEIGHT_GUARD: u32 = 2;
 ///
 /// It stands in for 16 times the median of the 52, which needs a sort; whole bit lengths in its
 /// place lost far more to a tone over a packet. A fading channel is taken for a tone too now and
-/// then: that costs about 0.2 points of the frames (`docs/gates/rx_ofdm.md`, 2026-12-30).
+/// then: about 0.2 points of the frames more than by that median (`docs/gates/rx_ofdm.md`, 2026-12-30).
 pub const TONE_LIMIT: u32 = 10;
 
 /// The FFT bins of the used subcarriers of a chain that hold a tone (see [`TONE_LIMIT`]).

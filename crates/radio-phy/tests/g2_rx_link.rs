@@ -236,15 +236,14 @@ fn wide_words_against_the_float(link_weight: LinkWeight) {
             let most = weight.iter().copied().fold(0.0, f64::max);
             for (w, f) in weight.iter().zip(&float) {
                 if let LinkWeight::Heard(bits) = link_weight {
-                    // Both are over the largest. Of each, with x = 2^-bits: rounded, within
-                    // 1 ± x of itself; S and D cut to bits + 2, each at most a factor 1 + x/2
-                    // up; S − D the same down.
+                    // Both are over the largest. With x = 2^-bits: rounding takes a weight up
+                    // by (1 + 2x)/(1 + x) at most and down by 1 + x, 1 + 2x between two of
+                    // them; the cuts to bits + 2 take S·D down by (1 + x/2)² at most and
+                    // S − D by 1 + x/2, (1 + x/2)³ between two.
                     let x = (-f64::from(bits)).exp2();
-                    let most_up = (1.0 + x) * (1.0 + x / 2.0).powi(2);
-                    let most_down = (1.0 - x) / (1.0 + x / 2.0);
-                    let off = most_up / most_down - 1.0 + 1e-4;
+                    let off = (1.0 + 2.0 * x) * (1.0 + x / 2.0).powi(3) + 1e-4;
                     let ratio = w / most / f;
-                    assert!((ratio - 1.0).abs() <= off, "{bits} bits: {ratio}");
+                    assert!(ratio <= off && ratio * off >= 1.0, "{bits} bits: {ratio}");
                     let m = (w * one) as i64;
                     assert!((m >> m.trailing_zeros()) < 1 << bits, "{bits} bits: {m:b}");
                     seen.insert(m);
@@ -512,7 +511,7 @@ fn an_almost_dead_chain_leaves_the_others_in() {
     }
 }
 
-/// Frames decoded of `frames`, 6 Mb/s through TGn D at −1 dB on four chains, the last hearing a
+/// Frames decoded of `frames`, 6 Mb/s through two paths at −1 dB on four chains, the last hearing a
 /// tone (its bin, its level in steps) and its packet `heard` times: weighted over the four, and
 /// over the three others.
 fn tone_over_a_chain(
@@ -580,18 +579,26 @@ fn a_tone_on_one_chain_does_not_drown_the_others() {
 }
 
 /// The tones that cost most on top of a packet, 50 to 70 steps on a subcarrier or a little
-/// beside it: too weak to be told from the channel, too strong to do no harm. They cost up to a
-/// sixth of the frames; the limit here is 22 of 100. Limits from whole bit lengths, 8 to 32 times
+/// beside it, and 40 on a pilot: too weak to be told from the channel, too strong to do no harm.
+/// They cost up to about a sixth of the frames, on a pilot up to about 60 of 100: a weakness, held
+/// here at 22 and 70 of 100 so that it does not grow unseen. Limits from whole bit lengths, 8 to 32 times
 /// the median, lost 20 to 49 (`docs/gates/rx_ofdm.md`, 2026-12-30).
 #[test]
 fn a_middling_tone_over_a_packet_costs_no_more_than_measured() {
     let mut rng = Rng::new(0x20_7100);
     let body = psdu(60, &mut rng);
     let x = frame(&body, Rate::R6);
-    for (bin, tone) in [(9.0, 50.0), (9.0, 60.0), (9.1, 60.0), (9.2, 70.0)] {
+    for (bin, tone, lost) in [
+        (9.0, 50.0, 66),
+        (9.0, 60.0, 66),
+        (9.1, 60.0, 66),
+        (9.2, 70.0, 66),
+        (-7.0, 40.0, 210),
+        (21.0, 40.0, 210),
+    ] {
         let (with, without) = tone_over_a_chain(&x, &body, (bin, tone, 1), 300, &mut rng);
         println!("tone of {tone} at {bin}: {with} of 300, {without} without the chain");
         assert!(without >= 260, "{without}");
-        assert!(with + 66 >= without, "{tone} at {bin}: {with}, {without}");
+        assert!(with + lost >= without, "{tone} at {bin}: {with}, {without}");
     }
 }
