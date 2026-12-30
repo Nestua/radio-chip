@@ -35,6 +35,43 @@ use crate::rx_ofdm::{
 };
 use crate::viterbi::{decode, decode_windowed, Termination, TRACEBACK_DEPTH};
 
+/// How the integer path weighs the chains of a link (R0-20, `docs/gates/rx_ofdm.md`): by
+/// Dᵢ = Σ|T1ᵢ(k) − T2ᵢ(k)|² over the used subcarriers, 2·52 times chain i's noise a bin, against
+/// the least of the link's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkWeight {
+    /// Every chain alike.
+    #[default]
+    Equal,
+    /// 2^−s, s = ⌊log₂ Dᵢ⌉ less the least chain's: a shift of each chain's products. A chain
+    /// more than 2^[`WEIGHT_BITS`] times noisier is left out.
+    PowerOfTwo,
+    /// D/Dᵢ in [`WEIGHT_BITS`] fractional bits: a multiplier a chain. Reference for the shift.
+    Quotient,
+}
+
+/// The fractional bits of [`FixedLink::weight`].
+pub const WEIGHT_BITS: u32 = 7;
+
+/// The chains' weights from their Dᵢ. A chain without noise, a dead one among them, has the
+/// weight of the best.
+fn weights_of(d: &[i128], by: LinkWeight) -> Vec<i64> {
+    // ⌊log₂ D⌉ = ⌊(⌊log₂ D²⌋ + 1)/2⌋, and bit_len(D²) = ⌊log₂ D²⌋ + 1.
+    let log = |v: i128| bit_len(v * v) / 2;
+    let least = d.iter().copied().filter(|&v| v > 0).min();
+    let of = |&v: &i128| match (by, least) {
+        (LinkWeight::PowerOfTwo, Some(least)) if v > 0 => {
+            (1i64 << WEIGHT_BITS) >> (log(v) - log(least)).min(63)
+        }
+        (LinkWeight::Quotient, Some(least)) if v > 0 => {
+            (((least << (WEIGHT_BITS + 1)) / v + 1) >> 1) as i64
+        }
+        (LinkWeight::Equal, _) => 1,
+        _ => 1 << WEIGHT_BITS,
+    };
+    d.iter().map(of).collect()
+}
+
 /// Widths of the integer data path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FixedOfdmConfig {
@@ -73,6 +110,8 @@ pub struct FixedOfdmConfig {
     /// own shift, the products aligned after, so that every product is bounded; `false`: D by
     /// 2k as S by k (gate 3b's first G2).
     pub link_float: bool,
+    /// The weights of a link's chains; the hardware has [`LinkWeight::Equal`].
+    pub link_weight: LinkWeight,
     /// Half a table address is added to the data path's rotation phases before the table is
     /// addressed (rounding instead of the front's truncation).
     pub rot_round: bool,
@@ -105,6 +144,7 @@ impl Default for FixedOfdmConfig {
             // form of the constants over T > 1.
             link_s_bits: Some(16),
             link_float: true,
+            link_weight: LinkWeight::Equal,
             rot_round: true,
             traceback: TRACEBACK_DEPTH,
             front: FixedRxConfig::default(),
@@ -1243,13 +1283,15 @@ pub struct FixedLink {
     pub hs: Vec<[IQ; FFT_SIZE]>,
     /// The transceiver of each chain, 0 to T − 1, each with at least one chain.
     pub transceiver: Vec<usize>,
-    /// The per-link right shift of u and g: the largest Σᵢ|Hs_i|² fits U − 1 bits.
+    /// The weight wᵢ of each chain's Z·Hs* and |Hs|², all 1 for [`LinkWeight::Equal`].
+    pub weight: Vec<i64>,
+    /// The per-link right shift of u and g: the largest Σᵢ wᵢ·|Hs_i|² fits U − 1 bits.
     pub shift: u32,
-    /// g(k) = Σᵢ |Hs_i(k)|² after the shift, U − 1 bits.
+    /// g(k) = Σᵢ wᵢ·|Hs_i(k)|² after the shift, U − 1 bits.
     pub gain: [i64; FFT_SIZE],
     /// Σ g over the 52 used subcarriers.
     pub gain_sum: i64,
-    /// Each transceiver's Σ_{i∈t} |Hs_i|² at the pilots −21, −7, 7, 21, after the shift.
+    /// Each transceiver's Σ_{i∈t} wᵢ·|Hs_i|² at the pilots −21, −7, 7, 21, after the shift.
     pub pilot_gains: Vec<[i64; 4]>,
 }
 
@@ -1279,14 +1321,24 @@ pub fn link_from_bins(
         return None;
     }
     let mut hs = Vec::with_capacity(n);
-    // |Hs_i|² at full width, per chain.
+    let noise = |a: &[IQ; FFT_SIZE], b: &[IQ; FFT_SIZE]| {
+        let used = (-26i8..=26).filter(|&k| k != 0).map(fft_bin);
+        used.map(|k| {
+            let (r, i) = (i128::from(a[k].0 - b[k].0), i128::from(a[k].1 - b[k].1));
+            r * r + i * i
+        })
+        .sum::<i128>()
+    };
+    let d: Vec<i128> = t1.iter().zip(t2).map(|(a, b)| noise(a, b)).collect();
+    let weight = weights_of(&d, fx.link_weight);
+    // wᵢ·|Hs_i|² at full width, per chain.
     let mut fulls = Vec::with_capacity(n);
-    for (a, b) in t1.iter().zip(t2) {
+    for ((a, b), &w) in t1.iter().zip(t2).zip(&weight) {
         let ch = channel_from_bins(a, b, fx)?;
         let mut full = [0i128; FFT_SIZE];
         for (f, h) in full.iter_mut().zip(&ch.hs) {
             let (r, i) = (i128::from(h.0), i128::from(h.1));
-            *f = r * r + i * i;
+            *f = i128::from(w) * (r * r + i * i);
         }
         hs.push(ch.hs);
         fulls.push(full);
@@ -1324,6 +1376,7 @@ pub fn link_from_bins(
     Some(FixedLink {
         hs,
         transceiver: transceiver.to_vec(),
+        weight,
         shift,
         gain,
         gain_sum,
@@ -1444,7 +1497,7 @@ fn link_constants(link: &FixedLink, fx: &FixedOfdmConfig) -> Option<TrackerConst
     finish_constants(no, ni, spread, fx)
 }
 
-/// u_t(c) = Σ_{i∈t} Z_i·Hs_i* at full width, then the link's shift and U bits (R0-17).
+/// u_t(c) = Σ_{i∈t} wᵢ·Z_i·Hs_i* at full width, then the link's shift and U bits (R0-17).
 fn link_product(
     zs: &[[IQ; FFT_SIZE]],
     link: &FixedLink,
@@ -1454,16 +1507,17 @@ fn link_product(
 ) -> IQ {
     let b = fft_bin(c);
     let (mut re, mut im) = (0i128, 0i128);
-    for ((z, hs), _) in zs
+    for (((z, hs), &w), _) in zs
         .iter()
         .zip(&link.hs)
+        .zip(&link.weight)
         .zip(&link.transceiver)
         .filter(|(_, &x)| x == tx)
     {
         let (zr, zi) = (i128::from(z[b].0), i128::from(z[b].1));
         let (hr, hi) = (i128::from(hs[b].0), i128::from(hs[b].1));
-        re += zr * hr + zi * hi;
-        im += zi * hr - zr * hi;
+        re += i128::from(w) * (zr * hr + zi * hi);
+        im += i128::from(w) * (zi * hr - zr * hi);
     }
     (
         sat(rsh_even(re, link.shift), fx.prod_bits),
@@ -1549,7 +1603,8 @@ fn link_symbol_ok(n: usize, link: &FixedLink, fx: &FixedOfdmConfig) -> bool {
         && n == link.hs.len()
         && link.transceiver.len() == link.hs.len()
         && link.transceiver.iter().all(|&t| t < link.transceivers())
-        && link.shift <= 2 * fx.fft_bits + 6
+        && link.shift <= 2 * fx.fft_bits + 6 + WEIGHT_BITS
+        && link.weight.len() == link.hs.len()
 }
 
 /// Each transceiver's pilots of one symbol over a link, from each chain's 64 bins (bin
@@ -1603,11 +1658,12 @@ pub fn symbol_soft_link(
     tracking: &mut FixedTracking,
 ) -> Option<(Vec<i32>, Vec<i64>)> {
     let t = tables(fx)?;
-    // A summed gain is at most 2·W + 3 + log₂8 bits.
+    // A summed gain is at most 2·W + 3 + log₂8 bits, and the weights' bits.
     if windows.len() != link.hs.len()
+        || link.weight.len() != link.hs.len()
         || link.transceiver.len() != link.hs.len()
         || link.transceiver.iter().any(|&t| t >= link.transceivers())
-        || link.shift > 2 * fx.fft_bits + 6
+        || link.shift > 2 * fx.fft_bits + 6 + WEIGHT_BITS
     {
         return None;
     }

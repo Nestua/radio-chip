@@ -26,7 +26,7 @@ use radio_phy::rx_ofdm::{
 use radio_phy::rx_ofdm_fixed::{
     clock_ratio, decode_ppdu_fixed, decode_signal_fixed, estimate_channel_fixed, fft64_fixed,
     scale_constant, symbol_soft_fixed, threshold_constant, to_fixed, tracker_constants,
-    FixedOfdmConfig, FixedTracking, TrackerConstants,
+    FixedOfdmConfig, FixedTracking, LinkWeight, TrackerConstants,
 };
 
 /// The integer tracker with nothing known about the clock.
@@ -189,6 +189,7 @@ fn wide() -> FixedOfdmConfig {
         var_frac: 16,
         link_s_bits: None,
         link_float: false,
+        link_weight: LinkWeight::Equal,
         rot_round: false,
         // As the float receiver decodes: the whole block.
         traceback: 0,

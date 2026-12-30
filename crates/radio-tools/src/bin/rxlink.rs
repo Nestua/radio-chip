@@ -47,7 +47,7 @@ use radio_phy::rx_front_fixed::{
 use radio_phy::rx_handoff::{run_handoff_link, HandoffTiming};
 use radio_phy::rx_ofdm::{decode_ppdu_transceivers, RxOfdmConfig, Tracking};
 use radio_phy::rx_ofdm_fixed::{
-    clock_ratio, decode_ppdu_link, to_fixed, FixedOfdmConfig, FixedTracking,
+    clock_ratio, decode_ppdu_link, to_fixed, FixedOfdmConfig, FixedTracking, LinkWeight,
 };
 
 type C = (f64, f64);
@@ -436,11 +436,11 @@ fn scene_around(
 /// Whether the scene's PSDU comes out of a perfect front: the window at its place and the
 /// true carrier offset, every chain's DC offset still from its own long symbols.
 fn genie(s: &Scene) -> bool {
-    genie_on(s, &(0..s.adc.len()).collect::<Vec<_>>())
+    genie_on(s, &(0..s.adc.len()).collect::<Vec<_>>(), LinkWeight::Equal)
 }
 
-/// [`genie`] with the chains of `chains` alone combined.
-fn genie_on(s: &Scene, chains: &[usize]) -> bool {
+/// [`genie`] with the chains of `chains` alone combined, weighed as `link_weight` says.
+fn genie_on(s: &Scene, chains: &[usize], link_weight: LinkWeight) -> bool {
     let cfg = RxConfig::new(FS);
     let fx = FixedRxConfig::default();
     let fft_start = s.start + 192 - backoff_samples(&cfg);
@@ -453,7 +453,13 @@ fn genie_on(s: &Scene, chains: &[usize]) -> bool {
         return false;
     };
     let zs: Vec<&[IQ]> = zs.iter().map(Vec::as_slice).collect();
-    let (cfg, fx) = (RxOfdmConfig::default(), FixedOfdmConfig::default());
+    let (cfg, fx) = (
+        RxOfdmConfig::default(),
+        FixedOfdmConfig {
+            link_weight,
+            ..FixedOfdmConfig::default()
+        },
+    );
     let tracking = FixedTracking::from_clock_offset(s.ppm, &fx);
     let map: Vec<usize> = chains
         .iter()
@@ -810,6 +816,16 @@ fn front_of(search: usize) -> FixedRxConfig {
 /// The scene through the closed loop on its chains (four, or the first two; two
 /// transceivers), chain `master` in chain 0's place and chain 0 in its.
 fn closed_loop(scene: &Scene, fx: &FixedRxConfig, master: usize) -> Option<Outcome> {
+    closed_loop_weighted(scene, fx, master, LinkWeight::Equal)
+}
+
+/// [`closed_loop`] with the data path's chains weighed as `link_weight` says.
+fn closed_loop_weighted(
+    scene: &Scene,
+    fx: &FixedRxConfig,
+    master: usize,
+    link_weight: LinkWeight,
+) -> Option<Outcome> {
     let mut adc: Vec<&[(i16, i16)]> = scene.adc.iter().map(Vec::as_slice).collect();
     let mut map = transceivers(adc.len()).to_vec();
     adc.swap(0, master);
@@ -826,7 +842,10 @@ fn closed_loop(scene: &Scene, fx: &FixedRxConfig, master: usize) -> Option<Outco
     let (cfg, pace) = (RxConfig::new(FS), HandoffConfig::default());
     let mut s = RxDataSchedule::new_link(
         RxOfdmConfig::default(),
-        FixedOfdmConfig::default(),
+        FixedOfdmConfig {
+            link_weight,
+            ..FixedOfdmConfig::default()
+        },
         pace,
         clock_ratio(FS, CARRIER),
         DataTiming::default(),
@@ -1080,7 +1099,7 @@ fn hard(frames: usize) -> ExitCode {
                             by(MasterBy::Metric, false)?,
                             by(MasterBy::Metric, true)?,
                             genie(&s),
-                            genie_on(&s, &rest),
+                            genie_on(&s, &rest, LinkWeight::Equal),
                         ])
                     })
                     .collect::<Vec<_>>()
@@ -1102,6 +1121,107 @@ fn hard(frames: usize) -> ExitCode {
                     )
                 })
                 .collect();
+            println!("  {snr:>4} {}   {}", c.join(" "), pairs.join("  "));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// R0-20: the chains of a link weighed by their noise in the integer data path
+/// ([`LinkWeight`]), over chains that differ in noise or in gain. Every row's receivers take the
+/// same frames, those of [`hard`] where the row is one of its.
+fn weights(frames: usize) -> ExitCode {
+    let a = Around::default();
+    let apart = |gain_db| Around { gain_db, ..a };
+    let noisy = |noise_db| Around {
+        noise_db,
+        level_db: -6.0,
+        ..a
+    };
+    let eight = Around { chains: 8, ..a };
+    let r6 = |around| (Rate::R6, 60, [-1.0, 0.0, 2.0], around);
+    let r24 = |around| (Rate::R24, 1000, [6.0, 8.0, 10.0], around);
+    let r54 = |around| (Rate::R54, 1000, [16.0, 18.0, 20.0], around);
+    type Row = (&'static str, (Rate, usize, [f64; 3], Around));
+    let rows: [Row; 14] = [
+        ("alike", r6(a)),
+        ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
+        ("chain 0's gain -6 dB", r6(apart([-6.0, 0.0]))),
+        ("chain 1's gain -12 dB", r6(apart([0.0, -12.0]))),
+        ("chain 0's gain -12 dB", r6(apart([-12.0, 0.0]))),
+        ("chain 1's noise +3 dB", r6(noisy([0.0, 3.0]))),
+        ("chain 1's noise +6 dB", r6(noisy([0.0, 6.0]))),
+        ("chain 0's noise +6 dB", r6(noisy([6.0, 0.0]))),
+        ("chain 0 dead", r6(Around { dead: Some(0), ..a })),
+        ("24 Mb/s, 1000 octets, alike", r24(a)),
+        (
+            "24 Mb/s, 1000 octets, chain 1's gain -12 dB",
+            r24(apart([0.0, -12.0])),
+        ),
+        ("54 Mb/s, 1000 octets, alike", r54(a)),
+        (
+            "54 Mb/s, 1000 octets, chain 1's gain -12 dB",
+            r54(apart([0.0, -12.0])),
+        ),
+        ("eight chains", (Rate::R6, 60, [-4.0, -3.0, -1.0], eight)),
+    ];
+    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by a power of two  by the quotient  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric, rebuilt: alike  by a power of two | behind A,B (shipped): alike  by a power of two");
+    println!("# then lost/gained by the power of two against alike, for the three fronts");
+    for (name, (rate, octets, snrs, around)) in rows {
+        println!("\n## {name}");
+        for snr in snrs {
+            let ki = LOW
+                .iter()
+                .position(|&l| l == snr)
+                .unwrap_or(snr as usize + 100);
+            let worse = usize::from(
+                around.dead != Some(0) && around.gain_db[0] == 0.0 && around.noise_db[0] == 0.0,
+            );
+            let all: Vec<usize> = (0..around.chains).collect();
+            let rest: Vec<usize> = all.iter().copied().filter(|&c| c != worse).collect();
+            let metric = FixedRxConfig {
+                master_chains: 2,
+                master_by: MasterBy::Metric,
+                master_rebuild: true,
+                ..front_of(3)
+            };
+            let n = threads();
+            let r = par(|t| {
+                (t..frames)
+                    .step_by(n)
+                    .filter_map(|k| {
+                        let seed = mix(section_seed(1, ki), k as u64);
+                        let s = scene_around(rate, octets, true, snr, seed, 500, None, &around);
+                        let front = |fx: &FixedRxConfig, by| {
+                            closed_loop_weighted(&s, fx, 0, by).map(|o| o[2])
+                        };
+                        Some([
+                            genie_on(&s, &all, LinkWeight::Equal),
+                            genie_on(&s, &all, LinkWeight::PowerOfTwo),
+                            genie_on(&s, &all, LinkWeight::Quotient),
+                            genie_on(&s, &rest, LinkWeight::Equal),
+                            front(&metric, LinkWeight::Equal)?,
+                            front(&metric, LinkWeight::PowerOfTwo)?,
+                            front(&front_of(1), LinkWeight::Equal)?,
+                            front(&front_of(1), LinkWeight::PowerOfTwo)?,
+                        ])
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let all: Vec<[bool; 8]> = r.into_iter().flatten().collect();
+            if all.len() != frames {
+                eprintln!("rxlink weights: {} of {frames} frames run", all.len());
+            }
+            let count = |f: &dyn Fn(&[bool; 8]) -> bool| all.iter().filter(|&o| f(o)).count();
+            let c: Vec<String> = (0..8)
+                .map(|i| format!("{:.4}", count(&|o| o[i]) as f64 / all.len().max(1) as f64))
+                .collect();
+            let pairs: Vec<String> = [0, 4, 6]
+                .map(|i| {
+                    let (l, g) = (count(&|o| o[i] && !o[i + 1]), count(&|o| !o[i] && o[i + 1]));
+                    format!("{l}/{g}")
+                })
+                .to_vec();
             println!("  {snr:>4} {}   {}", c.join(" "), pairs.join("  "));
         }
     }
@@ -1171,6 +1291,10 @@ fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("hard") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
         return hard(n.unwrap_or(400));
+    }
+    if std::env::args().nth(1).as_deref() == Some("weights") {
+        let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
+        return weights(n.unwrap_or(400));
     }
     if std::env::args().nth(1).as_deref() == Some("masters") {
         let n = std::env::args().nth(2).and_then(|s| s.parse().ok());
