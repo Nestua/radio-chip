@@ -1861,7 +1861,7 @@ mod tests {
         assert_eq!(tones(&t, &t), [fft_bin(7)]);
         // The sum of the two symbols, not one of them.
         let mut u = t;
-        u[fft_bin(7)] = (-8, -1);
+        u[fft_bin(7)] = (-8, 1);
         assert!(tones(&t, &u).is_empty());
         // Left out of a weighted link, kept in one that is not.
         let mut fx = FixedOfdmConfig::default();
