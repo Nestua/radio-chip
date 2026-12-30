@@ -2717,7 +2717,8 @@ mod tests {
     }
 
     /// The samples `master_rebuild` puts back are turned back by the event's step: a signal
-    /// of period 16 with a carrier offset stands still over them, 16 samples apart.
+    /// of period 16 with a carrier offset stands still over them, 16 samples apart. Every
+    /// sample of the correlators' window is the new master's, on the phase of the next one.
     #[test]
     fn a_rebuilt_history_turns_with_the_step() {
         let mut rng = crate::channel::Rng::new(0xac00);
@@ -2752,6 +2753,15 @@ mod tests {
                 front.push_link(adc(x, w), &[adc(y, v)]);
                 if before == 0 && front.master == 1 && n >= 660 + 40 {
                     moved = true;
+                    // The whole window is chain 1's samples, sample k turned back by n + 1 − k
+                    // steps from the phase that follows sample n.
+                    for k in n + 1 - PAIR_LEN..=n {
+                        let phase = front.phase - front.step * (n + 1 - k) as i64;
+                        let phase = phase.rem_euclid(1 << fx.nco_phase_bits);
+                        let want = nco_mix(front.others[0].y.get(k), phase, &fx).unwrap();
+                        let got = front.z.z.map(|w| i64::from(w[k % PAIR_LEN]));
+                        assert_eq!((got[0], got[1]), want, "step {step}, sample {k} at {n}");
+                    }
                     // z(k)·z*(k − 16) over the rebuilt samples that hold the signal.
                     let c = (676..n).fold((0.0, 0.0), |c, k| {
                         let z = |k: usize| front.z.z.map(|w| f64::from(w[k % PAIR_LEN]));
