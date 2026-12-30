@@ -2,7 +2,8 @@
 
 Status: **accepted** (the founder, 2026-12-15: option A as proposed; proposed by Claude the same day) · **amended**
 2026-12-22 by two searching chains and the stronger as the master (Q26; the amendment below, its text
-approved by the founder on 2026-12-23) · settles the item
+approved by the founder on 2026-12-23) · **amended** 2026-12-30: which of the two is the master (Q43,
+the last amendment below) · settles the item
 "More than one chain (ADR 0009, R0-17): one data path per chain up to the equaliser, or
 shared; combining" in ADR 0010's Open list · amends nothing decided.
 
@@ -155,8 +156,8 @@ integer data path, four chains, detector B on, 4000 frames a point):
    eight chains were not run.
 2. Detector A's C, P₁, P₂ and the rise's two sums are added over chains 0 and 1 before the one
    comparison, with θ² = 126/2¹⁰ and ρ = 1289/2¹⁰ (1 dB). One chain keeps 185/2¹⁰ and 2 dB.
-3. At an event the master becomes the chain of the two with the more power over the last 64
-   samples. The latch, the rotator, the LTF search and the decision read its samples. It stays
+3. (Replaced on 2026-12-30, the amendment below.) At an event the master becomes the chain of
+   the two with the more power over the last 64 samples. The latch, the rotator, the LTF search and the decision read its samples. It stays
    while the search has a candidate or a decision is under way. **This changes Q12** (chain 0
    always the master).
 4. Detector B, the hold and the rail check stay chain 0's (Q25, Q16). The hand-off is unchanged.
@@ -179,6 +180,63 @@ unequal noise, the choice on longer frames and other rates, eight chains, Dopple
 
 **Reversible.** The number of searching chains is a build parameter; 1 is Q12's front. Nothing
 is built before the first receiver of four chains.
+
+## Amendment, 2026-12-30: the master is the cleanest of the chains whose level rose (Q43)
+
+**In plain words.** Two antennas search together, and one of them leads. Until now the louder one
+did. The louder one can be the one with more noise, and then packets are lost. Now the one with the
+cleanest signal leads, among those whose level went up when the packet came. An antenna that hears
+only a steady tone looks very clean, but its level did not go up.
+
+**This replaces point 3 of the amendment of 2026-12-22.** Its other points stay.
+
+**Decision** (the founder agreed to the rule on 2026-12-30; built with the first receiver of four
+chains).
+1. A chain has risen when its own mean power over detector A's recent window is above 0 and at least
+   3/2 of the mean over its reference window. Both sums are those of the detector's rise.
+2. At an event the master becomes, of the two chains, one that has risen before one that has not, and
+   between two that have the one with the larger detector A metric |C|²/(P₁·P₂); on a tie chain 0.
+   Where neither has risen the master stays as it is.
+3. As before, the master stays while the search has a candidate or a decision is under way, and the
+   latch, the rotator, the LTF search and the decision read its samples. **New:** when the master
+   changes, the correlators' history is filled again from the new master's last 127 samples.
+4. The model is `FixedRxConfig::master_by` = `MasterBy::MetricRisen` with `master_rebuild`. The
+   model's default stays the power until the RTL of the four-chain receiver takes this rule.
+
+**Evidence** (`docs/gates/rx_front.md`, the two R0-17 entries of 2026-12-30; `rxlink hard 2000`, four
+chains, 6 Mb/s, TGn D, +2 dB):
+
+| Frames decoded | the louder (2026-12-22) | **this rule** | a perfect front |
+|---|---|---|---|
+| all chains alike | 0.961 | 0.952 | 0.973 |
+| chain 0's gain 12 dB down | 0.848 | 0.882 | 0.904 |
+| chain 1 with 3 dB more noise | 0.793 | 0.842 | 0.900 |
+| chain 1 with 6 dB more noise | 0.300 | 0.511 | 0.573 |
+| chain 0 with 6 dB more noise | 0.340 | 0.493 | 0.577 |
+| chain 0 dead | 0.814 | 0.800 | 0.876 |
+| chain 0 hears only noise | 0.813 | 0.793 | 0.876 |
+| chain 0 hears only a quiet tone | 0.814 | 0.799 | 0.876 |
+
+- False events on noise are the same: 27 in 8·10⁸ samples for both rules, no acquisition.
+- **What it costs** against the louder: up to 2 points where a chain is dead or hears only noise and
+  at 20 m/s, up to 1 where all are alike, 1.6 with eight chains at −1 dB.
+
+**What it does not solve.** A loud tone on a searching chain, near the packet's level: no rule tried
+stands it (2 dB: 0.300 and 0.354 with this rule, 0.029 and 0.031 with the louder, a perfect front
+0.447 and 0.485; at −1 dB the louder is 3 points ahead). The search then has a candidate before the packet comes, and that holds the master.
+
+**Not known: the price in hardware.** The rise's sums and the metric's exist in the detector for the
+sum of the chains; per chain they are to be kept, compared at an event only. The refill is 127
+rotations. Neither is synthesised; the RTL's probe decides, as for the amendment before.
+
+**Not chosen.**
+- The larger metric alone, first proposed on 2026-12-30 and withdrawn the same day: a chain that hears
+  only a constant tone wins it, and nothing is decoded.
+- The larger |C|: as good with 3 dB more noise, behind with 6 dB (0.448 and 0.431).
+- The larger rise alone: 2 to 4 points behind the metric with all chains alike.
+
+**Not measured:** AWGN, three chains, a gain step on a chain with a tone, interference that comes and
+goes.
 
 ## Open
 
