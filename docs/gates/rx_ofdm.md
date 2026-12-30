@@ -2392,3 +2392,73 @@ Behind the front with its master by the metric 3 bits lose 0.09 points on averag
 **Still open, before any RTL**
 - The founder's yes (Q44).
 - The middling tones above, on the pilots first: a stricter limit for the four pilots alone is the first thing to try. And what the entry above lists but for the area.
+
+## 2026-12-30 · R0-20 · A tone that stands over its neighbours: the loss on a pilot from about 60 points to about 20
+
+**Question.** The first thing the entry above leaves open: a tone of 30 to 80 steps on top of a packet's chain, too weak for the limit over the groups, cost up to 17 points on the data subcarriers tried there (25 on 26, the band's edge, below) and 60 on a pilot.
+
+**G0, the second condition** (`tones`, `rx_ofdm_fixed.rs`). A subcarrier holds a tone also if the length of its |T1 + T2|² is more than `TONE_BESIDE` = 6 quarters of a bit (a power ratio of about 3) over that of each used subcarrier next to it, and more than `TONE_BESIDE_FLOOR` = 5 (about 2.4) over the fourth smallest of the groups' largest. A channel changes little from one subcarrier to the next, a tone stands alone. `LinkWeight::Equal`, the default, is untouched.
+
+**Tests, seen to fail first:** `a_subcarrier_standing_over_its_neighbours_holds_a_tone` (by hand: both limits, either neighbour, the band's edges and DC, a hole in the channel, uneven groups), and `a_middling_tone_over_a_packet_costs_no_more_than_measured` with its limits from 22 of 100 down to 5 on a subcarrier (10 at 9.2) and from 70 down to 27 on a pilot, 12 for a new case of 50 steps. **Mutants** at 5bf7e97: 28 of 28 fail, 10 of this condition and 18 of the code around it; two that took another group for the floor survived at first and brought the case of uneven groups.
+
+**A tone on top of a packet's chain** (1500 frames a case, 5bf7e97, the set-up of the entry above, outside the reports), in per cent:
+
+| Tone, steps and place | without the chain | **weighted** | without the second condition | not weighted |
+|---|---|---|---|---|
+| 40 on subcarrier 9 | 94.7 | 97.1 | 90.6 | 94.2 |
+| 50 on it | 94.1 | 97.4 | 79.4 | 61.3 |
+| 60 on it | 94.3 | 98.7 | 83.8 | 13.9 |
+| 60, a tenth of a spacing beside | 95.5 | 96.9 | 79.8 | 18.7 |
+| 70, a fifth beside | 93.9 | 96.8 | 87.3 | 21.5 |
+| 100, half a spacing beside | 94.7 | 94.7 | 94.8 | 98.7 |
+| 50 on 8, beside a pilot | 94.5 | 96.6 | 72.2 | 46.3 |
+| 50 on 26, the band's edge | 94.2 | 96.7 | 69.7 | 44.9 |
+| 30 on pilot 7 | 94.7 | 86.9 | 77.4 | 78.7 |
+| 40 on pilot −21 | 95.5 | 78.8 | 42.0 | 25.4 |
+| 40 on pilot −7 | 93.8 | 78.6 | 34.9 | 16.8 |
+| 40 on pilot 7 | 94.9 | 82.3 | 43.6 | 25.1 |
+| **40 on pilot 21** | 94.9 | **76.9** | 37.8 | 14.0 |
+| 50 on pilot 21 | 94.6 | 91.6 | 51.1 | 0.6 |
+| 60 on pilot 21 | 93.9 | 97.9 | 79.4 | 0.0 |
+| 40, a tenth beside pilot 7 | 94.7 | 74.5 | 43.6 | 27.2 |
+
+- At 6 Mb/s, with one tone on or near a data subcarrier, keeping the chain is in no case measured worse than leaving it out; half a spacing beside, not weighing is better. On a pilot, or a tenth of a spacing beside it, 30 to 50 steps still cost up to about 20 points.
+
+**What it costs without a tone, and what was tried** (`rxlink weights 500`, 15 points, 3 bits behind a perfect front, against the rule of the entry above; the tones 1000 frames a case):
+
+| Rule | without a tone, mean and worst | 40 on pilot 21 | 50 on 9 |
+|---|---|---|---|
+| the entry above | 0 | 36 % | 77 % |
+| the pilots' own limit, 4 for 10 | −4.2, −8.2 | 89 | not touched |
+| 6 over the neighbours, the pilots only | −0.77, −3.2 | 85 | not touched |
+| 6 over the neighbours, no floor | −1.9, −5.6 | 85 | 96 |
+| 8 over the neighbours, no floor | −0.85, −4.0 | 76 | 96 |
+| 6, floor 3 | −0.35, −1.6 | 84 | 98 |
+| **6, floor 5** | **−0.07, −0.8** | **76** | **98** |
+| 8, floor 5 | −0.11, −1.0 | 71 | 96 |
+| 6, floor 7 | −0.04, −0.2 | 62 | 95 |
+
+- Without the floor the cost lies mostly at 6 Mb/s and low SNR: noise alone stands over its neighbours there.
+
+**The review** (paired frames, its own set-up without the front, outside the reports)
+- **Eight chains near the threshold pay more than the four of the table:** 6 Mb/s, TGn D, 6000 frames a point, 56.5 to 55.0 % at −5 dB, 83.4 to 82.5 at −4, 96.0 to 95.8 at −3; on channels of long delay (TGn F, equal paths over 12 samples) 1.0 to 1.5 points at −4 dB, where weighing was already 1 to 2 points under not weighing. Each chain is weaker there and its noise peaks higher over the rest.
+- Two and four chains, 24 and 54 Mb/s, long channels: 0 to −0.4 points.
+- **Two tones on neighbouring subcarriers hide each other:** 50 steps on 9 and 10, 56.2 % with and without the condition, 69.1 without the chain; on pilot 7 and on 8, 36.9. On 9 and 11 58.8 to 83.3.
+- 54 Mb/s, 16 dB, 20 steps on 9 (400 frames): 36.8 to 48.5 %, 66.0 without the chain. 24 Mb/s, 40 on a pilot: 27.5 to 58.0, 56.2 without it.
+
+**The whole report** (`rxlink weights 1000`, 5bf7e97, `reports/rx_link_weights.txt`, 60 points):
+
+| 3 bits behind a perfect front | points | against the entry above, mean | worst |
+|---|---|---|---|
+| 6 Mb/s, four chains | 45 | −0.34 | −1.2 |
+| 6 Mb/s, eight chains | 3 | −0.7 | −0.8 |
+| 24 Mb/s | 6 | +0.02 | −0.2 |
+| 54 Mb/s | 6 | 0.00 | 0.0 |
+| **all** | 60 | **−0.29** | −1.2 |
+
+- **This is four times the −0.07 of the table of what was tried:** that one has only 6 of its 15 points at 6 Mb/s, of 500 frames. Its figures rank the rules, the price of the one taken is this 0.29. Behind the front with its master by the metric it is 0.21, behind the shipped one 0.16. Taken all the same: 18 to 39 points come back where a tone does stand.
+- Weighing with 3 bits still decodes 12.0 points more on average than not weighing (12.3 before), 2 bits 0.32 less than 3.
+
+**For the hardware:** two more lengths of 8 bits held in the pass that makes S, one subcarrier of delay, three comparisons a chain. Not in the area sketch above, and not synthesised.
+
+**Still open:** 30 to 50 steps on a pilot; two tones side by side; weaker tones at 54 Mb/s; eight chains near the threshold, where not weighing is as good or better on long channels; what the entry above lists beside them, the founder's yes (Q44) first.
