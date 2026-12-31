@@ -5644,3 +5644,4 @@ After global routing `co42` had −0.31 ns by the flow's own figure and `co43` �
 - No setup violation at the typical corner, no hold violation at any of the three; setup at the slow corner misses as in every layout. In each mode's replay every output value is right (235 968 in all).
 - **0.82 mm² less, and 3.6 to 3.9 mW more whenever samples come.** The memories take 4.6 mW more in all three modes; the logic and the clock give back up to 1.0. As with detector A's windows, the gain is the area, not the power.
 - The worst path now runs from the search's largest energy to the decision's register `gd_t`.
+- **The second placement says the same.** `co45`: +0.19 / −3.40 ns, hold +0.26 / +0.15 / +0.50, 10.84 mm², 137.2 / 96.7 / 55.3 / 18.7 mW in the order of the table, IR drop 0.13 %, every output value right. So `co46`'s 0.24 % belongs to its placement, not to the netlist.
