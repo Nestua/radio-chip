@@ -5626,4 +5626,22 @@ After global routing `co42` had −0.31 ns by the flow's own figure and `co43` �
 - **Mutants:** detector A, 9 of 9 fail in `det` and in `det_y`. Pilot gains, 3 of 5 fail in `rx_channel_n`; the two that pass change no result: written a clock early (the second pass writes over it), and the four in reverse order (one transceiver uses only the sums of the pairs 0 + 3 and 1 + 2).
 - **Review** (independent, no functional defect), old and new RTL side by side with random stimulus, 0 differences: the ring's comparison in four parts (about 5 800 results at each of W = 4, 12, 16), detector A (787 000 samples, full scale and −4096 included), `rx_channel_n` (1/1, 2/1, 2/2 and 4/2 chains/transceivers, about 5 600 packets and 15 000 drops or resets each). It found one comment without its bound: 8·w + 272 holds from w = 5 on, w + 302 below (306 at W = 4); corrected here and in ADR 0008's note.
 
-**Not measured yet:** a layout of the whole with the two cures, and its power.
+**With the two cures the whole meets 160 MHz.** Two runs of one netlist (`gd25`, source tree `src-sp2`) that differ in the placement seed, `co45` with +0.19 ns and `co46` with +0.22 ns at the end, both without a routing or antenna violation left. A third seed, `co47`, had −0.05 ns after global routing and was stopped there. `co37` is the last layout before the five changes and the latch's memory:
+
+| | `co37` | `co46` |
+|---|---|---|
+| Cells and macros | 11.66 mm² | **10.84** |
+| of it macros and hardened blocks | 5.92 (14) | 6.23 (19) |
+| Flip-flops outside the hardened blocks | 30 956 | 22 333 |
+| Setup at 160 MHz, typical / slow | +0.12 / −3.54 ns | +0.22 / −3.32 ns |
+| Hold, typical / fast / slow, with the pins | +0.24 / +0.11 / +0.42 | +0.32 / +0.19 / +0.53 |
+| 54 Mb/s | 133.5 mW | 137.3 |
+| 6 Mb/s | 92.9 | 96.8 |
+| Noise search | 51.9 | 55.5 |
+| Only the clock running | 19.5 | 19.4 |
+
+- No setup violation at the typical corner, no hold violation at any of the three; setup at the slow corner misses as in every layout. In each mode's replay every output value is right (235 968 in all).
+- **0.82 mm² less, and 3.6 to 3.9 mW more whenever samples come.** The memories take 4.6 mW more in all three modes; the logic and the clock give back up to 1.0. As with detector A's windows, the gain is the area, not the power.
+- The worst path now runs from the search's largest energy to the decision's register `gd_t`.
+
+**Not measured yet:** the IR drop of `co46`.
