@@ -26,6 +26,8 @@
 
 namespace {
 
+constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
+
 constexpr int kYBits = 13;
 constexpr int kMBits = 19;  // M_W = DET_BITS + 6 at DET_BITS = 13 (the vectors' header)
 constexpr long kMLatency = 1;
@@ -112,6 +114,8 @@ struct Gate {
         }
     }
 
+    int junk_age = 0;
+
     void run(const Segment& seg) {
         label = &seg.label;
         want_m.clear();
@@ -128,7 +132,7 @@ struct Gate {
         for (size_t n = 0; n < seg.s.size(); ++n) {
             Sample x = seg.s[n];
             x.cycle = cycle + 1;
-            const int idle = (n % 5 == 4 ? 1 : 0) + (n % 13 == 12 ? 2 : 0);
+            const int idle = R - 1 + (n % 5 == 4 ? 1 : 0) + (n % 13 == 12 ? 2 : 0);
             const bool more = n + 1 < seg.s.size();
             dut.in_next = more && idle == 0;
             dut.in_valid = 1;
@@ -159,14 +163,14 @@ struct Gate {
             ++mismatches;
         }
         junk = true;
-        for (int k = 0; k < 3; ++k) {
-            dut.in_valid = 1;
-            dut.in_next = k < 2;
-            dut.in_re = 0xfff;
-            dut.in_im = 0x1000;
-            tick();
-        }
+        dut.in_valid = 1;
+        dut.in_next = 0;
+        dut.in_re = 0xfff;
+        dut.in_im = 0x1000;
+        tick();
         dut.in_valid = 0;
+        for (int i = 0; i < junk_age; ++i) tick();  // the reset meets it in another stage each time
+        junk_age = (junk_age + 1) % 4;
         dut.rst_n = 0;
         tick();
         junk = false;

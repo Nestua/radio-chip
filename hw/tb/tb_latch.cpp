@@ -173,7 +173,7 @@ struct Gate {
                          s.label.c_str(), ne, ns, nz, n + D, n, n);
             ++mismatches;
         }
-        // Junk in flight when the next segment's reset arrives, fed back to back behind an
+        // Junk in flight when the next segment's reset arrives, the last just before it, behind an
         // event-rich history: after the reset nothing may come out.
         junk = true;
         for (int k = 0; k < 3; ++k) {
@@ -182,6 +182,8 @@ struct Gate {
             dut.in_im = 0x800;
             dut.in_clear = 0;
             tick();
+            dut.in_valid = 0;
+            for (int i = 1; k < 2 && i < R; ++i) tick();
         }
         junk = false;
         quiet = true;

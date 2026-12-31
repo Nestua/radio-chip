@@ -23,6 +23,8 @@
 
 namespace {
 
+constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
+
 constexpr int kXBits = 12;
 constexpr int kYBits = 13;
 constexpr long kYLatency = 0;
@@ -91,6 +93,8 @@ struct Gate {
         }
     }
 
+    int junk_age = 0;
+
     void run(const Segment& seg) {
         label = &seg.label;
         want_y.clear();
@@ -112,6 +116,7 @@ struct Gate {
             dut.in_valid = 0;
             dut.in_re = 0x7ff;  // garbage while idle
             dut.in_im = 0x800;
+            for (int i = 1; i < R; ++i) tick();
             if (n % 5 == 4) tick();
             if (n % 13 == 12) {
                 tick();
@@ -127,13 +132,13 @@ struct Gate {
         }
         // Junk in flight when the next segment's reset arrives: it must not come out.
         junk = true;
-        for (int k = 0; k < 3; ++k) {
-            dut.in_valid = 1;
-            dut.in_re = 0x7ff;
-            dut.in_im = 0x800;
-            tick();
-        }
+        dut.in_valid = 1;
+        dut.in_re = 0x7ff;
+        dut.in_im = 0x800;
+        tick();
         dut.in_valid = 0;
+        for (int i = 0; i < junk_age; ++i) tick();  // the reset meets it in another stage each time
+        junk_age = (junk_age + 1) % 4;
         dut.rst_n = 0;
         tick();
         junk = false;
