@@ -5674,5 +5674,6 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 | Flip-flops outside the hardened blocks | 22 335 | 22 004 |
 
 **G3** at 602f176: `dc_estimate` (1 736 vectors, 248 estimates abandoned), `handoff`, `handoff_n`; at b4713dc, the same logic, also `rx_top` and `rx_top_n`: 0 mismatches. No vector changed. The test bench gives every input garbage outside the clocks in which the contract asks for it.
+- **The synthesised whole** (`gd27`, `clock_gate/g3.sh rx_top`): 0 mismatches on 92 816 samples; the four netlists with a clock gate held open are refused.
 - **Mutants:** 12 of 12 of the estimator fail in `dc_estimate`. In the hand-off, no `first` at all and one that takes the first sum before its last word fail in `handoff`; a `first` one clock early changes nothing, because the sum is read five clocks behind it.
 - **Review** (independent, no functional defect): old and new estimator side by side on 12 million random and extreme inputs, old and new hand-off in lockstep for 200 million clocks with 211 000 declarations and 13 300 resets, one and two chains: 0 differences. It found the simulation's check of the contract too weak, a second `start` for one `first` passed; corrected, and the corrected check stops both kinds of misuse.
