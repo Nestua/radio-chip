@@ -8477,3 +8477,33 @@ The test drove two steps of the rule: a threshold of 9/8, at which the noise on 
 **For the hardware, not built:** a counter of 9 bits, a flag, one compare of the share, one of |C|² with P₁·P₂/2 a chain (each chain's own products; the sum's are there), the second pair of thresholds.
 
 **Open:** the loss that is left with a loud tone is the combining's, which `LinkWeight::Heard` cures (`rx_ofdm.md`, same day); the two together through the whole receiver are not measured. Three chains, a gain step on the tone's chain, HT preambles were not tried.
+
+## 2026-12-31 · R0-17, R0-20 · The two cures of a loud tone together through the whole receiver: 0.395 to 0.768 with it on chain 0
+
+**Question.** The rule above cures the search, the link's weights (`LinkWeight::Heard`, `rx_ofdm.md`) the combining. Each was measured alone. What do four chains decode with both?
+
+**The run** (`rxlink weights 1000`, commit f5a2491, `reports/rx_link_weights.txt`): 63 points of 1000 frames, TGn D, four chains, 6 Mb/s and 60 octets where not said. The two-chain front of the report is now the amendment's (ADR 0013, Q43: the metric among the chains whose level rose, rebuilt) with `steady_out` = 256, in place of the plain metric; its weights are shown with two bits (what Q44 asks for) and three. New rows: the tone on chain 0. The columns behind the perfect and the shipped front are those of #302's report to the last digit.
+
+**With 400 steps of tone and 0.6 of noise on one chain:**
+
+| Tone on | SNR | shipped, alike | shipped, 3 bits | new search, alike | **new search, 2 bits** | a perfect front, 2 bits |
+|---|---|---|---|---|---|---|
+| chain 0 | −1 dB | 0 | 0 | 0.119 | **0.249** | 0.344 |
+| | 0 | 0 | 0 | 0.207 | **0.425** | 0.557 |
+| | +2 | 0 | 0 | 0.395 | **0.768** | 0.875 |
+| chain 1 | −1 | 0.128 | 0.292 | 0.128 | **0.290** | 0.367 |
+| | 0 | 0.244 | 0.525 | 0.244 | **0.526** | 0.601 |
+| | +2 | 0.444 | 0.807 | 0.444 | **0.809** | 0.886 |
+
+- Neither is enough alone: on chain 0 the weights without the search decode nothing, the search without the weights half.
+
+**The other 57 points**, in points of a hundred, mean (worst, best):
+- The new search with two bits against the shipped front without weights: +15.8 (−2.5, +80.3). The worst are 24 and 54 Mb/s with 1000 octets and all chains alike.
+- Of these the search alone +7.5 (−2.3, +79.6), the weights behind it +8.3 (−2.6, +33.9).
+- Three bits against two: +0.14 (−0.6, +1.9). Two are enough here too.
+
+**What the front still loses:** 6.0 points on average against a perfect one, and most with unequal noise. With 6 dB more noise on a searching chain, +2 dB, two bits: 0.761 (chain 1) and 0.694 (chain 0) against 0.917 and 0.906. With it on chain 1 the shipped search of chain 0 alone is the better one (0.832 with three bits against 0.764). The sum of detector A takes the chains alike, as the link did before R0-20.
+
+**Test of the report:** the columns that did not change are the check that the scenes are the same; no code of the receiver changes here.
+
+**Open:** a search that weighs its chains by their noise, or leaves the noisier one out; the price in hardware of the amendment's front.
