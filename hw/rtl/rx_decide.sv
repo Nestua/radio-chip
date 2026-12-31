@@ -34,8 +34,8 @@
 //                residual = the low 16 bits of (−fine angle − coarse), signed; the word
 //                handed on is coarse + residual (no coarse weight: ADR 0007).
 //   res_valid    the result registered: 8·w + 272 cycles after acc_valid when the CORDIC is
-//                free at both requests, one more for each cycle a latch makes the coarse
-//                request wait.
+//                free at both requests and w ≥ 5 (below, w + 302: the fine sum's branch is the
+//                longer one), one more for each cycle a latch makes the coarse request wait.
 // No decision is made (res_valid at once, no sums) when T1 is less than 160 samples into the
 // stream: acc_lapped = 0 and T1 < 160 (the model's checked_sub).
 //

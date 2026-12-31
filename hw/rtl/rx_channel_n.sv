@@ -213,8 +213,8 @@ module rx_channel_n
     logic [GW-1:0]  pg [4];
 
     // No reset and no `drop` in their enable: each is written in the second pass before chan_valid,
-    // and nothing reads them earlier. With the two in it, the reset's way across the chip into these
-    // clock gates failed in the receiver whole (silicon_probe.md, 2026-12-31).
+    // and nothing reads them earlier. With the two in it, the reset's and the drop's way across the chip
+    // into these clock gates failed in the receiver whole (silicon_probe.md, 2026-12-31).
     always_ff @(posedge clk)
         if (s5_v)
             for (int p = 0; p < 4; p++) if (int'(s5_k) == PILOT_BIN[p]) pg[p] <= g_new;

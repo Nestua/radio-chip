@@ -206,8 +206,8 @@ module det_a
     logic                  en1, en2, en3;         // search_en with the sample (stages 1–3)
     logic [RA-1:0]         i1;                     // the sample's index
     // The products are registered as they are: dc_block's output, a wire across the front, a
-    // product and its pair's sum in one clock failed in five of five layouts of the receiver whole
-    // (silicon_probe.md, 2026-12-31). Stage 2's sums take both products of a pair; the
+    // product and its pair's sum in one clock were 0.08 to 1.03 ns late behind the clock tree in
+    // five of five layouts of the receiver whole (silicon_probe.md, 2026-12-31). Stage 2's sums take both products of a pair; the
     // pair's own sum is made behind the registers, for the memory and e16 alone, in a module
     // (lib/sum_alone.sv, ADR 0011).
     logic [PR_W-1:0] a_re1, a_im1, an1;
