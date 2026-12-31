@@ -5,12 +5,12 @@
 // P1 or P2 to 2^30, and a mutant of P1's top bit passed every gate (docs/gates/rx_front.md,
 // 2026-12-01).
 //
-// Each `reset` segment starts from reset. Samples are fed with an idle cycle after every 5th
+// Each `reset` segment starts from reset. Samples come every 8 clocks, one more after every 5th
 // and two after every 13th; C must come (c_valid) exactly kCLatency clock edges after the
 // edge that takes its sample and fire/event kDLatency edges after it (the 4 of make -C hw
 // det less the blocker's one). The threshold register `theta` is the segment's (written
-// during its reset); `search_en` comes with each sample, garbage while idle (Q18). Each segment ends with three junk
-// samples whose fire/event are still in the pipeline at the next reset: none may come out.
+// during its reset); `search_en` comes with each sample, garbage while idle (Q18). Each segment ends with a junk
+// sample whose fire/event is still in the pipeline at the next reset: it may not come out.
 // Exit code 0 = gate passed.
 
 #include <cstdint>

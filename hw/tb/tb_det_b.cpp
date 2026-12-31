@@ -5,10 +5,10 @@
 //
 // Each `reset` segment starts from reset, with the threshold register `theta_b` the
 // segment's (written during its reset); `search_en` comes with each sample, garbage while
-// idle. Samples are fed with an idle cycle after every 5th and two after every 13th. m must
+// idle. Samples come every 8 clocks, one more after every 5th and two after every 13th. m must
 // come (m_valid) kMLatency clock edges after the edge that takes its sample, num and E
 // (s_valid) kSLatency after it, fire/event (out_valid) kDLatency after it. Each segment ends
-// with three junk samples still in the pipeline at the next reset: none may come out.
+// with a junk sample still in the pipeline at the next reset: it may not come out.
 // Exit code 0 = gate passed.
 
 #include <cstdint>

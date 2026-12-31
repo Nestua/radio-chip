@@ -4,10 +4,10 @@
 // detector_trace_fixed bit for bit.
 //
 // Each `reset` segment starts from reset (the blocker's start-up gear and the detector's
-// windows restart). Samples are fed with an idle cycle after every 5th and two after every
+// windows restart). Samples come every 8 clocks, one more after every 5th and two after every
 // 13th; y must come exactly kYLatency clock edges after its sample and fire/event kDLatency
-// edges after it. Each segment ends with three junk samples whose fire/event are still in the
-// pipeline at the next reset: none may come out. Exit code 0 = gate passed.
+// edges after it. Each segment ends with a junk sample whose fire/event is still in the
+// pipeline at the next reset: it may not come out. Exit code 0 = gate passed.
 
 #include <cstdint>
 #include <cstdio>
