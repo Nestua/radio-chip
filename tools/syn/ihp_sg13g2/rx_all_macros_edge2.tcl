@@ -6,7 +6,8 @@
 #   top:    rx_decide's two histories, rx_handoff's history, rx_symbol's two slots, pins
 #           down (R0)
 #   bottom: rx_chan's three and the deinterleaver's four, pins up (MX)
-#   left:   detector A's one and rx_latch's one, pins right (R90)
+#   left:   detector A's one and rx_latch's one, between the four of rx_search's ring, pins
+#           right (R90)
 set block [ord::get_db_block]
 set dbu [$block getDbUnitsPerMicron]
 set core [$block getCoreArea]
@@ -58,11 +59,13 @@ row [expr {$y1 - $e}] 1 R0 [list \
 # 512 x 32) have no room in either row (the top one is 3.6 mm of the core's 4.8, the bottom
 # one 4.3): the macro stands on the left edge, pins towards the core (R90 turns the pins
 # from the bottom side to the right), and beside it the one of rx_latch's line of C, which
-# detector A writes; the two are centred. Until 2026-12-31 six macros of detector A stood
+# detector A writes; two of the four of rx_search's ring (64 x 22) stand below them and two
+# above; the column is centred. Until 2026-12-31 six macros of detector A stood
 # there, and the line was flip-flops.
 set col {}
-foreach {n w} [list {u_front.u_det.u_mem.g_macro512.u_m} $w512 \
-    {u_front.u_latch.u_cline.g_macro512.u_m} $w512] {
+foreach {n w} [list {u_front.u_search.u_ring.g_banks.g_bank\[0\].u_b.g_macros.g22\[0\].u_m} $w22 {u_front.u_search.u_ring.g_banks.g_bank\[0\].u_b.g_macros.g22\[1\].u_m} $w22 \
+    {u_front.u_det.u_mem.g_macro512.u_m} $w512 {u_front.u_latch.u_cline.g_macro512.u_m} $w512 \
+    {u_front.u_search.u_ring.g_banks.g_bank\[1\].u_b.g_macros.g22\[0\].u_m} $w22 {u_front.u_search.u_ring.g_banks.g_bank\[1\].u_b.g_macros.g22\[1\].u_m} $w22] {
   # (Not there in a hardened front: rx_all.sh's HARD.)
   if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
   lappend col $n $w
