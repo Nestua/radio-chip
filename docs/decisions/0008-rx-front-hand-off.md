@@ -391,8 +391,10 @@ decision engine is written.**
   the 161 a start delay of 20 samples gives (six to spare, eight before). What a period
   hands on is the model's `push` as before.
   **Note, 2026-12-31 (the founder's yes of that date, Q46; `docs/gates/silicon_probe.md`).**
-  The decision's squares are taken on two multipliers instead of six, a clock later. The
-  decision is 8·w + 271 cycles: 367 of 460 at w = 12 (399 with no back-off).
+  The decision's squares are taken on two multipliers instead of six, a clock later, and
+  the search's ring stands in the flow's macros, whose late word gives the grid's
+  comparison a register, another clock. The decision is 8·w + 272 cycles: 368 of 460 at
+  w = 12 (20 % to spare; 400, 13 %, with no back-off).
 - **R = 6 no longer fits** by the same formula (about 460 clocks against 390 at L = 71, the
   correlations being the long pole). ADR 0006's fallback clock is given up with option C;
   if 160 MHz does not close on a board, the fallback is the unfolded decision correlator

@@ -4,7 +4,7 @@
 //!
 //! References: the decisions are those of `RxFrontFixed::push` (`decide`, gated in
 //! `g2_rx_front.rs`), bit for bit; the clock counts are the schedule's table worked by hand
-//! (G0 in `docs/gates/rx_front.md`): 8·w + 271 clocks at a fold of 4, against a budget of
+//! (G0 in `docs/gates/rx_front.md`): 8·w + 272 clocks at a fold of 4, against a budget of
 //! (L − D)·R − 23 + 3.
 
 #![allow(clippy::unwrap_used)]
@@ -273,7 +273,7 @@ fn each_way_out_of_a_decision_is_taken() {
             };
             seen[way] += 1;
             // A decision that ends early is still given its whole schedule.
-            assert_eq!((r.done, r.budget), (367, 460));
+            assert_eq!((r.done, r.budget), (368, 460));
         }
         seen
     };
@@ -294,21 +294,22 @@ fn each_way_out_of_a_decision_is_taken() {
 #[test]
 fn a_decision_ends_at_the_clock_the_schedule_says() {
     let t = DecisionTiming::default();
-    // 8·w + 271 clocks from the acceptance strobe to the registered result, fold 4 (270
+    // 8·w + 272 clocks from the acceptance strobe to the registered result, fold 4 (271
+    // before the comparison of the ring's word had a register; 270
     // before the three squares of a pair took turns on two multipliers; 268
     // before the history's words had a register behind the memory: one cycle more to the
     // coarse request, one more from the last rotated word).
-    assert_eq!(schedule_len(12, &t), 367);
-    assert_eq!(schedule_len(16, &t), 399);
-    assert_eq!(schedule_len(8, &t), 335);
+    assert_eq!(schedule_len(12, &t), 368);
+    assert_eq!(schedule_len(16, &t), 400);
+    assert_eq!(schedule_len(8, &t), 336);
     // A fold of 8 (16 multipliers) adds 4 clocks to each of the 2·w − 1 correlations that
     // hold the window, and one to the last.
     let slow = DecisionTiming { fold: 8, ..t };
-    assert_eq!(schedule_len(12, &slow), 367 + 4 * 23 + 4);
-    // Where the fine sum is the long pole: w + 300 and the result's register.
-    assert_eq!(schedule_len(2, &t), 2 + 300 + 1);
-    assert_eq!(schedule_len(4, &t), 4 + 300 + 1);
-    assert_eq!(schedule_len(5, &t), 8 * 5 + 271);
+    assert_eq!(schedule_len(12, &slow), 368 + 4 * 23 + 4);
+    // Where the fine sum is the long pole: w + 301 and the result's register.
+    assert_eq!(schedule_len(2, &t), 2 + 301 + 1);
+    assert_eq!(schedule_len(4, &t), 4 + 301 + 1);
+    assert_eq!(schedule_len(5, &t), 8 * 5 + 272);
 
     for (name, x, backoff) in scenes() {
         let cfg = with_backoff(backoff);
@@ -344,7 +345,7 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
         assert_eq!(accepted(&runs), accepted(&plain), "phase {phase}");
         for r in &runs {
             // The rotation waits for the coarse angle; the fine angle has clocks to spare.
-            assert_eq!(r.done, 367 + r.coarse_wait);
+            assert_eq!(r.done, 368 + r.coarse_wait);
             coarse += r.coarse_wait;
             fine += r.fine_wait;
         }
@@ -352,28 +353,28 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
     // Each decision met the latch once with each of its two requests.
     assert_eq!((coarse, fine), (plain.len(), plain.len()));
     // With no cycle to spare (a model latency of 53 samples leaves 49·8 − 20 = 372, and a
-    // search five cycles longer 367), the one wait is one too many.
+    // search four cycles longer 368), the one wait is one too many.
     let mut tight = cfg.clone();
     tight.decision_latency = 53;
-    let eight = DecisionTiming {
-        search_latency: t.search_latency + 5,
+    let seven = DecisionTiming {
+        search_latency: t.search_latency + 4,
         ..t
     };
-    let fits = run_schedule(&x, &tight, &fx, &eight, &no_idle, &no_latch).unwrap();
-    assert!(fits.iter().all(|r| (r.done, r.budget) == (367, 367)));
+    let fits = run_schedule(&x, &tight, &fx, &seven, &no_idle, &no_latch).unwrap();
+    assert!(fits.iter().all(|r| (r.done, r.budget) == (368, 368)));
     let late = (0..32)
         .filter(|&phase| {
             let latch = move |clock: usize| clock % 32 == phase;
-            run_schedule(&x, &tight, &fx, &eight, &no_idle, &latch) == Err(ScheduleError::Late)
+            run_schedule(&x, &tight, &fx, &seven, &no_idle, &latch) == Err(ScheduleError::Late)
         })
         .count();
     assert!((1..=fits.len()).contains(&late), "{late}");
     // The stream's own latches: under a tone the detector's events go on while decisions
     // are made. An event's latch asks 6 cycles after its sample, in the event's own cycle
-    // (`rx_latch` behind `det_a`, whose squares take two clocks; 5 before that). A decision's requests come
-    // 23 + w + 103 and 23 + w + 279 cycles after a sample's: 6 more than a multiple of 8 at
-    // w = 16 (no back-off), where both meet the latch; at 50 ns (the meeting before the
-    // two-clock squares), at 100 ns and with the default neither does.
+    // (`rx_latch` behind `det_a`). A decision's requests come
+    // 23 + w + 104 and 23 + w + 280 cycles after a sample's: 6 more than a multiple of 8 at
+    // w = 15 (a back-off of 50 ns), where both meet the latch; with no back-off, at 100 ns
+    // and with the default neither does.
     let tone = tone_scene(0x5c);
     let own = |backoff: f64| {
         let runs = run(&tone, &with_backoff(backoff), &t);
@@ -386,13 +387,13 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
             runs.iter().map(|r| r.fine_wait).sum::<usize>(),
         )
     };
-    let (met, before, missed, more) = (own(0.0), own(50.0), own(200.0), own(100.0));
+    let (met, none, missed, more) = (own(50.0), own(0.0), own(200.0), own(100.0));
     println!(
-        "own latches met: {met:?} without back-off, {before:?} at 50 ns, {missed:?} at 200 ns, \
+        "own latches met: {met:?} at 50 ns, {none:?} without back-off, {missed:?} at 200 ns, \
          {more:?} at 100 ns"
     );
     assert!(met.0 > 0 && met.1 > 0, "{met:?}");
-    assert_eq!((before, missed, more), ((0, 0), (0, 0), (0, 0)));
+    assert_eq!((none, missed, more), ((0, 0), (0, 0), (0, 0)));
     // Below w = 5 the fine sum's branch is the longer one, and its wait is the one that
     // counts (back-off 600 ns, w = 4).
     let narrow = with_backoff(600.0);
@@ -402,7 +403,7 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
         for r in run_schedule(&x, &narrow, &fx, &t, &no_idle, &latch).unwrap() {
             assert_eq!(
                 r.done,
-                305 + r.fine_wait.max(r.coarse_wait.saturating_sub(2))
+                306 + r.fine_wait.max(r.coarse_wait.saturating_sub(2))
             );
             fine += r.fine_wait;
         }
@@ -425,11 +426,11 @@ fn the_memories_hold_what_the_schedule_reads() {
         let w = 16 - (backoff / 50.0) as usize;
         let runs = run(&x, &cfg, &t);
         // The oldest sample read is the coarse sum's first, T1 − 160 with T1 at the
-        // earliest n − 189 − 2·w. It is read w + 3 cycles after the strobe, itself D = 4
+        // earliest n − 189 − 2·w. It is read w + 4 cycles after the strobe, itself D = 4
         // samples and 23 cycles behind sample n: the newest sample written by the end of
-        // that cycle is n + 4 + (23 + w + 3) / 8.
+        // that cycle is n + 4 + (23 + w + 4) / 8.
         let spare = runs.iter().map(|r| r.history_spare).min().unwrap();
-        let oldest = 349 + 2 * w + 4 + (26 + w) / 8;
+        let oldest = 349 + 2 * w + 4 + (27 + w) / 8;
         assert!(spare >= 512 - (oldest + 1), "{name}: {spare}");
         assert!(spare <= 512 - (oldest + 1) + w, "{name}: {spare}");
         // The energy ring: position imax = j − 63 − w is read first, in the strobe's clock.
@@ -523,26 +524,28 @@ fn what_does_not_fit_is_refused() {
     let x = frames_scene(4, 20.0, 0x81);
     let t = DecisionTiming::default();
     let late = |t: DecisionTiming| run_schedule(&x, &cfg, &fx, &t, &no_idle, &no_latch);
-    // The decision's correlator folded over 8 takes 463 clocks of the 460: late, since the
-    // history's words have a register behind the memory (460 of 460 before). With a search
-    // three cycles shorter it fits with none to spare, and one wait at the CORDIC is late.
+    // The decision's correlator folded over 8 takes 464 clocks of the 460: late, since the
+    // history's words have a register behind the memory (460 of 460 before). With the
+    // search and its correlator four cycles shorter together it fits with none to spare,
+    // and one wait at the CORDIC is late.
     assert_eq!(
         late(DecisionTiming { fold: 8, ..t }).unwrap_err(),
         ScheduleError::Late
     );
     let f8 = DecisionTiming {
         fold: 8,
+        corr_latency: t.corr_latency - 1,
         search_latency: t.search_latency - 3,
         ..t
     };
     let fits = late(f8).unwrap();
-    assert!(fits.iter().all(|r| r.done == 463 && r.budget == 463));
+    assert!(fits.iter().all(|r| r.done == 464 && r.budget == 464));
     let once = |clock: usize| clock % 32 == 31;
     assert_eq!(
         run_schedule(&x, &cfg, &fx, &f8, &no_idle, &once).unwrap_err(),
         ScheduleError::Late
     );
-    // 6 clocks per sample: (64 − 4)·6 − 20 = 340 clocks for 367.
+    // 6 clocks per sample: (64 − 4)·6 − 20 = 340 clocks for 368.
     assert_eq!(
         late(DecisionTiming {
             clocks_per_sample: 6,

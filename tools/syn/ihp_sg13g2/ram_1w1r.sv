@@ -15,7 +15,7 @@
 //
 // DEPTH ≤ 64 is built from the 64-word macros (every store of the data path, rx_data); a
 // memory of up to 512 words and 32 bits is one RM_IHPSG13_2P_512x32_c2_bm_bist (rx_handoff's
-// history, 2026-11-28); anything else keeps the behavioural body (flip-flops). The width is covered by macros of
+// history, 2026-11-28); one of 65 to 128 words wider than that is two banks of 64-word macros; anything else keeps the behavioural body (flip-flops). The width is covered by macros of
 // 32 and 22 bits, the cheapest mix: ≤ 22 one 22; ≤ 32 one 32; ≤ 44 two 22; ≤ 54 32 + 22;
 // ≤ 64 two 32 (the unused bits tied off).
 
@@ -44,7 +44,7 @@ module ram_1w1r #(
 `else
     localparam bit MID_FLOPS = 1'b0;
 `endif
-    if (DEPTH > 512 || W > 64 || (DEPTH > 64 && W > 32)
+    if (DEPTH > 512 || W > 64 || (DEPTH > 128 && W > 32)
         || (MID_FLOPS && DEPTH > 64 && DEPTH < 512)) begin : g_flops
         // The words stand behind one clock gate that opens for a write: the synthesis gives each word a
         // gate of its own, and without this one the clock runs to all of them all the time.
@@ -53,6 +53,19 @@ module ram_1w1r #(
         clock_gate u_we (.clk, .en(we), .gclk(wclk));
         always_ff @(posedge clk)  if (re) rdata <= mem[raddr];
         always_ff @(posedge wclk) if (we) mem[waddr] <= wdata;
+    end else if (DEPTH > 64 && W > 32) begin : g_banks
+        // Two banks of 64 words (rx_search's ring, 81 × 44, since 2026-12-31), each by this
+        // module's own mix of 64-word macros; the bank read is kept for the clock its word comes.
+        logic         rb;
+        logic [W-1:0] q [2];
+        always_ff @(posedge clk) if (re) rb <= raddr[6];
+        for (genvar b = 0; b < 2; b++) begin : g_bank
+            ram_1w1r #(.W(W), .DEPTH(64), .CHECK_COLLISION(CHECK_COLLISION)) u_b (
+                .clk, .we(we && waddr[6] == 1'(b)), .waddr(waddr[5:0]), .wdata,
+                .re(re && raddr[6] == 1'(b)), .raddr(raddr[5:0]), .rdata(q[b])
+            );
+        end
+        assign rdata = q[rb];
     end else if (DEPTH > 64) begin : g_macro512
         // One 512 × 32 macro (rx_handoff's history, 512 × 24): the unused bits tied off.
         logic [31:0] din, dout;

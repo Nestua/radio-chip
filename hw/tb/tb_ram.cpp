@@ -102,6 +102,13 @@ int main(int argc, char** argv) {
         dut.clk = 1;
         dut.eval();
         dut.clk = 0;
+        // the word stands to the next edge, whatever the address and the enable do meanwhile
+        dut.h_re_a = !hra;
+        dut.h_raddr_a = ha ^ 511;
+        dut.h_re_b = !hrb;
+        dut.h_raddr_b = hb ^ 511;
+        dut.c_re = !cre;
+        dut.c_raddr = ca ^ 127;
         dut.eval();
         check("h.a", cyc, dut.h_rdata_a, pa);
         check("h.b", cyc, dut.h_rdata_b, pb);
