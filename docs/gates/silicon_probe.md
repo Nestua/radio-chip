@@ -5659,3 +5659,20 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 **Synthesis** of the whole (netlist `gd26`, source tree `src-sp3`): 275 clock gates and 22 335 flip-flops, two more than `gd25`. `clock_gate/g3.sh rx_top` on it: 0 mismatches on 92 816 samples, and the four netlists with a clock gate held open are refused.
 
 **Not measured yet:** a layout with it. The whole meets 160 MHz without it (`co46`).
+
+## 2026-12-31 — R0-19: the hand-off's offset estimator with four multipliers instead of sixteen
+
+**0.24 mm² less, the same offsets in the same clock.** `dc_estimate` makes S = A·Σ₂ − e·Σ₁ and S·d* once a packet. Its sixteen half-width products each had a multiplier of their own, at work for a few clocks of a packet; each chain of the hand-off has such a block.
+
+**How.** Three complex products X·K are made one after the other by the same four multipliers, a component of X against K, then the other one against K turned by a quarter. Two of them need only the first long symbol's sum and the CFO word: |d|² = d*·d (two squarers less) and Σ₁·e. That sum is there 64 clocks before the second, so they are made in between: a new input `first`, 9 clocks before `start` at least, takes the place of `pre`. Behind `start` only S·d* is left. S is made in `start`'s own clock, a clock earlier than before, and that pays for the second pass through the multipliers. `done` stays 17 clocks after `start`; no contract of the hand-off changes.
+
+**Area** of the whole, synthesis only (netlists `gd26`, `gd27`; source trees `src-sp3`, `src-sp4` = b4713dc):
+
+| | sixteen | **four** |
+|---|---|---|
+| The whole | 10.733 mm² | **10.492** |
+| Flip-flops outside the hardened blocks | 22 335 | 22 004 |
+
+**G3** at 602f176: `dc_estimate` (1 736 vectors, 248 estimates abandoned), `handoff`, `handoff_n`; at b4713dc, the same logic, also `rx_top` and `rx_top_n`: 0 mismatches. No vector changed. The test bench gives every input garbage outside the clocks in which the contract asks for it.
+- **Mutants:** 12 of 12 of the estimator fail in `dc_estimate`. In the hand-off, no `first` at all and one that takes the first sum before its last word fail in `handoff`; a `first` one clock early changes nothing, because the sum is read five clocks behind it.
+- **Review** (independent, no functional defect): old and new estimator side by side on 12 million random and extreme inputs, old and new hand-off in lockstep for 200 million clocks with 211 000 declarations and 13 300 resets, one and two chains: 0 differences. It found the simulation's check of the contract too weak, a second `start` for one `first` passed; corrected, and the corrected check stops both kinds of misuse.
