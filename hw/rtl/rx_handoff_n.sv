@@ -366,7 +366,9 @@ module rx_handoff_n
     // The offset from the sums (dc_estimate.sv): started when both are registered, in
     // t + 131; registered 17 cycles later, in EST_LEN.
     // Each slice's dc_estimate: its 17 cycles are fixed, so the control keeps none of it.
-    logic est_start;
+    // It begins with the first sum, registered a symbol before the second, in t + 67.
+    logic est_first, est_start;
+    assign est_first = open && !dc_v && ec == 8'(LTF_SYMBOL_LEN + 3);
     assign est_start = open && !dc_v && ec == 8'(2 * LTF_SYMBOL_LEN + 3);
 
     // ---------------------------------------------------------------- the replay's rotator
@@ -419,7 +421,7 @@ module rx_handoff_n
     for (genvar c = 0; c < NCH; c++) begin : g_slice
         rx_hand_slice u_slice (
             .clk, .in_valid, .wr_cnt, .in_re(in_re[c]), .in_im(in_im[c]), .rd_en, .rd_ptr,
-            .declare, .w_v, .w_second, .est_start, .cfo(cfo_q), .rst_n, .c2, .s2,
+            .declare, .w_v, .w_second, .est_first, .est_start, .cfo(cfo_q), .rst_n, .c2, .s2,
             .v0, .v1, .v2, .v3, .v4, .wp, .rp, .out_re(out_re[c]), .out_im(out_im[c])
         );
     end

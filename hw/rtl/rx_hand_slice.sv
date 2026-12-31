@@ -9,7 +9,8 @@
 //
 // In cycles, as rx_handoff_n's text: the history's word is in rq_word two cycles after its
 // address (rd_en with rd_ptr); the sums take it with w_v (w_second: the second long symbol);
-// dc_estimate starts with est_start and holds its offset from 17 cycles later; the rotator's
+// dc_estimate prepares from est_first, when the first symbol's sum is there, starts with
+// est_start and holds its offset from 17 cycles later; the rotator's
 // stages 1 to 4 follow the word with the control's v0 … v4, c2 and s2 being stage 2's table
 // values; a sample is written to the buffer at wp with v4 and shown at rp.
 
@@ -34,6 +35,7 @@ module rx_hand_slice
     input  wire logic                     declare,
     input  wire logic                     w_v,
     input  wire logic                     w_second,
+    input  wire logic                     est_first,
     input  wire logic                     est_start,
     input  wire logic signed [P-1:0]      cfo,
     input  wire logic signed [Q-1:0]      c2,
@@ -90,13 +92,12 @@ module rx_hand_slice
     add_alone #(.W(S_W)) u_s2_re (.a(s2_re), .b(S_W'(w_re)), .y(s2n_re));
     add_alone #(.W(S_W)) u_s2_im (.a(s2_im), .b(S_W'(w_im)), .y(s2n_im));
 
-    // The offset from the sums (dc_estimate.sv): started when both are registered, in
-    // t + 131; registered 17 cycles later, in EST_LEN. The last word of the sums is the cycle
-    // before start's.
+    // The offset from the sums (dc_estimate.sv): prepared from t + 67 on, when the first is
+    // registered, started when both are, in t + 131; registered 17 cycles later, in EST_LEN.
     logic est_done;
     logic signed [X_W-1:0] dc_re, dc_im;
     dc_estimate u_est (
-        .clk, .rst_n, .pre(w_v), .start(est_start), .cfo, .s1_re, .s1_im, .s2_re, .s2_im,
+        .clk, .rst_n, .first(est_first), .start(est_start), .cfo, .s1_re, .s1_im, .s2_re, .s2_im,
         .done(est_done), .dc_re, .dc_im
     );
 

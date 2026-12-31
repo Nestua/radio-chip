@@ -4,10 +4,11 @@
 //
 // usage: sim_dc_estimate <vectors.txt>
 //
-// Per vector: the CFO word a cycle or more before start (the module's contract), the sums
-// with start; pre in the cycle before start only; 0 to 3 idle cycles between vectors, the inputs then garbage. Every 7th vector
-// is first started with other sums and abandoned by a new start 1 to 16 cycles later: the
-// abandoned estimate gives no done, the new one its own. Registers start from random values.
+// Per vector: first with the CFO word and the first sum, start with the second sum 9 to 12 cycles
+// later (the module's contract: 9 at least), each input garbage in every other cycle but the
+// first sum's 5 behind first; 0 to 3 idle cycles between vectors. Every 7th vector is first run
+// with other sums and another CFO word and abandoned 1 to 16 cycles after its start by the new
+// first: the abandoned estimate gives no done, the new one its own. Registers start from random values.
 // Exit code 0 = passed.
 
 #include <cstdint>
@@ -24,6 +25,7 @@
 namespace {
 
 constexpr int kLatency = 17;
+constexpr int kPrep = 9;
 constexpr int kXBits = 12;
 constexpr int kSBits = 18;
 constexpr int kPBits = 22;
@@ -57,37 +59,53 @@ struct Gate {
         return done;
     }
 
-    void sums(const Vec& v, long long twist) {
+    void sum1(const Vec& v, long long twist) {
         const uint32_t m = (1u << kSBits) - 1;
         dut.s1_re = static_cast<uint32_t>(v.s1r ^ twist) & m;
         dut.s1_im = static_cast<uint32_t>(v.s1i + twist) & m;
+    }
+
+    void sum2(const Vec& v, long long twist) {
+        const uint32_t m = (1u << kSBits) - 1;
         dut.s2_re = static_cast<uint32_t>(v.s2r - twist) & m;
         dut.s2_im = static_cast<uint32_t>(v.s2i ^ (twist << 3)) & m;
     }
 
+    void word(long long cfo) { dut.cfo = static_cast<uint32_t>(cfo) & ((1u << kPBits) - 1); }
+
     void idle(int cycles) {
         dut.start = 0;
+        dut.first = 0;
         for (int i = 0; i < cycles; ++i) stray += cycle();
     }
 
-    void run(const Vec& v, size_t k) {
-        dut.cfo = static_cast<uint32_t>(v.cfo) & ((1u << kPBits) - 1);
-        idle(static_cast<int>(k % 4));
-        dut.pre = 1;                    // in the last cycle before start and in no other
-        idle(1);
-        dut.pre = 0;
-        if (k % 7 == 3) {
-            // An estimate started on other sums and abandoned.
-            sums(v, 0x1234 + static_cast<long long>(k));
-            dut.start = 1;
-            stray += cycle();
-            idle(static_cast<int>(k % 16));
-            ++abandoned;
-        }
-        sums(v, 0);
+    // first … start: the preparation, `gap` cycles more than it needs, and start's own cycle.
+    void begin(const Vec& v, long long cfo, long long twist, int gap) {
+        word(cfo);
+        sum1(v, twist);
+        sum2(v, twist + 0x155);
+        dut.first = 1;
+        stray += cycle();
+        word(~cfo);
+        idle(5);
+        sum1(v, twist + 0x2aa);
+        idle(kPrep - 6 + gap);
+        sum2(v, twist);
         dut.start = 1;
         stray += cycle();
         dut.start = 0;
+        sum2(v, twist + 0x3c3);
+    }
+
+    void run(const Vec& v, size_t k) {
+        idle(static_cast<int>(k % 4));
+        if (k % 7 == 3) {
+            // An estimate of other sums, abandoned by the next first.
+            begin(v, v.cfo ^ 0x1555, 0x1234 + static_cast<long long>(k), 0);
+            idle(static_cast<int>(k % 16));
+            ++abandoned;
+        }
+        begin(v, v.cfo, 0, static_cast<int>(k / 4 % 4));
         for (int c = 1; c <= kLatency; ++c) {
             const bool done = cycle();
             if (c < kLatency && done) fail("done early, cycles after start", k, c, kLatency);
@@ -100,8 +118,8 @@ struct Gate {
             }
         }
         // The offset stays; the inputs may go.
-        sums(v, 0x2aaaa);
-        dut.cfo = ~dut.cfo & ((1u << kPBits) - 1);
+        sum1(v, 0x2aaaa);
+        word(~v.cfo);
         idle(2);
         if (sext(dut.dc_re, kXBits) != v.dcr || sext(dut.dc_im, kXBits) != v.dci)
             fail("offset moved after done", k, sext(dut.dc_re, kXBits), v.dcr);
@@ -136,7 +154,7 @@ int main(int argc, char** argv) {
     Gate g;
     g.dut.rst_n = 0;
     g.dut.start = 0;
-    g.dut.pre = 0;
+    g.dut.first = 0;
     g.cycle();
     g.cycle();
     g.dut.rst_n = 1;
