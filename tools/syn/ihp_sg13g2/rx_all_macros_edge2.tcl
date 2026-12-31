@@ -60,7 +60,7 @@ row [expr {$y1 - $e}] 1 R0 [list \
 # turns the pins from the bottom side to the right). Until 2026-12-31 six macros stood there.
 set col {}
 foreach {n w} [list {u_front.u_det.u_mem.g_macro512.u_m} $w512] {
-  # (Not there when the store is flip-flops: rx_all.sh's RAM_MID_FLOPS=1.)
+  # (Not there in a hardened front: rx_all.sh's HARD.)
   if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
   lappend col $n $w
 }

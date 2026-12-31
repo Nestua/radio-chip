@@ -10,7 +10,7 @@
 # files since): its macros' views, constraint and settings (the memory wrappers are those beside this file), with the front's
 # sources and the files that config lacks added (a file it names is not added again), the
 # top replaced
-# and fourteen macros placed by hand (MACROS_TCL below; twelve with RAM_MID_FLOPS=1). rx_latch's line and rx_search's ring stay flip-flops, as
+# and its macros placed by hand (MACROS_TCL below). rx_latch's line and rx_search's ring stay flip-flops, as
 # in front_mem_blocks.sh.
 #
 # The hold margin asked of the repair is 0.3 ns (the founder, 2026-12-02), whatever the
@@ -79,7 +79,7 @@ OUT_CLOCK_LATENCY=${OUT_CLOCK_LATENCY-2.0}; IN_CLOCK_LATENCY=${IN_CLOCK_LATENCY-
 # Only rx_all_macros_edge2.tcl places every macro of today's RTL: the others have no place for detector A's
 # memories, and macros_placed.tcl then stops the flow; they repeat runs of trees from before those.
 # MACROS_TCL=<file beside this one> (rx_all_macros_edge2.tcl unless given): the placement
-# of the fourteen macros. The default has every macro on the top or the bottom edge of the
+# of the macros. The default has every macro on the top or the bottom edge of the
 # core and the three history macros side by side: ec1 to ec4 closed with it in four seeds,
 # +0.27 to +0.34 ns, where the placement before (rx_all_macros.tcl with the channel) failed
 # in four of four, in the two read on nets with pins on both sides of a history macro

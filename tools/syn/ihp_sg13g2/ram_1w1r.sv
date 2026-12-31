@@ -37,7 +37,7 @@ module ram_1w1r #(
 );
     // RAM_MID_FLOPS (defined by rx_all.sh when asked): a memory of 65 to 511 words keeps the
     // flip-flops in place of a 512-word macro, so that its logic is not drawn to a macro's
-    // place: detector A's store of 256 (R0-08c) put detector A 2.6 mm from dc_block in ra1
+    // place: detector A's store of 256 (R0-08c; since 2026-12-31 its memory is one of 512) put detector A 2.6 mm from dc_block in ra1
     // and ra2 (silicon_probe.md, 2026-12-16).
 `ifdef RAM_MID_FLOPS
     localparam bit MID_FLOPS = 1'b1;
