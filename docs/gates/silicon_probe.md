@@ -5645,3 +5645,14 @@ After global routing `co42` had −0.31 ns by the flow's own figure and `co43` �
 - **0.82 mm² less, and 3.6 to 3.9 mW more whenever samples come.** The memories take 4.6 mW more in all three modes; the logic and the clock give back up to 1.0. As with detector A's windows, the gain is the area, not the power.
 - The worst path now runs from the search's largest energy to the decision's register `gd_t`.
 - **The second placement says the same.** `co45`: +0.19 / −3.40 ns, hold +0.26 / +0.15 / +0.50, 10.84 mm², 137.2 / 96.7 / 55.3 / 18.7 mW in the order of the table, IR drop 0.13 %, every output value right. So `co46`'s 0.24 % belongs to its placement, not to the netlist.
+
+## 2026-12-31 — R0-19: SIGNAL's window flags in registers of their own
+
+**No change of behaviour, no clock more, a shorter head of the receiver's longest control path.** After the two cures above, the worst path after placement in two runs of the whole of three (`co45` −2.07 ns, `co46` −0.44; netlist `gd25`) started at `rx_data_n`'s count of windows `idx_q`. It went through "more than 2" and "no data window yet" into `rx_end`, and from there as `drop` into every block of the data path in the same clock. In `co46` the comparison took 1.1 of the path's 6.6 ns.
+
+Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q` = 3, the same as no data window behind SIGNAL's). They are set on the edge that completes a window and cleared by a packet's first beat.
+
+**G3** at `e64d01a`: `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n` 0 mismatches. A check in the simulation stops it when a flag and the count disagree inside a packet.
+- **Mutants**, with that check taken out: 3 of 4 fail in `rx_data` (`sig_done` a window early, `sig_last` kept up, `sig_last` a window late). `sig_done` not cleared by a new packet passes every vector: none has a mark before SIGNAL's window in a run's second packet or later. The new check stops the simulation on it.
+
+**Not measured yet:** synthesis and a layout with it.
