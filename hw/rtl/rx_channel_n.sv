@@ -212,6 +212,13 @@ module rx_channel_n
     // g at −21, −7, 7, 21 (declared before its first use: the probe's slang refuses a later one)
     logic [GW-1:0]  pg [4];
 
+    // No reset and no `drop` in their enable: each is written in the second pass before chan_valid,
+    // and nothing reads them earlier. With the two in it, the reset's way across the chip into these
+    // clock gates failed in the receiver whole (silicon_probe.md, 2026-12-31).
+    always_ff @(posedge clk)
+        if (s5_v)
+            for (int p = 0; p < 4; p++) if (int'(s5_k) == PILOT_BIN[p]) pg[p] <= g_new;
+
     // ---- each transceiver's pilot gains (ADR 0013 decision 2) ------------------------------------
     // One transceiver: g at the pilots. More: Σ_{i∈t} |Hs_i|² at each pilot, rounded at the
     // link's shift and saturated as g is, a stage-5 register a transceiver.
@@ -530,7 +537,6 @@ module rx_channel_n
             if (s4_v && s4_p1 && s4_full > largest) largest <= s4_full;
             if (s5_v) begin
                 gsum <= gsum_a;
-                for (int p = 0; p < 4; p++) if (int'(s5_k) == PILOT_BIN[p]) pg[p] <= g_new;
             end
 
             unique case (state)
