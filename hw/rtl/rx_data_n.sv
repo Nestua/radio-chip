@@ -247,9 +247,13 @@ module rx_data_n
 
     // ------------------------------------------------------------------ the ends
     wire sig_ok    = s_valid && !s_fail;
-    wire sig_done  = idx_q > (K_W+1)'(2);                 // SIGNAL's window complete
+    // idx_q > 2, SIGNAL's window complete, and idx_q = 3, no data window behind it, registers
+    // of their own: the comparisons stood at the head of rx_end, which goes on to every block as
+    // `drop` in the same cycle, and that path failed in the receiver whole
+    // (silicon_probe.md, 2026-12-31).
+    logic sig_done, sig_last;
     // A mark taken before this cycle, SIGNAL complete, no data window: the end with rx_start.
-    wire end_at_v  = sig_ok && mark_q && !ended_q && sig_done && wd_q == '0;
+    wire end_at_v  = sig_ok && mark_q && !ended_q && sig_last;
     assign rx_end  = s_valid && s_fail || o_end_valid || mend_q || end_at_v;
     assign drop    = rx_end;
     always_comb begin
@@ -503,6 +507,13 @@ module rx_data_n
             vseen_q   <= vseen_d;
             vok_q     <= vok_d;
             idx_q     <= idx_d;
+            if (t_new) begin
+                sig_done <= 1'b0;
+                sig_last <= 1'b0;
+            end else if (win_last) begin
+                sig_done <= idx_q >= (K_W+1)'(2);
+                sig_last <= idx_q == (K_W+1)'(2);
+            end
             base_q    <= base_d;
             free_q    <= free_d;
             wd_q      <= wd_d;
@@ -712,6 +723,11 @@ module rx_data_n
         if (rst_n) begin
             if (t_new && open_q) begin
                 $display("rx_data: a first beat with no mark before it");
+                $stop;
+            end
+            if (open_q && (sig_done != (idx_q > (K_W+1)'(2)) ||
+                           sig_last != (sig_done && wd_q == '0))) begin
+                $display("rx_data: SIGNAL's flags do not follow the windows' count");
                 $stop;
             end
             if (fft_v_q && !fft_in_ready[0]) begin
