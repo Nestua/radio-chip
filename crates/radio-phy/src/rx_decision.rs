@@ -95,8 +95,8 @@ const NCO: usize = 4;
 /// The decision's correlator beyond its F cycles of products, as `ltf_corr` is built: the
 /// phase register, select, fold, product, two of sums, the accumulator's last clock.
 const CORR: usize = 7;
-/// |c1 + c2|² behind |c2|² on the same multipliers (1), the square of a sum (3), the running sums (1), the comparisons with the
-/// energy (2).
+/// `|c1 + c2|²` behind `|c2|²` on the same multipliers (1), the square of a sum (3), the
+/// running sums (1), the comparisons with the energy (2).
 const TAIL: usize = 1 + 3 + 1 + 2;
 
 /// What the schedule is laid out against: the clock, the path delays of the blocks around
