@@ -12,8 +12,8 @@
 // cycles after its address: the macro's output is too late in its cycle for logic after it
 // (silicon_probe.md, 2026-12-01).
 //   0 … w        the grid: the ring at imax … imax + w, oldest first. T1 is the last position
-//                whose energy keeps 7/8 of the maximum's; the word registered
-//                behind the memory (a macro's comes late), compared a clock later: T1 in w + 3.
+//                whose energy keeps 7/8 of the maximum's; compared in
+//                parts, the parts registered (a macro's word comes late), T1 in w + 3.
 //   c = w + 4    the final coarse sum: Σ v(T1 − 160 + i)·conj(v(T1 − 144 + i)), i < COARSE_LEN,
 //                v the history narrowed to EST_BITS (half to even), a product a cycle, both
 //                read ports; the sum registered and the CORDIC asked in c + 100.
@@ -187,8 +187,20 @@ module rx_decide
     // ---- the grid
     logic [GW-1:0]    gi;                         // reads issued after the strobe's own
     logic             g_run, gd_v, g_done;
-    logic             gq_v;                       // the ring's word, registered
-    logic [E_W-1:0]   gq_e;
+    // word >= keep in four parts of the bits: a macro's word comes late in its clock, and
+    // what the parts say together opens t1x's clock gate, whose clock comes early. So the
+    // parts are compared before the register and put together behind it.
+    localparam int KP = 4;
+    localparam int KP_W = (E_W + KP - 1) / KP;
+    logic [KP*KP_W-1:0] gd_e, gd_t;
+    logic [KP-1:0]    gq_gt, gq_eq;
+    logic             gq_v, gq_keep;
+    assign gd_e = (KP*KP_W)'(ring_data);
+    assign gd_t = (KP*KP_W)'(keep);
+    always_comb begin
+        gq_keep = 1'b1;
+        for (int p = 0; p < KP; p++) gq_keep = gq_gt[p] || (gq_eq[p] && gq_keep);
+    end
     logic [GW-1:0]    gq_k;
     logic [GW-1:0]    gd_k;                       // offset of the word on ring_data
     logic [POS_W:0]   t1x;                        // T1; the top bit: 2^POS_W or more
@@ -463,9 +475,12 @@ module rx_decide
             if (gd_v) begin
                 gd_k    <= gd_k + 1'b1;
                 gq_k    <= gd_k;
-                gq_e    <= ring_data;
+                for (int p = 0; p < KP; p++) begin
+                    gq_gt[p] <= gd_e[p*KP_W +: KP_W] > gd_t[p*KP_W +: KP_W];
+                    gq_eq[p] <= gd_e[p*KP_W +: KP_W] == gd_t[p*KP_W +: KP_W];
+                end
             end
-            if (gq_v && gq_e >= keep) begin
+            if (gq_v && gq_keep) begin
                 t1x    <= (POS_W+1)'(imax) + (POS_W+1)'(gq_k);
                 t1_far <= lapped;
             end
