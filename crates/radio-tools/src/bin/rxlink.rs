@@ -1242,7 +1242,7 @@ fn weights(frames: usize) -> ExitCode {
     let r24 = |around| (Rate::R24, 1000, [6.0, 8.0, 10.0], around);
     let r54 = |around| (Rate::R54, 1000, [16.0, 18.0, 20.0], around);
     type Row = (&'static str, (Rate, usize, [f64; 3], Around));
-    let rows: [Row; 20] = [
+    let rows: [Row; 21] = [
         ("alike", r6(a)),
         ("chain 1's gain -6 dB", r6(apart([0.0, -6.0]))),
         ("chain 0's gain -6 dB", r6(apart([-6.0, 0.0]))),
@@ -1264,6 +1264,10 @@ fn weights(frames: usize) -> ExitCode {
             r6(deaf(1, 0.6, 4.0)),
         ),
         (
+            "chain 0 hears a tone, 0.6 steps, 400 steps of tone",
+            r6(deaf(0, 0.6, 400.0)),
+        ),
+        (
             "chain 1 hears a tone, 0.6 steps, 400 steps of tone",
             r6(deaf(1, 0.6, 400.0)),
         ),
@@ -1279,8 +1283,8 @@ fn weights(frames: usize) -> ExitCode {
         ),
         ("eight chains", (Rate::R6, 60, [-4.0, -3.0, -1.0], eight)),
     ];
-    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by what they hear to 1 bit  2 bits  3 bits  24 bits  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric, rebuilt: alike  1 bit  3 bits | behind A,B (shipped): alike  3 bits");
-    println!("# then lost/gained against alike: perfect front 1 bit, 3 bits; metric 1 bit, 3 bits; shipped 3 bits");
+    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by what they hear to 1 bit  2 bits  3 bits  24 bits  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric among the risen, rebuilt, a chain with a steady tone out: alike  2 bits  3 bits | behind A,B (shipped): alike  3 bits");
+    println!("# then lost/gained against alike: perfect front 1 bit, 3 bits; 2A,B 2 bits, 3 bits; shipped 3 bits");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
         for snr in snrs {
@@ -1289,14 +1293,19 @@ fn weights(frames: usize) -> ExitCode {
                 .position(|&l| l == snr)
                 .unwrap_or(snr as usize + 100);
             let worse = usize::from(
-                around.dead != Some(0) && around.gain_db[0] == 0.0 && around.noise_db[0] == 0.0,
+                around.dead != Some(0)
+                    && around.deaf.is_none_or(|d| d.0 != 0)
+                    && around.gain_db[0] == 0.0
+                    && around.noise_db[0] == 0.0,
             );
             let all: Vec<usize> = (0..around.chains).collect();
             let rest: Vec<usize> = all.iter().copied().filter(|&c| c != worse).collect();
-            let metric = FixedRxConfig {
+            // The amendment's master (ADR 0013, Q43), a chain with a steady tone out.
+            let two = FixedRxConfig {
                 master_chains: 2,
-                master_by: MasterBy::Metric,
+                master_by: MasterBy::MetricRisen,
                 master_rebuild: true,
+                steady_out: STEADY_OUT,
                 ..front_of(3)
             };
             let n = threads();
@@ -1316,9 +1325,9 @@ fn weights(frames: usize) -> ExitCode {
                             genie_on(&s, &all, LinkWeight::Heard(3)),
                             genie_on(&s, &all, LinkWeight::Heard(24)),
                             genie_on(&s, &rest, LinkWeight::Equal),
-                            front(&metric, LinkWeight::Equal)?,
-                            front(&metric, LinkWeight::Heard(1))?,
-                            front(&metric, LinkWeight::Heard(3))?,
+                            front(&two, LinkWeight::Equal)?,
+                            front(&two, LinkWeight::Heard(2))?,
+                            front(&two, LinkWeight::Heard(3))?,
                             front(&front_of(1), LinkWeight::Equal)?,
                             front(&front_of(1), LinkWeight::Heard(3))?,
                         ])
