@@ -199,32 +199,36 @@ module det_a
     smul_alone #(.AW(D), .BW(D)) u_m_xi_xi (.a(x_im), .b(x_im), .y(m_xi_xi));
 
     // ---- stage 1: products, add/subtract/full-window flags
-    logic signed [PR_W:0]  a_re1, a_im1;                 // x(k)·conj(x(n))
-    logic [PR_W-1:0]       ak1, an1;                    // |x(k)|², |x(n)|²
+    logic signed [2*D-1:0] rr1, ii1, ir1, ri1;     // x(k)·conj(x(n)) = rr1 + ii1 + j·(ir1 − ri1)
+    logic signed [2*D-1:0] xr1, xi1;               // |x(n)|² = xr1 + xi1
+    logic [PR_W-1:0]       ak1;                    // |x(k)|²
     logic                  add1, sub1, full1, v1;
     logic                  en1, en2, en3;         // search_en with the sample (stages 1–3)
     logic [RA-1:0]         i1;                     // the sample's index
-    // The sum of each pair of products is a module too (lib/sum_alone.sv, ADR 0011): behind
-    // the product it is the cycle's second carry chain, and as an expression here
-    // x(k)·conj(x(n))'s failed in one seed of the receiver whole
-    // (docs/gates/silicon_probe.md, 2026-12-04).
-    logic [PR_W:0]   a_re1_n, a_im1_n;
-    logic [PR_W-1:0] an1_n;
-    sum_alone #(.W(PR_W+1), .NA(2), .NB(0)) u_a_re1
-        (.a({(PR_W+1)'(m_kr_xr), (PR_W+1)'(m_ki_xi)}), .b('0), .y(a_re1_n));
-    sum_alone #(.W(PR_W+1), .NA(1), .NB(1)) u_a_im1
-        (.a((PR_W+1)'(m_ki_xr)), .b((PR_W+1)'(m_kr_xi)), .y(a_im1_n));
+    // The products are registered as they are: dc_block's output, a wire across the front, a
+    // product and its pair's sum in one clock failed in five of five layouts of the receiver whole
+    // (silicon_probe.md, 2026-12-31). Stage 2's sums take both products of a pair; the
+    // pair's own sum is made behind the registers, for the memory and e16 alone, in a module
+    // (lib/sum_alone.sv, ADR 0011).
+    logic [PR_W-1:0] a_re1, a_im1, an1;
+    sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_a_re1
+        (.a({PR_W'(rr1), PR_W'(ii1)}), .b('0), .y(a_re1));
+    sum_alone #(.W(PR_W), .NA(1), .NB(1)) u_a_im1
+        (.a(PR_W'(ir1)), .b(PR_W'(ri1)), .y(a_im1));
     sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_an1
-        (.a({PR_W'(m_xr_xr), PR_W'(m_xi_xi)}), .b('0), .y(an1_n));
+        (.a({PR_W'(xr1), PR_W'(xi1)}), .b('0), .y(an1));
     logic [E_W-1:0]    e16 [0:LAG-1];              // |x|² of the last 16, by the number mod 16 (registers)
     // A sample every 8 clocks at the fewest: each stage's data are taken with its valid only,
     // so that the synthesis can stop their clock in the other seven (ADR 0004).
     always_ff @(posedge clk) begin
         if (in_valid) begin
-            a_re1 <= signed'(a_re1_n);
-            a_im1 <= signed'(a_im1_n);
+            rr1   <= m_kr_xr;
+            ii1   <= m_ki_xi;
+            ir1   <= m_ki_xr;
+            ri1   <= m_kr_xi;
+            xr1   <= m_xr_xr;
+            xi1   <= m_xi_xi;
             ak1   <= PR_W'(e16[ni[$clog2(LAG)-1:0]]);  // sample n−16's, its place taken by n's
-            an1   <= an1_n;
             add1  <= int'(n) >= LAG;
             sub1  <= int'(n) >= DEPTH;
             full1 <= int'(n) >= DEPTH - 1;
@@ -256,8 +260,8 @@ module det_a
     assign m_re = |slot;
     always_comb begin
         case (1'b1)
-            slot[1]: begin m_wa = {3'b000, i1[DA-1:0]}; m_wd = P_W'(a_re1[PR_W-1:0]); end
-            slot[2]: begin m_wa = {3'b001, i1[DA-1:0]}; m_wd = P_W'(a_im1[PR_W-1:0]); end
+            slot[1]: begin m_wa = {3'b000, i1[DA-1:0]}; m_wd = P_W'(a_re1); end
+            slot[2]: begin m_wa = {3'b001, i1[DA-1:0]}; m_wd = P_W'(a_im1); end
             slot[3]: begin m_wa = {3'b010, i1[DA-1:0]}; m_wd = P_W'(an1); end
             default: begin m_wa = {1'b1, i1};           m_wd = s_sum; end
         endcase
@@ -300,14 +304,14 @@ module det_a
     logic                  full2, v2;
     logic [C_W-1:0]        c_re_n, c_im_n;
     logic [P_W-1:0]        p1_n, p2_n;
-    sum_alone #(.W(C_W), .NA(2), .NB(1)) u_c_re
-        (.a({C_W'(a_re1), unsigned'(c_re)}), .b(sub1 ? C_W'(s_re1) : '0), .y(c_re_n));
-    sum_alone #(.W(C_W), .NA(2), .NB(1)) u_c_im
-        (.a({C_W'(a_im1), unsigned'(c_im)}), .b(sub1 ? C_W'(s_im1) : '0), .y(c_im_n));
+    sum_alone #(.W(C_W), .NA(3), .NB(1)) u_c_re
+        (.a({C_W'(rr1), C_W'(ii1), unsigned'(c_re)}), .b(sub1 ? C_W'(s_re1) : '0), .y(c_re_n));
+    sum_alone #(.W(C_W), .NA(2), .NB(2)) u_c_im
+        (.a({C_W'(ir1), unsigned'(c_im)}), .b({C_W'(ri1), sub1 ? C_W'(s_im1) : C_W'(0)}), .y(c_im_n));
     sum_alone #(.W(P_W), .NA(2), .NB(1)) u_p1
         (.a({P_W'(ak1), p1}), .b(sub1 ? P_W'(so1) : '0), .y(p1_n));
-    sum_alone #(.W(P_W), .NA(2), .NB(1)) u_p2
-        (.a({P_W'(an1), p2}), .b(sub1 ? P_W'(sq1) : '0), .y(p2_n));
+    sum_alone #(.W(P_W), .NA(3), .NB(1)) u_p2
+        (.a({P_W'(xr1), P_W'(xi1), p2}), .b(sub1 ? P_W'(sq1) : '0), .y(p2_n));
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             c_re <= '0;
@@ -331,8 +335,8 @@ module det_a
 
     // ---- the rise's running sum S (from the first sample)
     logic [P_W-1:0]  s_sum_n;
-    sum_alone #(.W(P_W), .NA(2), .NB(1)) u_s_sum
-        (.a({P_W'(an1), s_sum}), .b(sub1 ? P_W'(so1) : '0), .y(s_sum_n));
+    sum_alone #(.W(P_W), .NA(3), .NB(1)) u_s_sum
+        (.a({P_W'(xr1), P_W'(xi1), s_sum}), .b(sub1 ? P_W'(so1) : '0), .y(s_sum_n));
     always_ff @(posedge clk) begin
         if (!rst_n)  s_sum <= '0;
         else if (v1) s_sum <= s_sum_n;
