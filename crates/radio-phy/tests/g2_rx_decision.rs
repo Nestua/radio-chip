@@ -295,7 +295,7 @@ fn each_way_out_of_a_decision_is_taken() {
 fn a_decision_ends_at_the_clock_the_schedule_says() {
     let t = DecisionTiming::default();
     // 8·w + 272 clocks from the acceptance strobe to the registered result, fold 4 (271
-    // before the grid's comparison had a register; 270
+    // before the ring's word had a register; 270
     // before the three squares of a pair took turns on two multipliers; 268
     // before the history's words had a register behind the memory: one cycle more to the
     // coarse request, one more from the last rotated word).

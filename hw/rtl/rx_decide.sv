@@ -12,8 +12,8 @@
 // cycles after its address: the macro's output is too late in its cycle for logic after it
 // (silicon_probe.md, 2026-12-01).
 //   0 … w        the grid: the ring at imax … imax + w, oldest first. T1 is the last position
-//                whose energy keeps 7/8 of the maximum's; the comparison registered
-//                behind the memory's word (a macro's comes late), T1 in w + 3.
+//                whose energy keeps 7/8 of the maximum's; the word registered
+//                behind the memory (a macro's comes late), compared a clock later: T1 in w + 3.
 //   c = w + 4    the final coarse sum: Σ v(T1 − 160 + i)·conj(v(T1 − 144 + i)), i < COARSE_LEN,
 //                v the history narrowed to EST_BITS (half to even), a product a cycle, both
 //                read ports; the sum registered and the CORDIC asked in c + 100.
@@ -187,7 +187,8 @@ module rx_decide
     // ---- the grid
     logic [GW-1:0]    gi;                         // reads issued after the strobe's own
     logic             g_run, gd_v, g_done;
-    logic             gq_v, gq_keep;              // the word's comparison, registered
+    logic             gq_v;                       // the ring's word, registered
+    logic [E_W-1:0]   gq_e;
     logic [GW-1:0]    gq_k;
     logic [GW-1:0]    gd_k;                       // offset of the word on ring_data
     logic [POS_W:0]   t1x;                        // T1; the top bit: 2^POS_W or more
@@ -462,9 +463,9 @@ module rx_decide
             if (gd_v) begin
                 gd_k    <= gd_k + 1'b1;
                 gq_k    <= gd_k;
-                gq_keep <= ring_data >= keep;
+                gq_e    <= ring_data;
             end
-            if (gq_v && gq_keep) begin
+            if (gq_v && gq_e >= keep) begin
                 t1x    <= (POS_W+1)'(imax) + (POS_W+1)'(gq_k);
                 t1_far <= lapped;
             end

@@ -38,7 +38,7 @@
 //! | Cycles | What | Reads |
 //! |---|---|---|
 //! | 0 … w | the grid: the energies at imax … imax + w, oldest first; the last one that keeps 7/8 of the maximum is T1 | ring, one a cycle |
-//! | w + 3 | T1 registered (the word, the comparison's register, T1) | |
+//! | w + 3 | T1 registered (the memory's word, its register, the comparison and T1) | |
 //! | c = w + 4 … c + 95 | the final coarse sum: product i from y(T1 − 160 + i) and y(T1 − 144 + i), narrowed to E bits, one product a cycle on one complex multiplier | port 0 and port 1 |
 //! | c + 100 | the sum registered (the words 2: the memory's own register and one behind it; narrowed 1, the product 1, the accumulator 1); the CORDIC asked. A latch asking in the same cycle goes first and the decision asks again in the next | |
 //! | g + 1 | the sum at the CORDIC's input, g the cycle it is granted (the arbiter's register) | |
@@ -59,8 +59,8 @@
 //! macro's output comes 4.0 ns after its clock at 160 MHz, and logic behind it in the same
 //! cycle failed in the open flow or closed by 0.2 ns (`docs/gates/silicon_probe.md`,
 //! 2026-12-01). The energy ring's word (81 words, four small macros in
-//! the open flow) goes into its comparison in the cycle it comes, and the comparison has a
-//! register (2026-12-31).
+//! the open flow) has a register behind it too, and is compared from there
+//! (2026-12-31).
 //!
 //! The stage counts of blocks that exist are theirs (`cordic_arb`, `nco`, the memory; the
 //! correlator's are `ltf_corr`'s with F in place of 8). Those of blocks not yet written
@@ -81,8 +81,8 @@ use std::collections::BTreeSet;
 
 /// A synchronous memory's read: the word is registered the cycle after its address.
 const MEM: usize = 1;
-/// The grid's comparison of a ring's word, registered (2026-12-31: a macro's word comes late).
-const KEEP: usize = 1;
+/// The register behind the energy ring's word (2026-12-31: a macro's word comes late).
+const RING_REG: usize = 1;
 /// A read of the history: the memory's own cycle and a register behind its output.
 const HIST: usize = MEM + 1;
 /// From a registered pair of memory words to the registered sum: the narrowing, the
@@ -260,7 +260,7 @@ fn result_at(last_rotation_read: usize, fold: usize, fine_granted: usize) -> usi
 /// w ≥ 5.
 pub fn schedule_len(w: usize, t: &DecisionTiming) -> usize {
     let fold = t.fold.max(1);
-    let coarse = w + MEM + KEEP + 1 + 1;
+    let coarse = w + MEM + RING_REG + 1 + 1;
     let coarse_ask = coarse + COARSE_LEN - 1 + HIST + MAC;
     let fine = coarse + COARSE_LEN;
     let fine_ask = fine + 2 * FINE_LEN - 1 + HIST + MAC;
@@ -450,8 +450,8 @@ pub fn run_schedule(
                 sym = Some(acc.imax + k);
             }
         }
-        // T1 registered: the last word, its comparison, T1.
-        let grid = ring.last(0) + MEM + KEEP + 1;
+        // T1 registered: the last word, its register, the comparison.
+        let grid = ring.last(0) + MEM + RING_REG + 1;
 
         let mut run = DecisionRun {
             accepted_at: n,
