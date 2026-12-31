@@ -8574,3 +8574,36 @@ The test drove two steps of the rule: a threshold of 9/8, at which the noise on 
 - A strong frame on one chain and 60 samples later a weak one only on the other: 0.823 to 0.473. The reference still holds the strong one. From 150 samples on, a SIFS among them, no difference.
 
 **For the hardware, not built:** k is two compares of the references, a shift of five words by 0 to 2 a chain; the tone's compare is the one `steady_out` needs too.
+
+## 2026-12-31 — R0-17: what the search over two chains costs in hardware, a sketch
+
+ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its amendment of 2026-12-30 left the price of the master's rule open. **It comes to about 0.86 mm² more than one chain's search, nearly twice the estimate.** A sketch, not RTL of the chip and not a gate: it stands on no vectors.
+
+**What was drawn** (`fd.sv`, not in the repo): everything behind the two chains' running sums. The steady tones that leave, the one level (`level_shift` = 2), the sum and its threshold and rise, the master among the risen, the refill's phases and addresses.
+- One set of squarers, P₁·P₂ and the threshold's comparison serves three times a sample: chain 0 and chain 1 with θ² = 512/2¹⁰, which is the steady rule, then the levelled sum with its own θ.
+- The master's compare, |C₀|²·(P₁P₂)₁ < |C₁|²·(P₁P₂)₀ at full width, goes nine bits a clock from the low end, seven clocks.
+- **Checked** in simulation against the rules written out in exact arithmetic: 400 000 random samples, one in eight clocks, tones, equal chains and chains without power among them (277 850 fires, 67 279 with a chain out): no difference in fire, rise, the master and its hold. The refill was not checked.
+- The check found one mistake, now mended: the next sample's product was overwritten by the compare's last shift.
+
+**Area**, IHP SG13G2, after synthesis at 160 MHz, typical corner (runs `fd2`, `dm3`):
+
+| Part | mm² |
+|---|---|
+| the sketch | 0.784 |
+| what it takes the place of: one chain's squarers, P₁·P₂, threshold and rise | −0.381 |
+| the second chain's own part of `det_a` (products, sums, registers) | +0.283 |
+| its windows' memory, one macro of 512 × 32 (`silicon_probe.md`, 2026-12-31) | +0.151 |
+| its DC blocker | +0.022 |
+| **the second searching chain** | **+0.859** |
+
+- The first subtraction leaves out some 0.02 mm² of registers, so the sum is a little high.
+- With detector A's memories as they were until today the second chain would have brought six macros, 0.498 mm² in place of 0.151: 1.21 in all.
+- The sketch placed and routed: 0.803 mm² of cells, no routing violation, setup −0.03 ns at the end (q → `steady`, `fire`: the comparison and the AND behind it in one clock; `det_a` has had a register there since Q15, the sketch has not). It does not close as it is.
+
+**Where it can shrink, not tried:** the six 13 × 13 multipliers of the products serve one clock in eight, one set could serve both chains (0.105 mm² less, some 0.005 back for a held sample and the selectors); the master's compare (about 0.13 mm²) could use the squarers, idle five clocks in eight.
+
+**The refill.** 127 rotations, one a clock, on the present oscillator: 0.8 µs, 16 samples, in which it has its own sample to turn every eighth clock. The correlator takes a sample in eight clocks; it would have to take the refill's into its window without correlating. Neither is drawn.
+
+**Not in it:** the selectors of the master's samples for the latch, the search and the decision, the refill's path into the correlator, detector B, the control.
+
+**Open:** the price goes back to ADR 0013, as its amendment asks (Q45, the founder): 0.76 mm² by count with the products shared, 0.86 as drawn.
