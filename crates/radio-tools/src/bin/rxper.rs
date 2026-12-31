@@ -23,6 +23,8 @@
 //! - `taps`: the front's long-training taps narrower than eight bits (`tap_bits`, both
 //!   correlators): frames missed, started elsewhere and lost, paired with the eight-bit taps
 //!   (`docs/gates/rx_front.md`, open question 12).
+//! - `tapsfa`: packets that are none, declared with each of those widths: noise under an open
+//!   detector, short training symbols with noise, with a symbol sent twice or with a tone behind.
 //! - `softg2`: the G2 sweep of the soft-value format (R0-09): the candidates on the same
 //!   frames, fine grids around the 10 % crossings, AWGN and TGn B, D and E.
 //!
@@ -1018,6 +1020,80 @@ fn taps(frames: usize) {
     }
 }
 
+/// `tapsfa`: false acquisitions against the taps' width, on streams that open a search.
+fn taps_false(streams: usize) {
+    const BITS: [u32; 6] = [8, 7, 6, 5, 4, 3];
+    const KINDS: [&str; 4] = [
+        "noise, threshold at a quarter",
+        "STF, then noise",
+        "STF, then a random symbol sent twice",
+        "STF, then a tone",
+    ];
+    println!(
+        "\n## acquisitions declared with no packet there, {streams} streams a row, the same for every width of the taps {BITS:?}.\n\
+         # 4000 samples of noise at −40 dBFS; from the second row on ten short training symbols at 10 dB behind the first 400, then what the row says for the time of the long ones"
+    );
+    let rx = RxConfig::new(FS);
+    for (kind, label) in KINDS.iter().enumerate() {
+        let n = threads();
+        let parts = par(|t| {
+            let mut count = [0usize; BITS.len()];
+            for number in (t..streams).step_by(n) {
+                let mut rng = Rng::new(mix(77_000 + kind as u64, number as u64));
+                let mut x = vec![(0.0, 0.0); 4000];
+                if kind > 0 {
+                    // The preamble of a packet, its long symbols taken out: 160 samples of short
+                    // ones, then 160 of the row's own.
+                    let f = frame(&[0u8; 20], Rate::R6);
+                    let level = mean_power(&f).sqrt();
+                    let hz = (rng.uniform() * 2.0 - 1.0) * 8e6;
+                    let first = 2.0 * PI * rng.uniform();
+                    let twice: Vec<C> = (0..64)
+                        .map(|_| {
+                            let a = 2.0 * PI * rng.uniform();
+                            (level * a.cos(), level * a.sin())
+                        })
+                        .collect();
+                    for (k, v) in x.iter_mut().skip(400).take(320).enumerate() {
+                        *v = match (k, kind) {
+                            (0..160, _) => f.get(k).copied().unwrap_or_default(),
+                            (_, 2) => twice[(k - 160 + 32) % 64],
+                            (_, 3) => {
+                                let a = first + 2.0 * PI * hz / FS * k as f64;
+                                (level * a.cos(), level * a.sin())
+                            }
+                            _ => (0.0, 0.0),
+                        };
+                    }
+                    let offset = (rng.uniform() * 2.0 - 1.0) * 40e-6 * CARRIER_HZ;
+                    x = frequency_offset(&x, offset, FS, 2.0 * PI * rng.uniform());
+                    x = awgn(&x, 10.0, level * level, &mut rng);
+                } else {
+                    x = awgn(&x, 0.0, 1.0, &mut rng);
+                }
+                let gain =
+                    f64::from(ADC_FULL_SCALE) * (10f64.powf(-4.0) / mean_power(&x[1000..])).sqrt();
+                let adc = to_adc(&x, gain);
+                for (c, &tap_bits) in count.iter_mut().zip(&BITS) {
+                    let mut front = FixedRxConfig {
+                        tap_bits,
+                        ..FixedRxConfig::default()
+                    };
+                    if kind == 0 {
+                        front.theta_num /= 4;
+                    }
+                    *c += usize::from(acquire_fixed(&adc, &rx, &front).is_some());
+                }
+            }
+            count
+        });
+        let sum: Vec<String> = (0..BITS.len())
+            .map(|i| format!("{:>6}", parts.iter().map(|p| p[i]).sum::<usize>()))
+            .collect();
+        println!("{label:<38} | {}", sum.join(" "));
+    }
+}
+
 /// Samples from the FFT window of T1 to the end of SIGNAL's window, and the periods the
 /// decoder takes from the beat that completes them to its verdict (ADR 0008, decision 3
 /// budgets 600 clocks, 75 periods, from the declaration to SIGNAL decoded; the replay has
@@ -1324,7 +1400,10 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
     let n: Option<usize> = args.next().and_then(|v| v.parse().ok());
-    if matches!(cmd.as_str(), "fixed" | "fixedw" | "stream" | "taps") {
+    if matches!(
+        cmd.as_str(),
+        "fixed" | "fixedw" | "stream" | "taps" | "tapsfa"
+    ) {
         println!("# rxper {cmd}: 12-bit ADC, integer front (acquire_fixed), hand-off of ADR 0008 (handoff_fixed) + rx_ofdm_fixed::decode_ppdu_fixed against the float decoder on the same samples, carrier 5.8 GHz");
     } else {
         println!("# rxper {cmd}: float front (acquire, correct) + rx_ofdm::decode_ppdu_from, carrier 5.8 GHz");
@@ -1569,11 +1648,12 @@ fn main() -> ExitCode {
         "fixedw" => widths(n.unwrap_or(2000)),
         "stream" => streams(n.unwrap_or(2000)),
         "taps" => taps(n.unwrap_or(2000)),
+        "tapsfa" => taps_false(n.unwrap_or(20_000)),
         "sfo" => sfo(n.unwrap_or(40)),
         "timing" => timing(n.unwrap_or(300)),
         _ => {
             eprintln!(
-                "usage: rxper awgn|tgn|sfo|timing|soft|soft2|softg2|softg3|softg4|fixed|fixedf|fixedw|stream|taps [frames]"
+                "usage: rxper awgn|tgn|sfo|timing|soft|soft2|softg2|softg3|softg4|fixed|fixedf|fixedw|stream|taps|tapsfa [frames]"
             );
             return ExitCode::from(2);
         }
