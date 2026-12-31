@@ -5654,5 +5654,6 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 
 **G3** at `e64d01a`: `rx_data`, `rx_data_n`, `rx_top`, `rx_top_n` 0 mismatches. A check in the simulation stops it when a flag and the count disagree inside a packet.
 - **Mutants**, with that check taken out: 3 of 4 fail in `rx_data` (`sig_done` a window early, `sig_last` kept up, `sig_last` a window late). `sig_done` not cleared by a new packet passes every vector: none has a mark before SIGNAL's window in a run's second packet or later. The new check stops the simulation on it.
+- **Review** (independent, no defect): the old and the new `rx_data_n` (one chain) in lockstep with random packets, gaps, cuts and resets, about 93 million cycles and 42 000 packets, 10 700 marks before SIGNAL's window in a run's second packet or later among them: 0 differences. That stimulus catches the fourth mutant too.
 
 **Not measured yet:** synthesis and a layout with it.
