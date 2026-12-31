@@ -568,24 +568,41 @@ fn summed_events(
     for (n, &acquired) in acquired.iter().enumerate() {
         let (mut re, mut im, mut p1, mut p2) = (0i128, 0i128, 0i128, 0i128);
         let (mut short, mut long) = (0i128, 0i128);
-        for y in ys {
+        // Each chain's own reference; the summed search counts a chain below the greatest of them
+        // twice for each of `level_shift` doublings that 2/3 of the greatest still holds.
+        let refs: Vec<i128> = ys
+            .iter()
+            .map(|y| match n {
+                0..80 => 0,
+                _ => (n.saturating_sub(207)..=n - 80).map(|k| e(y[k])).sum(),
+            })
+            .collect();
+        let top = refs.iter().copied().max().unwrap_or(0);
+        for (y, &reference) in ys.iter().zip(&refs) {
             // 48 products of lag 16, the last with sample n; the rise's 64 samples, a gap of
             // 16 and 128 more, zeros before the first.
+            let (mut cr, mut ci, mut a2, mut b2) = (0i128, 0i128, 0i128, 0i128);
             if n >= 16 + 47 {
                 for k in n - 16 - 47..=n - 16 {
                     let (a, b) = (y[k], y[k + 16]);
-                    re += i128::from(a.0 * b.0 + a.1 * b.1);
-                    im += i128::from(a.1 * b.0 - a.0 * b.1);
-                    p1 += e(a);
-                    p2 += e(b);
+                    cr += i128::from(a.0 * b.0 + a.1 * b.1);
+                    ci += i128::from(a.1 * b.0 - a.0 * b.1);
+                    a2 += e(a);
+                    b2 += e(b);
                 }
             }
-            short += (n.saturating_sub(63)..=n).map(|k| e(y[k])).sum::<i128>();
-            if n >= 80 {
-                long += (n.saturating_sub(207)..=n - 80)
-                    .map(|k| e(y[k]))
-                    .sum::<i128>();
+            // A chain as clean as a tone counts once.
+            let tone = a2 * b2 > 0 && 2 * (cr * cr + ci * ci) >= a2 * b2;
+            let mut w = 1i128;
+            for _ in 0..if tone { 0 } else { fx.level_shift } {
+                w *= if 2 * top >= 3 * w * reference { 2 } else { 1 };
             }
+            re += w * cr;
+            im += w * ci;
+            p1 += w * a2;
+            p2 += w * b2;
+            short += w * (n.saturating_sub(63)..=n).map(|k| e(y[k])).sum::<i128>();
+            long += w * reference;
         }
         let fire =
             p1 > 0 && p2 > 0 && (re * re + im * im) * 1024 >= i128::from(fx.theta_num) * p1 * p2;
@@ -657,6 +674,220 @@ fn the_summed_searchs_events_are_its_definitions() {
         found >= 18 && moved >= 12 && acquisitions >= 40,
         "found {found}, moved {moved}, acquired {acquisitions}"
     );
+}
+
+/// The search summed over `chains` chains brought to one level by at most 2^`shift`.
+fn levelled(chains: usize, shift: u32) -> FixedRxConfig {
+    FixedRxConfig {
+        level_shift: shift,
+        ..summed(chains)
+    }
+}
+
+/// `adc` with chain `c`'s samples `gain` times as large.
+fn scaled(mut adc: Vec<Vec<(i16, i16)>>, c: usize, gain: f64) -> Vec<Vec<(i16, i16)>> {
+    for v in &mut adc[c] {
+        let of = |x: i16| (gain * f64::from(x)).round().clamp(-2048.0, 2047.0) as i16;
+        *v = (of(v.0), of(v.1));
+    }
+    adc
+}
+
+/// The search over chains brought to one level follows its definition, for each bound and any
+/// chain the quiet one, and differs from the plain sum.
+#[test]
+fn the_levelled_searchs_events_are_its_definitions() {
+    let cfg = RxConfig::new(FS);
+    let mut moved = [0; 3];
+    for seed in 0..24 {
+        let snr = [-6.0, -3.0, 0.0, 6.0][seed as usize % 4];
+        let frames = [(Rate::R6, 30), (Rate::R6, 20)];
+        let gain = [0.5, 0.35, 0.2, 0.7][seed as usize / 4 % 4];
+        let adc = scene(4, snr, &frames, 500, 300, 8.0, 0xb400 + seed);
+        let adc = scaled(adc, seed as usize % 3, gain);
+        let of = |fx: &FixedRxConfig| {
+            let (events, acquired) = front_events(&adc, &cfg, fx);
+            assert_eq!(
+                events,
+                summed_events(&adc, &cfg, fx, &acquired),
+                "seed {seed} {fx:?}"
+            );
+            events
+        };
+        for (chains, moved) in [2, 3, 4].into_iter().zip(&mut moved) {
+            let plain = of(&levelled(chains, 0));
+            *moved += [1, 2, 5]
+                .iter()
+                .filter(|&&k| of(&levelled(chains, k)) != plain)
+                .count();
+        }
+    }
+    assert!(moved.iter().all(|&m| m >= 24), "{moved:?}");
+}
+
+/// With 7 dB more noise on one of two chains, its packet the same, more packets at a low SNR are
+/// found with the chains brought to one level, and none is lost on chains alike. Chain 0's packet
+/// is the stronger one: its noise hides the other's.
+#[test]
+fn a_noisy_chain_hides_fewer_packets_from_the_levelled_search() {
+    let cfg = RxConfig::new(FS);
+    let found = |shift: u32, noisy: Option<usize>| -> usize {
+        let of = |seed: u64| {
+            let mut adc = scene(2, 1.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xb500 + seed);
+            let clean = scene(2, 40.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xb500 + seed);
+            let place = first(&cfg, summed(2), &clean).unwrap();
+            if let Some(c) = noisy {
+                // Noise of twice the amplitude it has: 7 dB more in all.
+                let mut rng = Rng::new(seed);
+                let s = 2.0 * f64::from(ADC_FULL_SCALE) * 10f64.powf(-13.0 / 20.0) / 2f64.sqrt();
+                for v in &mut adc[c] {
+                    let mut at = |x: i16| (f64::from(x) + s * rng.gaussian()).round() as i16;
+                    *v = (at(v.0), at(v.1));
+                }
+            }
+            let fx = FixedRxConfig {
+                level_shift: shift,
+                ..steady(MasterBy::MetricRisen, 256)
+            };
+            usize::from(first(&cfg, fx, &adc).is_some_and(|f| f.abs_diff(place) <= 4))
+        };
+        (0..64).map(of).sum()
+    };
+    let gain = [0, 1].map(|c| (found(0, Some(c)), found(2, Some(c))));
+    assert!(gain[0].1 >= gain[0].0 + 24, "{gain:?}");
+    assert!(gain[1].1 >= 56, "{gain:?}");
+    assert_eq!([found(0, None), found(2, None)], [64, 64]);
+}
+
+/// A tone of an eighth of the power stays in the search and would fire by itself once lifted: a
+/// chain as clean as a tone is not, from the tone's first samples on. As many events on noise as
+/// without the levelling, by any bound and for a tone of 4 steps too, and the packets on the
+/// other chain are found, the tone there from the start or from 400 samples before them.
+#[test]
+fn a_tone_is_not_lifted() {
+    let cfg = RxConfig::new(FS);
+    let of = |shift: u32| FixedRxConfig {
+        level_shift: shift,
+        ..steady(MasterBy::MetricRisen, 256)
+    };
+    for tone_on in [0, 1] {
+        let mut rng = Rng::new(0xb700);
+        let mut adc = vec![vec![(0i16, 0i16); 30_000]; 2];
+        for v in &mut adc[1 - tone_on] {
+            let mut at = || (70.7 * rng.gaussian()).round() as i16;
+            *v = (at(), at());
+        }
+        for tone in [4.0, 37.0] {
+            let adc = with_tone(adc.clone(), tone_on, tone, 0..30_000, &mut rng);
+            let events = |shift| front_events(&adc, &cfg, &of(shift)).0.len();
+            for shift in [2, 8] {
+                let (lifted, plain) = (events(shift), events(0));
+                assert!(lifted <= plain + 10, "{tone} {shift}: {lifted} {plain}");
+            }
+        }
+
+        // Noise of 163 steps rms under the packet.
+        let found = |seed: u64, from: usize| {
+            let mut adc = scene(2, 10.0, &[(Rate::R6, 30)], 1500, 300, 8.0, 0xb800 + seed);
+            let mut alone = RxFrontFixed::new(cfg.clone(), summed(1));
+            let place = adc[1 - tone_on].iter().find_map(|&x| alone.push(x));
+            let place = place.unwrap().fft_start;
+            let end = adc[0].len();
+            adc[tone_on].fill((0, 0));
+            let mut rng = Rng::new(seed);
+            let adc = with_tone(adc, tone_on, 0.0, 0..from, &mut rng);
+            let adc = with_tone(adc, tone_on, 68.0, from..end, &mut rng);
+            let got = first(&cfg, of(2), &adc);
+            usize::from(got.is_some_and(|f| f.abs_diff(place) <= 4))
+        };
+        for from in [0, 1100] {
+            let found: usize = (0..16).map(|seed| found(seed, from)).sum();
+            assert!(
+                found >= 15,
+                "{found} with the tone on {tone_on} from {from}"
+            );
+        }
+    }
+}
+
+/// The level is that of the chains that search: neither a chain out of the search for its loud
+/// tone nor one that only the master is chosen from sets it.
+#[test]
+fn only_searching_chains_set_the_level() {
+    let cfg = RxConfig::new(FS);
+    let (mut out, mut beyond) = (0, 0);
+    for seed in 0..8 {
+        let lead = 3000;
+        let adc = scene(4, 0.0, &[(Rate::R6, 30)], lead, 300, 8.0, 0xb900 + seed);
+        let adc = scaled(adc, seed as usize % 2, 0.5);
+        let late = |events: Vec<usize>| -> Vec<usize> {
+            events.into_iter().filter(|&n| n >= lead - 500).collect()
+        };
+
+        let fx = FixedRxConfig {
+            level_shift: 2,
+            steady_out: 256,
+            ..summed(3)
+        };
+        let end = adc[0].len();
+        let toned = with_tone(adc[..3].to_vec(), 2, 1000.0, 0..end, &mut Rng::new(seed));
+        let (events, acquired) = front_events(&toned, &cfg, &fx);
+        // The two chains left, by the thresholds of a search with a chain out.
+        let left = FixedRxConfig {
+            theta_num: fx.theta_num_out,
+            rho_num: fx.rho_num_out,
+            ..levelled(2, 2)
+        };
+        let events = late(events);
+        assert_eq!(
+            events,
+            late(summed_events(&toned, &cfg, &left, &acquired)),
+            "seed {seed}"
+        );
+        out += events.len();
+
+        let adc = scaled(adc, 3, 2.0);
+        let fx = FixedRxConfig {
+            master_chains: 4,
+            ..levelled(2, 2)
+        };
+        let (events, acquired) = front_events(&adc, &cfg, &fx);
+        assert_eq!(
+            events,
+            summed_events(&adc, &cfg, &fx, &acquired),
+            "seed {seed}"
+        );
+        beyond += events.len();
+    }
+    assert!(out >= 40 && beyond >= 40, "{out} {beyond}");
+}
+
+/// The master is chosen from the chains as they are: with θ and ρ at 0 the events do not hang on
+/// the level, and every sample's values are those of the front without it, a chain a little
+/// under the other lifted over it or not.
+#[test]
+fn the_level_does_not_choose_the_master() {
+    let cfg = RxConfig::new(FS);
+    use MasterBy::{Correlation, Metric, MetricRisen, Power};
+    for by in [Power, Correlation, Metric, MetricRisen] {
+        for quiet in [0, 1] {
+            let adc = scene(2, 6.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xba00);
+            let adc = scaled(adc, quiet, 0.7);
+            let fx = |shift: u32| FixedRxConfig {
+                theta_num: 0,
+                rho_num: 0,
+                level_shift: shift,
+                ..steady(by, 0)
+            };
+            let [mut a, mut b] = [0, 2].map(|k| RxFrontFixed::new(cfg.clone(), fx(k)));
+            for n in 0..adc[0].len() {
+                let rest = [adc[1][n]];
+                let one = a.push_link_traced(adc[0][n], &rest);
+                let two = b.push_link_traced(adc[0][n], &rest);
+                assert_eq!(format!("{one:?}"), format!("{two:?}"), "{by:?} {quiet} {n}");
+            }
+        }
+    }
 }
 
 /// A steady tone 10 dB over the noise (R0-08c, open question 4). As shipped, an event renews

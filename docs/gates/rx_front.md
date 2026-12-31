@@ -8507,3 +8507,70 @@ The test drove two steps of the rule: a threshold of 9/8, at which the noise on 
 **Test of the report:** the columns that did not change are the check that the scenes are the same; no code of the receiver changes here.
 
 **Open:** a search that weighs its chains by their noise, or leaves the noisier one out; the price in hardware of the amendment's front.
+
+## 2026-12-31 · R0-17 · The searching chains brought to one level of noise before they are summed: 0.694 to 0.790 decoded with 6 dB more noise on chain 0
+
+**Question.** The entry above left the search over chains of unequal noise as the front's greatest loss. Detector A sums the chains as the ADC gives them, so the noisier one rules the sum. What if it does not?
+
+**G0, the rule** (`FixedRxConfig::level_shift`, model only, 0 = off by default, 2 in the reports):
+- Each searching chain's sums (C, P₁, P₂, the rise's two) are shifted left by k before they are added. k is the nearest power of two (from 3/2 on the next) of the loudest reference window over the chain's own, at most `level_shift`. The reference window is the rise's: 128 samples that end 80 before this one.
+- A chain out of the search (`steady_out`) and one that only the master is chosen from do not set the level. The master is chosen from the chains as they are.
+- A chain whose own |C|²/(P₁·P₂) is 1/2 or more at this sample is not shifted: a tone.
+
+**The bound** (400 frames a point, trial outside the reports, before the tone's clause; four chains, two-bit weights in the link, decoded):
+
+| Row | SNR | 0 | 1 | **2** | 3 | none (8) |
+|---|---|---|---|---|---|---|
+| chain 1's noise +6 dB | 0 dB | 0.500 | 0.543 | **0.585** | 0.585 | 0.585 |
+| chain 0's noise +6 dB | 0 | 0.365 | 0.433 | **0.483** | 0.483 | 0.483 |
+| chain 1's gain −12 dB | 0 | 0.745 | 0.758 | **0.770** | 0.778 | 0.785 |
+| alike | 0 | 0.788 | 0.788 | **0.788** | 0.788 | 0.788 |
+
+- With no bound a chain that hears nothing but 20 steps of noise is lifted to the packet's chain: 0.845 to 0.760 at +2 dB (200 frames). By the square of the ratio in place of the ratio itself: more with unequal noise (0.503 against 0.483), less with unequal gain (0.750 against 0.788).
+
+**Tests, seen to fail first** (`g2_rx_handoff_link.rs`): the events of 2, 3 and 4 searching chains equal to the definition written out in the test, every sum taken anew at every sample; a noisy chain that hides 45 of 64 packets from the plain sum; a tone of 4 and of 37 steps, there from the start or from 400 samples before the packet; what sets the level; the master, the same to the bit. **Mutants** at f542af9: 17 of 17 fail.
+
+**Frames decoded** (`rxlink weights 1000`, commit f542af9, `reports/rx_link_weights.txt`), two-bit weights:
+
+| Row | SNR | shipped front, 3 bits | new front | **with one level** | a perfect front | lost / won of 1000 |
+|---|---|---|---|---|---|---|
+| chain 0's noise +6 dB | −1 dB | 0.023 | 0.162 | **0.255** | 0.374 | 4 / 97 |
+| | 0 | 0.051 | 0.341 | **0.458** | 0.606 | 7 / 124 |
+| | +2 | 0.221 | 0.694 | **0.790** | 0.906 | 16 / 112 |
+| chain 1's noise +6 dB | −1 | 0.298 | 0.237 | **0.283** | 0.386 | 4 / 50 |
+| | 0 | 0.543 | 0.465 | **0.549** | 0.634 | 8 / 92 |
+| | +2 | 0.832 | 0.761 | **0.825** | 0.917 | 9 / 73 |
+| chain 1's noise +3 dB | 0 | 0.586 | 0.612 | **0.627** | 0.695 | 8 / 23 |
+| chain 1's gain −6 dB | −1 | 0.402 | 0.520 | **0.543** | 0.588 | 10 / 33 |
+| alike | 0 | 0.650 | 0.776 | **0.775** | 0.819 | 1 / 0 |
+
+- Over the 63 points +1.06 points of a hundred on average, from −0.1 to +11.7; the front's loss against a perfect one 6.3 to 5.2.
+- With 6 dB more noise on chain 1 the new front was worse than the shipped search on chain 0 alone by 6 to 8 points; now it is level with it within 1.5.
+- With a tone, a dead or a deaf chain nothing changes but 2 frames lost and 2 won in all. Those rows have a deaf chain 1 or a much quieter one, not the case under "what it costs".
+- The column for the new front with three bits made room in the report; the entry above has its figures. The other columns are `origin/main`'s to the last digit.
+
+**False events** (`rxlink noise 800`, f542af9, `reports/rx_link_noise.txt`, 8·10⁸ samples):
+
+| 2A,B, the amendment's front, steady tones out; events | as they are | one level |
+|---|---|---|
+| noise alike | 27 | 27 |
+| half the noise on chain 1 (6 dB) | 755 | **33** |
+| a quarter (12 dB) | 7 672 | **755** |
+| a tone of 4 steps on chain 1 | 16 829 | 16 829 |
+| 24 steps | 31 232 | 31 232 |
+| 400 steps | 32 | 32 |
+
+- No acquisitions in any of these. **The plain sum of two chains is over its budget as soon as their noise differs:** its θ is for two chains alike, and with 6 dB it has nearly one. The level cures that up to the bound; at 12 dB the 6 that are left are what 755 is.
+
+**The review** (its own scenes: flat channels, 300 paired packets a point, the front alone, "found" is an acquisition at its place)
+- **It found that the first form (e575c10) lifted a quiet tone over θ.** A tone with 0.06 to 0.15 of the power stays in the search; four times as strong it fires by itself. 0.98 to 1.00 found became 0.27 to 0.36.
+- **The first cure, no lift after 256 steady samples (c2aaa32), was not enough,** and it was the reviewer's own proposal: a tone that starts 200 to 600 samples before the packet was lifted until then, and the search it opened lived on (0.96 to 0.99 found became 0.01 to 0.02). Hence the clause without a count.
+- A last look at f542af9: no defect; tones that start 50 to 800 samples before the packet 13 frames lost of 60 000 against no level, bursts 77 lost and 108 won of 30 000; `level_shift` = 0 `origin/main`'s to the bit (640 runs, 1 to 4 searching chains, every rule for the master).
+
+**What it costs, and does not stand**
+- **A chain that hears no packet and has less noise than the one that does.** The plain sum happens to weigh it down, the level gives it its full part: chain 0 deaf with 0.7 times the noise 0.973 found to 0.670 at 0 dB, with half of it 0.980 to 0.680. Two chains of equal noise find the same 0.67. With the deaf chain as chain 1, 0.767 to 0.727 at most.
+- **12 dB more noise on chain 0: the tone's clause takes much of the gain back.** A packet on the quiet chain crosses 1/2 inside its short symbols and counts once from then on. 1000 packets a point, packet on both chains, found with no level / no clause / as it is: 0.012 / 0.306 / 0.273 at 2 dB, 0.114 / 0.923 / 0.633 at 4, 0.621 / 0.979 / 0.800 at 6. With the packet only on the quiet chain 0.001 / 0.659 / 0.254 at 4 dB. Never worse than no level. At 6 dB more noise the clause costs nothing; between 6 and 12 it was not measured. Kept: at its start a tone looks as a packet does to this metric, and without the clause it hides nearly every one.
+- A tone only 3 dB over its own chain's noise is under 1/2 now and then and is lifted then: 0.81 to 0.89 found at 0 dB with 0.15 to 0.20 of the power, against 0.96 to 1.00.
+- A strong frame on one chain and 60 samples later a weak one only on the other: 0.823 to 0.473. The reference still holds the strong one. From 150 samples on, a SIFS among them, no difference.
+
+**For the hardware, not built:** k is two compares of the references, a shift of five words by 0 to 2 a chain; the tone's compare is the one `steady_out` needs too.

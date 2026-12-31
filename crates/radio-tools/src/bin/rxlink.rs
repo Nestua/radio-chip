@@ -484,25 +484,44 @@ fn genie_on(s: &Scene, chains: &[usize], link_weight: LinkWeight) -> bool {
 /// [`FixedRxConfig::steady_out`] where a chain with a steady tone leaves the search.
 const STEADY_OUT: usize = 256;
 
-/// The tones of [`noise`]'s second and third table, in steps: a chain stays, a chain leaves.
-const TONES: [f64; 2] = [4.0, 400.0];
+/// [`FixedRxConfig::level_shift`] where the searching chains are brought to one level.
+const LEVEL_SHIFT: u32 = 2;
+
+/// What chain 1 hears in a table of [`noise`] in the place of the others' noise.
+#[derive(Clone, Copy)]
+enum Heard {
+    /// A constant tone of so many steps.
+    Tone(f64),
+    /// The noise of the others, so many times as large.
+    Noise(f64),
+}
+
+/// [`noise`]'s tables after the first: a tone whose chain stays, one near an eighth of the power,
+/// which must not be lifted, one whose chain leaves, a chain 6 and 12 dB quieter.
+const OTHERWISE: [Heard; 5] = [
+    Heard::Tone(4.0),
+    Heard::Tone(24.0),
+    Heard::Tone(400.0),
+    Heard::Noise(0.5),
+    Heard::Noise(0.25),
+];
 
 /// False alarms of the integer front on noise alone: `million` M samples of ±8.3 MHz noise on
 /// four chains at −30 dBFS, each of [`SEARCHES`] with
 /// the master chosen from the chains it sums, its events and its acquisitions. The budget of detector A is 2.5·10⁻⁸ events
 /// a sample (1 a second with a margin of 2); the rows with B add B's. Then, for each
-/// of [`TONES`] on chain 1 and nothing but noise on chain 0, the searches of two chains where a
-/// chain with a steady tone leaves, beside the one where none does.
+/// of [`OTHERWISE`] on chain 1, the searches of two chains where a chain with a steady tone
+/// leaves, beside the one where none does.
 fn noise(million: usize) -> ExitCode {
     noise_table(million, None);
-    for tone in TONES {
-        noise_table(million, Some(tone));
+    for heard in OTHERWISE {
+        noise_table(million, Some(heard));
     }
     ExitCode::SUCCESS
 }
 
 /// One table of [`noise`].
-fn noise_table(million: usize, tone: Option<f64>) {
+fn noise_table(million: usize, heard: Option<Heard>) {
     const BLOCK: usize = 1_000_000;
     const SKIP: usize = 400;
     let h = channel_filter();
@@ -550,13 +569,19 @@ fn noise_table(million: usize, tone: Option<f64>) {
         };
         fronts.push((name.to_string(), fx));
     }
-    if tone.is_some() {
+    let levelled = FixedRxConfig {
+        level_shift: LEVEL_SHIFT,
+        ..fronts[fronts.len() - 1].1
+    };
+    let name = "2A,B by the metric, level risen, rebuilt, steady out, one level";
+    fronts.push((name.to_string(), levelled));
+    if heard.is_some() {
         // The rule, and beside it the front no chain leaves.
         fronts.retain(|(_, fx)| fx.steady_out > 0 || fx.master_by == MasterBy::MetricRisen);
     }
     let n = threads();
     let r = par(|t| {
-        let mut c = [[0usize; 2]; SEARCHES.len() + 6];
+        let mut c = [[0usize; 2]; SEARCHES.len() + 7];
         for b in (t..blocks).step_by(n) {
             let mut rng = Rng::new(mix(0x0173_0000, b as u64));
             let sigma = f64::from(ADC_FULL_SCALE) * 10f64.powf(-30.0 / 20.0) / 2f64.sqrt();
@@ -571,11 +596,18 @@ fn noise_table(million: usize, tone: Option<f64>) {
                     to_adc(&y, k)
                 })
                 .collect();
-            if let Some(tone) = tone {
-                for (k, v) in adc[1].iter_mut().enumerate() {
-                    let (sin, cos) = (std::f64::consts::TAU * 9.0 / 64.0 * k as f64).sin_cos();
-                    let mut at = |t: f64| (tone * t + 0.6 * rng.gaussian()).round() as i16;
-                    *v = (at(cos), at(sin));
+            for (k, v) in adc[1].iter_mut().enumerate() {
+                match heard {
+                    None => {}
+                    Some(Heard::Tone(tone)) => {
+                        let (sin, cos) = (std::f64::consts::TAU * 9.0 / 64.0 * k as f64).sin_cos();
+                        let mut at = |t: f64| (tone * t + 0.6 * rng.gaussian()).round() as i16;
+                        *v = (at(cos), at(sin));
+                    }
+                    Some(Heard::Noise(by)) => {
+                        let of = |x: i16| (by * f64::from(x)).round() as i16;
+                        *v = (of(v.0), of(v.1));
+                    }
                 }
             }
             for (c, (_, fx)) in c.iter_mut().zip(&fronts) {
@@ -593,10 +625,12 @@ fn noise_table(million: usize, tone: Option<f64>) {
         c
     });
     let samples = (blocks * (BLOCK - SKIP)) as f64;
-    if let Some(tone) = tone {
-        println!("\n# with a tone of {tone} steps on chain 1 and 0.6 of noise");
-    } else {
-        println!("# rxlink noise: events and acquisitions on {samples:.3e} samples of ±8.3 MHz noise at −30 dBFS; the budget of A gives {:.0} events", samples * 2.5e-8);
+    match heard {
+        None => println!("# rxlink noise: events and acquisitions on {samples:.3e} samples of ±8.3 MHz noise at −30 dBFS; the budget of A gives {:.0} events", samples * 2.5e-8),
+        Some(Heard::Tone(tone)) => {
+            println!("\n# with a tone of {tone} steps on chain 1 and 0.6 of noise")
+        }
+        Some(Heard::Noise(by)) => println!("\n# with {by} times the noise on chain 1"),
     }
     for (i, (name, _)) in fronts.iter().enumerate() {
         let sum = |k: usize| r.iter().map(|c| c[i][k]).sum::<usize>();
@@ -1283,8 +1317,8 @@ fn weights(frames: usize) -> ExitCode {
         ),
         ("eight chains", (Rate::R6, 60, [-4.0, -3.0, -1.0], eight)),
     ];
-    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by what they hear to 1 bit  2 bits  3 bits  24 bits  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric among the risen, rebuilt, a chain with a steady tone out: alike  2 bits  3 bits | behind A,B (shipped): alike  3 bits");
-    println!("# then lost/gained against alike: perfect front 1 bit, 3 bits; 2A,B 2 bits, 3 bits; shipped 3 bits");
+    println!("# rxlink weights: {frames} frames a point, TGn D, 6 Mb/s and 60 octets where not said; decoded behind a perfect front: chains alike  weighed by what they hear to 1 bit  2 bits  3 bits  24 bits  alike without the row's changed chain (chain 1 where none is) | behind 2A,B with the master by the metric among the risen, rebuilt, a chain with a steady tone out: alike  2 bits  2 bits, the search's chains brought to one level | behind A,B (shipped): alike  3 bits");
+    println!("# then lost/gained against alike: perfect front 1 bit, 3 bits; 2A,B 2 bits, one level against 2 bits; shipped 3 bits");
     for (name, (rate, octets, snrs, around)) in rows {
         println!("\n## {name}");
         for snr in snrs {
@@ -1308,6 +1342,10 @@ fn weights(frames: usize) -> ExitCode {
                 steady_out: STEADY_OUT,
                 ..front_of(3)
             };
+            let levelled = FixedRxConfig {
+                level_shift: LEVEL_SHIFT,
+                ..two
+            };
             let n = threads();
             let r = par(|t| {
                 (t..frames)
@@ -1327,7 +1365,7 @@ fn weights(frames: usize) -> ExitCode {
                             genie_on(&s, &rest, LinkWeight::Equal),
                             front(&two, LinkWeight::Equal)?,
                             front(&two, LinkWeight::Heard(2))?,
-                            front(&two, LinkWeight::Heard(3))?,
+                            front(&levelled, LinkWeight::Heard(2))?,
                             front(&front_of(1), LinkWeight::Equal)?,
                             front(&front_of(1), LinkWeight::Heard(3))?,
                         ])
@@ -1342,7 +1380,7 @@ fn weights(frames: usize) -> ExitCode {
             let c: Vec<String> = (0..11)
                 .map(|i| format!("{:.4}", count(&|o| o[i]) as f64 / all.len().max(1) as f64))
                 .collect();
-            let pairs = [(0, 1), (0, 3), (6, 7), (6, 8), (9, 10)].map(|(a, b)| {
+            let pairs = [(0, 1), (0, 3), (6, 7), (7, 8), (9, 10)].map(|(a, b)| {
                 let (l, g) = (count(&|o| o[a] && !o[b]), count(&|o| !o[a] && o[b]));
                 format!("{l}/{g}")
             });
