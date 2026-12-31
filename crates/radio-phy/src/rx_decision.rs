@@ -48,10 +48,10 @@
 //! | f + 180 | the fine sum registered, the CORDIC asked; its angle 19 cycles after the grant, the resolved CFO 2 later | |
 //! | last read + 6 | the last sample out of the NCO, at the correlator (memory 2, NCO 4) | |
 //! | + F + 7 | its correlation (`ltf_corr`'s stages: the phase 1, F of products, select, fold, product, two of sums, the accumulator) | |
-//! | + 3, + 1, + 2 | the squares, the three sums, the two comparisons | |
+//! | + 1, + 3, + 1, + 2 | \|c1 + c2\|² behind \|c2\|² on one pair of multipliers, the squares, the sums, the two comparisons | |
 //! | + 1 | **the result registered** | |
 //!
-//! Without a wait at the CORDIC that is 8·w + 270 cycles at F = 4 (366 at w = 12, 398 at
+//! Without a wait at the CORDIC that is 8·w + 271 cycles at F = 4 (367 at w = 12, 399 at
 //! w = 16); the fine sum's branch ends at w + 301 and is the longer one only below w = 5.
 //!
 //! A word of the history is used two cycles after its address: the memory registers it, and
@@ -95,9 +95,9 @@ const NCO: usize = 4;
 /// The decision's correlator beyond its F cycles of products, as `ltf_corr` is built: the
 /// phase register, select, fold, product, two of sums, the accumulator's last clock.
 const CORR: usize = 7;
-/// Squares of a correlation pair (3), the running sums (1), the comparisons with the
-/// energy (2).
-const TAIL: usize = 3 + 1 + 2;
+/// `|c1 + c2|²` behind `|c2|²` on the same multipliers (1), the square of a sum (3), the
+/// running sums (1), the comparisons with the energy (2).
+const TAIL: usize = 1 + 3 + 1 + 2;
 
 /// What the schedule is laid out against: the clock, the path delays of the blocks around
 /// the decision, and the memories' depths. The defaults are the front as built and decided
@@ -252,7 +252,7 @@ fn result_at(last_rotation_read: usize, fold: usize, fine_granted: usize) -> usi
 }
 
 /// Cycles from the acceptance strobe to the registered result when nothing else asks for
-/// the CORDIC, at w = GI − B: the schedule's table added up, 8·w + 270 at a fold of 4 for
+/// the CORDIC, at w = GI − B: the schedule's table added up, 8·w + 271 at a fold of 4 for
 /// w ≥ 5.
 pub fn schedule_len(w: usize, t: &DecisionTiming) -> usize {
     let fold = t.fold.max(1);

@@ -22,8 +22,9 @@
 //                m = 0 … 126 + w, on port a through a second NCO (phase 0 at m = 0, the step
 //                the coarse angle's) into ltf_corr1, one sample a cycle; after each sample
 //                that ends a correlated window (m = 63 … 62 + w, 127 … 126 + w) three cycles
-//                of wait. The first symbol's w correlations wait for the second's; each pair
-//                gives |c1|² + |c2|² to the confirmation and |c1 + c2|² to the coherence; the
+//                of wait. The first symbol's w correlations give |c1|² to the confirmation and
+//                wait for the second's, each of which gives |c2|² to it and, a clock behind on
+//                the same two multipliers, |c1 + c2|² to the coherence; the
 //                first 128 rotated samples give the energy (the squares registered, summed
 //                a cycle on: long before the rules read it; the probe res_energy shows the
 //                sum a cycle later while it grows, the same with the result).
@@ -31,7 +32,7 @@
 //   the CFO      coarse = −(coarse angle << 2); the fine angle is the lag-64 step itself;
 //                residual = the low 16 bits of (−fine angle − coarse), signed; the word
 //                handed on is coarse + residual (no coarse weight: ADR 0007).
-//   res_valid    the result registered: 8·w + 270 cycles after acc_valid when the CORDIC is
+//   res_valid    the result registered: 8·w + 271 cycles after acc_valid when the CORDIC is
 //                free at both requests, one more for each cycle a latch makes the coarse
 //                request wait.
 // No decision is made (res_valid at once, no sums) when T1 is less than 160 samples into the
@@ -294,25 +295,23 @@ module rx_decide
 
     // ---- the tail: squares, sums, rules
     logic signed [C_W-1:0]  c1_re [W], c1_im [W];
-    logic signed [C_W-1:0]  ta_re, ta_im, tb_re, tb_im;
-    logic signed [C_W:0]    ts_re, ts_im;
-    logic [2*C_W-1:0]       qa_re, qa_im, qb_re, qb_im;
-    logic [2*C_W+1:0]       qs_re, qs_im;
+    logic signed [C_W:0]    ts_re, ts_im;                 // c1 + c2
+    logic signed [C_W:0]    sq_re, sq_im;                 // the squares' operand
+    logic [2*C_W+1:0]       q_re, q_im;
+    // One pair of squares for the three terms (a correlation comes once in 4 clocks at the
+    // fewest): |c1|² as the first symbol's correlation comes, |c2|² as the second's does and
+    // |c1 + c2|² a clock behind it.
     // Each square in a module of its own (lib/smul_alone.sv, ADR 0011), exact.
-    logic signed [2*C_W-1:0]    wa_re, wa_im, wb_re, wb_im;
-    logic signed [2*C_W+1:0]    ws_re, ws_im;
+    logic signed [2*C_W+1:0]    w_re, w_im;
     logic signed [2*Z_BITS-1:0] wz_re, wz_im;
-    smul_alone #(.AW(C_W), .BW(C_W))         u_qa_re (.a(ta_re), .b(ta_re), .y(wa_re));
-    smul_alone #(.AW(C_W), .BW(C_W))         u_qa_im (.a(ta_im), .b(ta_im), .y(wa_im));
-    smul_alone #(.AW(C_W), .BW(C_W))         u_qb_re (.a(tb_re), .b(tb_re), .y(wb_re));
-    smul_alone #(.AW(C_W), .BW(C_W))         u_qb_im (.a(tb_im), .b(tb_im), .y(wb_im));
-    smul_alone #(.AW(C_W+1), .BW(C_W+1))     u_qs_re (.a(ts_re), .b(ts_re), .y(ws_re));
-    smul_alone #(.AW(C_W+1), .BW(C_W+1))     u_qs_im (.a(ts_im), .b(ts_im), .y(ws_im));
+    smul_alone #(.AW(C_W+1), .BW(C_W+1))     u_q_re (.a(sq_re), .b(sq_re), .y(w_re));
+    smul_alone #(.AW(C_W+1), .BW(C_W+1))     u_q_im (.a(sq_im), .b(sq_im), .y(w_im));
     smul_alone #(.AW(Z_BITS), .BW(Z_BITS))   u_ez_re (.a(z_re), .b(z_re), .y(wz_re));
     smul_alone #(.AW(Z_BITS), .BW(Z_BITS))   u_ez_im (.a(z_im), .b(z_im), .y(wz_im));
-    logic [2*C_W:0]         m_a, m_b;
-    logic [2*C_W+2:0]       m_s;
-    logic                   t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last;
+    logic [2*C_W+2:0]       m;
+    logic                   t0_two, t0_last;              // c2 is in sq, c1 + c2 goes next
+    logic                   t1_v, t2_v, t3_v, t1_s, t2_s, t3_s;     // _s: of c1 + c2
+    logic                   t1_last, t2_last, t3_last, t4_last, t5_last;
     logic [M_W-1:0]         conf, coh;
     logic [N_W-1:0]         en;
     // The energy's squares registered alone (a product fills a cycle at 160 MHz:
@@ -390,23 +389,20 @@ module rx_decide
             c1_im[oc[OW-1:0]] <= c_im;
         end
         if (c_v && int'(oc) >= W) begin
-            ta_re <= c1_re[OW'(int'(oc) - W)];
-            ta_im <= c1_im[OW'(int'(oc) - W)];
-            tb_re <= c_re;
-            tb_im <= c_im;
             ts_re <= (C_W+1)'(c1_re[OW'(int'(oc) - W)]) + (C_W+1)'(c_re);
             ts_im <= (C_W+1)'(c1_im[OW'(int'(oc) - W)]) + (C_W+1)'(c_im);
         end
+        if (c_v) begin
+            sq_re <= (C_W+1)'(c_re);
+            sq_im <= (C_W+1)'(c_im);
+        end else if (t0_two) begin
+            sq_re <= ts_re;
+            sq_im <= ts_im;
+        end
         if (busy) begin
-            qa_re <= unsigned'(wa_re);
-            qa_im <= unsigned'(wa_im);
-            qb_re <= unsigned'(wb_re);
-            qb_im <= unsigned'(wb_im);
-            qs_re <= unsigned'(ws_re);
-            qs_im <= unsigned'(ws_im);
-            m_a <= (2*C_W+1)'(qa_re) + (2*C_W+1)'(qa_im);
-            m_b <= (2*C_W+1)'(qb_re) + (2*C_W+1)'(qb_im);
-            m_s <= (2*C_W+3)'(qs_re) + (2*C_W+3)'(qs_im);
+            q_re <= unsigned'(w_re);
+            q_im <= unsigned'(w_im);
+            m    <= (2*C_W+3)'(q_re) + (2*C_W+3)'(q_im);
             ez_re <= unsigned'(wz_re);
             ez_im <= unsigned'(wz_im);
             rhs <= rhs_n;
@@ -423,7 +419,8 @@ module rx_decide
             {g_run, gd_v, g_done, co_run, fi_run, ro_run} <= '0;
             {m_co, m_f0, m_f1, m_last, ro_mv} <= '0;
             {d_co, d_f0, d_f1, d_last, n_v, n_last, p_v, p_last, ro_dv} <= '0;
-            {t1_v, t2_v, t3_v, t1_last, t2_last, t3_last, t4_last, t5_last, ez_v} <= '0;
+            {t0_two, t0_last, t1_v, t2_v, t3_v, t1_s, t2_s, t3_s} <= '0;
+            {t1_last, t2_last, t3_last, t4_last, t5_last, ez_v} <= '0;
             {cq_req, rq_fine, got_coarse, got_fine, fa_v} <= '0;
             {tail_rdy, fine_rdy, res_done, res_valid, res_sums, res_acq} <= '0;
             {q1, q2, dec_valid} <= '0;
@@ -556,17 +553,22 @@ module rx_decide
 
             // -- the tail
             if (c_v && !acc_valid) oc <= oc + 1'b1;
-            t1_v    <= c_v && int'(oc) >= W && !acc_valid;
-            t1_last <= c_v && int'(oc) == 2 * W - 1 && !acc_valid;
+            t0_two  <= c_v && int'(oc) >= W && !acc_valid;
+            t0_last <= c_v && int'(oc) == 2 * W - 1 && !acc_valid;
+            t1_v    <= (c_v || t0_two) && !acc_valid;
+            t1_s    <= t0_two;
+            t1_last <= t0_last && !acc_valid;
             t2_v    <= t1_v;
+            t2_s    <= t1_s;
             t2_last <= t1_last;
             t3_v    <= t2_v;
+            t3_s    <= t2_s;
             t3_last <= t2_last;
             t4_last <= t3_last;
             t5_last <= t4_last;
             if (t3_v && !acc_valid) begin
-                conf <= conf + M_W'(m_a) + M_W'(m_b);
-                coh  <= coh + M_W'(m_s);
+                if (t3_s) coh  <= coh + M_W'(m);
+                else      conf <= conf + M_W'(m);
             end
             if (t5_last && !acc_valid) tail_rdy <= 1'b1;
             if (tail_rdy && fine_rdy && !res_done && !acc_valid) begin

@@ -5559,3 +5559,29 @@ The RTL passed all its gates and a review and is kept on the branch `r0-19-word-
 - **Review** (independent, no defect): old, a clock later, against new, side by side, six runs of 1.5·10⁶ samples 7, 8 and 7 to 36 clocks apart, `clear`, threshold and resets at random: 0 differences; 3 of 3 mutants caught.
 
 The whole receiver is laid out with the next changes, not with this one alone (its gated netlist `gd19`: `rx_top` 0 mismatches). The front's six multipliers of the products (0.105 mm²) also work one clock in eight.
+
+## 2026-12-31 — R0-19: the decision's squares on two multipliers instead of six
+
+**0.34 mm² less, the same bits, the decision a clock later.** For each pair of correlations c1, c2 `rx_decide` squared both parts of c1, c2 and c1 + c2 at once, with six multipliers of 27 and 28 bits, 0.45 mm². A correlation comes once in 4 clocks at the fewest. Now |c1|² goes into the confirmation as c1 comes, |c2|² as c2 comes, and |c1 + c2|² into the coherence a clock behind it, all on one pair.
+
+**The schedule** is 8·w + 271 clocks, not 270 (ADR 0008's text; Q46): 367 of 460 at W = 12, 399 at W = 16. Below W = 5 the fine sum's branch is the longer one and nothing moves.
+
+**Area**, the front by module, synthesis only (runs `fs1`, `fs2`; source trees `src-df2`, `src-ds1`):
+
+| | before the latch's memory | **with it and this** |
+|---|---|---|
+| `rx_decide` | 1.878 mm² | **1.543** |
+| `rx_latch` | 0.566 | 0.196 |
+| `det_a` | 0.708 | 0.708 |
+| `ltf_corr` | 0.581 | 0.581 |
+| `rx_search` | 0.473 | 0.473 |
+| `det_b` | 0.365 | 0.365 |
+| The front | 4.754 | **4.049** |
+
+ADR 0008's target is 2.5 mm². The largest parts left: the decision's correlator 0.65, its history 0.30, the search's ring in flip-flops 0.31.
+
+**G3:** `decide`, `decide_t1`, `front`, `handoff`, `rx_top` 0 mismatches. In `decide.txt` only the decisions' cycles changed. The schedule model's tests keep the new count, worked by hand, and the refusals on both sides of the budget.
+- **Mutants:** 12 fail in `decide`, among them the counterparts of four that lint alone had stopped. One passes: the square's upper eight bits of 56 taken as 0. No vector reaches them (the largest confirmation is one of 47 bits), nor did any before this change. What holds them is the review's comparison below, with correlations at full scale.
+- **Review** (independent, no defect): old and new side by side for nine values of W, 600 decisions each, a fifth of them reset in the middle, correlations also at full scale: 0 differences, the result one clock later from W = 5 on.
+
+**Not measured yet:** a layout with it, and its power.

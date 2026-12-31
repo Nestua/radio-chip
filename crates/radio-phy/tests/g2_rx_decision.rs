@@ -4,7 +4,7 @@
 //!
 //! References: the decisions are those of `RxFrontFixed::push` (`decide`, gated in
 //! `g2_rx_front.rs`), bit for bit; the clock counts are the schedule's table worked by hand
-//! (G0 in `docs/gates/rx_front.md`): 8·w + 270 clocks at a fold of 4, against a budget of
+//! (G0 in `docs/gates/rx_front.md`): 8·w + 271 clocks at a fold of 4, against a budget of
 //! (L − D)·R − 23 + 3.
 
 #![allow(clippy::unwrap_used)]
@@ -273,7 +273,7 @@ fn each_way_out_of_a_decision_is_taken() {
             };
             seen[way] += 1;
             // A decision that ends early is still given its whole schedule.
-            assert_eq!((r.done, r.budget), (366, 460));
+            assert_eq!((r.done, r.budget), (367, 460));
         }
         seen
     };
@@ -294,20 +294,21 @@ fn each_way_out_of_a_decision_is_taken() {
 #[test]
 fn a_decision_ends_at_the_clock_the_schedule_says() {
     let t = DecisionTiming::default();
-    // 8·w + 270 clocks from the acceptance strobe to the registered result, fold 4 (268
+    // 8·w + 271 clocks from the acceptance strobe to the registered result, fold 4 (270
+    // before the three squares of a pair took turns on two multipliers; 268
     // before the history's words had a register behind the memory: one cycle more to the
     // coarse request, one more from the last rotated word).
-    assert_eq!(schedule_len(12, &t), 366);
-    assert_eq!(schedule_len(16, &t), 398);
-    assert_eq!(schedule_len(8, &t), 334);
+    assert_eq!(schedule_len(12, &t), 367);
+    assert_eq!(schedule_len(16, &t), 399);
+    assert_eq!(schedule_len(8, &t), 335);
     // A fold of 8 (16 multipliers) adds 4 clocks to each of the 2·w − 1 correlations that
     // hold the window, and one to the last.
     let slow = DecisionTiming { fold: 8, ..t };
-    assert_eq!(schedule_len(12, &slow), 366 + 4 * 23 + 4);
+    assert_eq!(schedule_len(12, &slow), 367 + 4 * 23 + 4);
     // Where the fine sum is the long pole: w + 300 and the result's register.
     assert_eq!(schedule_len(2, &t), 2 + 300 + 1);
     assert_eq!(schedule_len(4, &t), 4 + 300 + 1);
-    assert_eq!(schedule_len(5, &t), 8 * 5 + 270);
+    assert_eq!(schedule_len(5, &t), 8 * 5 + 271);
 
     for (name, x, backoff) in scenes() {
         let cfg = with_backoff(backoff);
@@ -343,7 +344,7 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
         assert_eq!(accepted(&runs), accepted(&plain), "phase {phase}");
         for r in &runs {
             // The rotation waits for the coarse angle; the fine angle has clocks to spare.
-            assert_eq!(r.done, 366 + r.coarse_wait);
+            assert_eq!(r.done, 367 + r.coarse_wait);
             coarse += r.coarse_wait;
             fine += r.fine_wait;
         }
@@ -351,19 +352,19 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
     // Each decision met the latch once with each of its two requests.
     assert_eq!((coarse, fine), (plain.len(), plain.len()));
     // With no cycle to spare (a model latency of 53 samples leaves 49·8 − 20 = 372, and a
-    // search six cycles longer 366), the one wait is one too many.
+    // search five cycles longer 367), the one wait is one too many.
     let mut tight = cfg.clone();
     tight.decision_latency = 53;
-    let nine = DecisionTiming {
-        search_latency: t.search_latency + 6,
+    let eight = DecisionTiming {
+        search_latency: t.search_latency + 5,
         ..t
     };
-    let fits = run_schedule(&x, &tight, &fx, &nine, &no_idle, &no_latch).unwrap();
-    assert!(fits.iter().all(|r| (r.done, r.budget) == (366, 366)));
+    let fits = run_schedule(&x, &tight, &fx, &eight, &no_idle, &no_latch).unwrap();
+    assert!(fits.iter().all(|r| (r.done, r.budget) == (367, 367)));
     let late = (0..32)
         .filter(|&phase| {
             let latch = move |clock: usize| clock % 32 == phase;
-            run_schedule(&x, &tight, &fx, &nine, &no_idle, &latch) == Err(ScheduleError::Late)
+            run_schedule(&x, &tight, &fx, &eight, &no_idle, &latch) == Err(ScheduleError::Late)
         })
         .count();
     assert!((1..=fits.len()).contains(&late), "{late}");
@@ -401,7 +402,7 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
         for r in run_schedule(&x, &narrow, &fx, &t, &no_idle, &latch).unwrap() {
             assert_eq!(
                 r.done,
-                305 + r.fine_wait.max(r.coarse_wait.saturating_sub(3))
+                305 + r.fine_wait.max(r.coarse_wait.saturating_sub(2))
             );
             fine += r.fine_wait;
         }
@@ -522,26 +523,26 @@ fn what_does_not_fit_is_refused() {
     let x = frames_scene(4, 20.0, 0x81);
     let t = DecisionTiming::default();
     let late = |t: DecisionTiming| run_schedule(&x, &cfg, &fx, &t, &no_idle, &no_latch);
-    // The decision's correlator folded over 8 takes 462 clocks of the 460: late, since the
+    // The decision's correlator folded over 8 takes 463 clocks of the 460: late, since the
     // history's words have a register behind the memory (460 of 460 before). With a search
-    // two cycles shorter it fits with none to spare, and one wait at the CORDIC is late.
+    // three cycles shorter it fits with none to spare, and one wait at the CORDIC is late.
     assert_eq!(
         late(DecisionTiming { fold: 8, ..t }).unwrap_err(),
         ScheduleError::Late
     );
     let f8 = DecisionTiming {
         fold: 8,
-        search_latency: t.search_latency - 2,
+        search_latency: t.search_latency - 3,
         ..t
     };
     let fits = late(f8).unwrap();
-    assert!(fits.iter().all(|r| r.done == 462 && r.budget == 462));
-    let once = |clock: usize| clock.is_multiple_of(32);
+    assert!(fits.iter().all(|r| r.done == 463 && r.budget == 463));
+    let once = |clock: usize| clock % 32 == 31;
     assert_eq!(
         run_schedule(&x, &cfg, &fx, &f8, &no_idle, &once).unwrap_err(),
         ScheduleError::Late
     );
-    // 6 clocks per sample: (64 − 4)·6 − 20 = 340 clocks for 366.
+    // 6 clocks per sample: (64 − 4)·6 − 20 = 340 clocks for 367.
     assert_eq!(
         late(DecisionTiming {
             clocks_per_sample: 6,
