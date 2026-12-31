@@ -298,10 +298,11 @@ pub struct FixedRxConfig {
     /// The searching chains brought to one level of noise before detector A sums them: a chain
     /// whose reference window (`rx_front::RISE_LONG`) holds less power than the loudest's counts
     /// 2^k times, the nearest power of two (from 3/2 on the next), with k at most this. 0: the
-    /// chains are summed as they are. A bound of 2 takes in 6 dB. Needs `steady_out`: lifted, a
-    /// chain with a quiet tone fires by itself, and only a chain known to hold one is left as it
-    /// is; the bound keeps the first samples of a tone and the weakest ones harmless
-    /// (`docs/gates/rx_front.md`, 2026-12-31). A model for a measurement (`rxlink weights`), not a decision.
+    /// chains are summed as they are. A bound of 2 takes in 6 dB; a
+    /// greater one lifts a chain that hears nothing to the level of the one with the packet. A
+    /// chain whose own metric is at 1/2 or above counts once: lifted, a quiet tone would fire by
+    /// itself (`docs/gates/rx_front.md`, 2026-12-31). A model for a measurement
+    /// (`rxlink weights`), not a decision.
     pub level_shift: u32,
     /// Whether an event of detector A opens the rise's waiver only when the rise holds at the
     /// event itself, so that events under the waiver do not renew it. `false`: every event
@@ -1747,9 +1748,9 @@ impl RxFrontFixed {
         let mut strongest: Option<(usize, DetSums)> = None;
         for (i, own) in self.own.iter().enumerate().filter(|&(i, _)| !out(i)) {
             if i < fx.search_chains.max(1) {
-                // A chain with a steady tone is not lifted: from a tenth of the power on the tone
-                // would fire by itself.
-                let tone = fx.steady_out > 0 && self.steady.get(i) == Some(&fx.steady_out);
+                // Not a chain as clean as a tone at this sample: lifted, one with a tenth of the
+                // power fires by itself. A packet that needs the lift is under it.
+                let tone = own.steady();
                 let own = own.levelled(loudest, if tone { 0 } else { fx.level_shift });
                 match &mut sums {
                     Some(s) => s.add(&own),

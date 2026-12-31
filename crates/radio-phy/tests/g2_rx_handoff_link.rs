@@ -579,21 +579,28 @@ fn summed_events(
             .collect();
         let top = refs.iter().copied().max().unwrap_or(0);
         for (y, &reference) in ys.iter().zip(&refs) {
-            let mut w = 1i128;
-            for _ in 0..fx.level_shift {
-                w *= if 2 * top >= 3 * w * reference { 2 } else { 1 };
-            }
             // 48 products of lag 16, the last with sample n; the rise's 64 samples, a gap of
             // 16 and 128 more, zeros before the first.
+            let (mut cr, mut ci, mut a2, mut b2) = (0i128, 0i128, 0i128, 0i128);
             if n >= 16 + 47 {
                 for k in n - 16 - 47..=n - 16 {
                     let (a, b) = (y[k], y[k + 16]);
-                    re += w * i128::from(a.0 * b.0 + a.1 * b.1);
-                    im += w * i128::from(a.1 * b.0 - a.0 * b.1);
-                    p1 += w * e(a);
-                    p2 += w * e(b);
+                    cr += i128::from(a.0 * b.0 + a.1 * b.1);
+                    ci += i128::from(a.1 * b.0 - a.0 * b.1);
+                    a2 += e(a);
+                    b2 += e(b);
                 }
             }
+            // A chain as clean as a tone counts once.
+            let tone = a2 * b2 > 0 && 2 * (cr * cr + ci * ci) >= a2 * b2;
+            let mut w = 1i128;
+            for _ in 0..if tone { 0 } else { fx.level_shift } {
+                w *= if 2 * top >= 3 * w * reference { 2 } else { 1 };
+            }
+            re += w * cr;
+            im += w * ci;
+            p1 += w * a2;
+            p2 += w * b2;
             short += w * (n.saturating_sub(63)..=n).map(|k| e(y[k])).sum::<i128>();
             long += w * reference;
         }
@@ -752,29 +759,12 @@ fn a_noisy_chain_hides_fewer_packets_from_the_levelled_search() {
     assert_eq!([found(0, None), found(2, None)], [64, 64]);
 }
 
-/// A quiet tone is not lifted to the other chain's noise beyond the bound: with it there are few
-/// events on noise, with none the tone is half of the sum and fires all the time.
-#[test]
-fn a_quiet_tone_is_not_lifted_beyond_the_bound() {
-    const SAMPLES: usize = 60_000;
-    let cfg = RxConfig::new(FS);
-    let mut rng = Rng::new(0xb600);
-    let mut adc = vec![vec![(0i16, 0i16); SAMPLES]; 2];
-    for v in &mut adc[0] {
-        let mut at = || (45.0 * rng.gaussian()).round() as i16;
-        *v = (at(), at());
-    }
-    let adc = with_tone(adc, 1, 4.0, 0..SAMPLES, &mut rng);
-    let events = |shift: u32| front_events(&adc, &cfg, &levelled(2, shift)).0.len();
-    let (bound, lifted) = (events(2), events(8));
-    assert!(bound <= 10 && lifted >= 1000, "{bound} {lifted}");
-}
-
 /// A tone of an eighth of the power stays in the search and would fire by itself once lifted: a
-/// chain with a steady tone is not. As many events on noise as without the levelling, and the
-/// packets on the other chain are found.
+/// chain as clean as a tone is not, from the tone's first samples on. As many events on noise as
+/// without the levelling, by any bound and for a tone of 4 steps too, and the packets on the
+/// other chain are found, the tone there from the start or from 400 samples before them.
 #[test]
-fn a_steady_tone_is_not_lifted() {
+fn a_tone_is_not_lifted() {
     let cfg = RxConfig::new(FS);
     let of = |shift: u32| FixedRxConfig {
         level_shift: shift,
@@ -787,23 +777,36 @@ fn a_steady_tone_is_not_lifted() {
             let mut at = || (70.7 * rng.gaussian()).round() as i16;
             *v = (at(), at());
         }
-        let adc = with_tone(adc, tone_on, 37.0, 0..30_000, &mut rng);
-        let events = |shift| front_events(&adc, &cfg, &of(shift)).0.len();
-        assert!(events(2) <= events(0) + 10, "{} {}", events(2), events(0));
+        for tone in [4.0, 37.0] {
+            let adc = with_tone(adc.clone(), tone_on, tone, 0..30_000, &mut rng);
+            let events = |shift| front_events(&adc, &cfg, &of(shift)).0.len();
+            for shift in [2, 8] {
+                let (lifted, plain) = (events(shift), events(0));
+                assert!(lifted <= plain + 10, "{tone} {shift}: {lifted} {plain}");
+            }
+        }
 
         // Noise of 163 steps rms under the packet.
-        let found = |seed: u64| {
-            let adc = scene(2, 10.0, &[(Rate::R6, 30)], 1500, 300, 8.0, 0xb800 + seed);
+        let found = |seed: u64, from: usize| {
+            let mut adc = scene(2, 10.0, &[(Rate::R6, 30)], 1500, 300, 8.0, 0xb800 + seed);
             let mut alone = RxFrontFixed::new(cfg.clone(), summed(1));
             let place = adc[1 - tone_on].iter().find_map(|&x| alone.push(x));
             let place = place.unwrap().fft_start;
             let end = adc[0].len();
-            let adc = with_tone(adc, tone_on, 60.0, 0..end, &mut Rng::new(seed));
+            adc[tone_on].fill((0, 0));
+            let mut rng = Rng::new(seed);
+            let adc = with_tone(adc, tone_on, 0.0, 0..from, &mut rng);
+            let adc = with_tone(adc, tone_on, 68.0, from..end, &mut rng);
             let got = first(&cfg, of(2), &adc);
             usize::from(got.is_some_and(|f| f.abs_diff(place) <= 4))
         };
-        let found: usize = (0..16).map(found).sum();
-        assert!(found >= 15, "{found} with the tone on {tone_on}");
+        for from in [0, 1100] {
+            let found: usize = (0..16).map(|seed| found(seed, from)).sum();
+            assert!(
+                found >= 15,
+                "{found} with the tone on {tone_on} from {from}"
+            );
+        }
     }
 }
 
