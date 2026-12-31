@@ -537,7 +537,7 @@ fn what_does_not_fit_is_refused() {
     };
     let fits = late(f8).unwrap();
     assert!(fits.iter().all(|r| r.done == 463 && r.budget == 463));
-    let once = |clock: usize| clock.is_multiple_of(32);
+    let once = |clock: usize| clock % 32 == 31;
     assert_eq!(
         run_schedule(&x, &cfg, &fx, &f8, &no_idle, &once).unwrap_err(),
         ScheduleError::Late
