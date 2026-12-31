@@ -28,7 +28,7 @@ constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
 constexpr int kXBits = 12;
 constexpr int kYBits = 13;
 constexpr long kYLatency = 0;
-constexpr long kDLatency = 5;
+constexpr long kDLatency = 6;
 
 long sext(uint32_t v, int bits) {
     const uint32_t m = 1u << (bits - 1);

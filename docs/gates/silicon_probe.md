@@ -5535,3 +5535,27 @@ The RTL passed all its gates and a review and is kept on the branch `r0-19-word-
 - **Review** of the first version (independent, no defect in the block): old and new side by side, C random and at full scale, samples 5 to 16 clocks apart, irregular, and after long gaps, 40 resets a run: 0 differences. It found that the new macro had no place in the whole's floor plan, where the run would have stopped; it now stands beside detector A's (`rx_all_macros_edge2.tcl`). The same comparison was run again by the author on the version with the registers: 6 to 16 clocks apart, irregular from 7 up, and after gaps of 5 000 clocks, 0 differences.
 
 **Not measured yet:** the whole receiver with the registers, and its power. It is being laid out together with three more changes to the front that wait behind this one.
+
+## 2026-12-31 — R0-19: detector A's squares in two clocks, half the multipliers
+
+**0.11 mm² less, the same bits, the event one clock later.** `det_a`'s third stage made |C|² and P1·P2 in one clock of the eight a sample has: for each of C's two parts hi², lo² and hi·lo, and P1 by each half of P2, eight multipliers. Four now make them in two clocks: the real part and P2's lower half, then the imaginary part and the upper half. Their operands stand still from one sample to the next.
+
+**The detector alone**, IHP SG13G2, 160 MHz, typical corner, the same set-up (runs `dm3`, `df1`; source trees `src-dm1`, `src-df1` = 95a0dc2's RTL, whose logic is the present one):
+
+| | before the memory | one memory | **and four multipliers** |
+|---|---|---|---|
+| Cells and macros after synthesis | 1.166 mm² | 0.815 | **0.704** |
+| placed and routed | 1.207 | 0.840 | **0.733** |
+| Core at the same utilisation | 2.91 | 2.03 | 1.75 |
+| Setup / hold at the end | +0.44 / +0.15 ns | +0.46 / +0.21 | +0.51 / +0.24 |
+| Routing violations | 0 | 0 | 0 |
+
+**What the clock costs.** The event comes 6 clocks after the sample at `det_a`'s input, not 5, so `rx_latch`'s contract is D_SAMPLES·R ≥ 26, not 25 (ADR 0006's note; Q46). At the schedule in use, D = 4 and R = 8, 6 of 32 clocks are left; what the note allows, D = 3 from R = 9 and D = 4 from R = 7, stays. The decision's schedule does not move: `clear` is taken in the same clock as before, now the second of the squares.
+
+**G3:** `det`, `det_y`, `det_b`, `det_ge`, `latch`, `search`, `decide`, `front`, `handoff`, `rx_top`: 0 mismatches. Of the vectors only `decide.txt` changed.
+- The latch and the decision now ask the CORDIC in the same clock at other back-offs than before: with the testbench's clock pattern at W = 16 (coarse) and W = 4 (fine), no longer at 12. The generator looks for a coarse wait at 16. The file holds 2 waits where it held 11; an arbiter that ignores the latch fails at both.
+- **Mutants:** 9 fail in at least one gate. Two pass and change nothing: the real and the imaginary part exchanged (their squares are added), and `clear` also taken a clock later (the decision never gives it there).
+- `latch` at its edge, three samples in 26 clocks: 0 mismatches; in 25 the simulation stops.
+- **Review** (independent, no defect): old, a clock later, against new, side by side, six runs of 1.5·10⁶ samples 7, 8 and 7 to 36 clocks apart, `clear`, threshold and resets at random: 0 differences; 3 of 3 mutants caught.
+
+The whole receiver is laid out with the next changes, not with this one alone (its gated netlist `gd19`: `rx_top` 0 mismatches). The front's six multipliers of the products (0.105 mm²) also work one clock in eight.

@@ -4,7 +4,7 @@
 // on its own.
 //
 // in_clear marks the sample at which the model applies an acquisition (until the decision
-// engine exists, part d step 3, the vectors supply it): delayed to det_a's stage 4 it clears
+// engine exists, part d step 3, the vectors supply it): delayed to det_a's cycle for it, it clears
 // the run counter (as in latch_chain) and is the search's `acquired`. ring_* is the energy
 // ring's read port, the decision's in step 3 and the testbench's here.
 

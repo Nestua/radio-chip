@@ -2636,7 +2636,7 @@ fn search_alone_vectors(out: &mut impl Write) -> io::Result<()> {
 /// (T1 less than 160 samples in: no decision), and streams cut to put T1 at sample 160 and
 /// at 159; a tone burst and then silence (candidates of zero energy). For w = 4, where the
 /// fine sum's branch of the schedule is the longer one, a subset. Under the tones the
-/// stream's own latches meet a decision's requests of the CORDIC (at w = 12 with this clock
+/// stream's own latches meet a decision's requests of the CORDIC (at w = 16 with this clock
 /// pattern).
 fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
     let fx = FixedRxConfig::default();
@@ -2843,15 +2843,15 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
                 scene.ok_or_else(|| io::Error::other(format!("w = {w}: no clear inside a run")))?;
             decide_segment(out, "clear_inside_a_run", &x, w, &mut c)?;
         }
-        // At w = 12 and 4 the first placement with a wait (the latch's request on the
-        // decision's coarse cycle at 12, its fine cycle at 4).
+        // At w = 16 and 4 the first placement with a wait (the latch's request on the
+        // decision's coarse cycle at 16, its fine cycle at 4).
         let tone = (0..64usize)
             .map(under_tone)
             .find(|x| {
                 let mut pc = DecideCover::default();
-                !matches!(w, 4 | 12)
+                !matches!(w, 4 | 16)
                     || (decide_segment(&mut io::sink(), "probe", x, w, &mut pc).is_ok()
-                        && if w == 12 {
+                        && if w == 16 {
                             pc.coarse_waits > 0
                         } else {
                             pc.fine_waits > 0
@@ -2928,8 +2928,8 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
             // A wait moves the result's cycle only on the schedule's longer branch: the
             // coarse sum's from w = 5 up, the fine sum's below.
             (
-                usize::from(w != 12) + c.coarse_waits,
-                "a coarse wait at w = 12",
+                usize::from(w != 16) + c.coarse_waits,
+                "a coarse wait at w = 16",
             ),
             (usize::from(w != 4) + c.fine_waits, "a fine wait at w = 4"),
             (

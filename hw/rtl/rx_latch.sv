@@ -23,11 +23,11 @@
 // a_valid with a_angle, in the order of its requests.
 //
 // Contract: a latch result must be back before its sample is emitted. From the sample's x edge
-// the result is usable CORDIC_ITERS + 9 = 25 clocks later (x to det_a's input: 1; det_a's
-// event, in whose cycle the request is made: 5 since its fifth stage, Q15; the arbiter's
+// the result is usable CORDIC_ITERS + 10 = 26 clocks later (x to det_a's input: 1; det_a's
+// event, in whose cycle the request is made: 6, its squares take two clocks; the arbiter's
 // register: 1; the CORDIC: 17; the FIFO write: 1), and the sample is emitted D_SAMPLES
-// samples after it: the D_SAMPLES sample periods in between must add up to 25 clocks, so with
-// R clocks per sample at least, D_SAMPLES·R ≥ 25: 4 at R = 7
+// samples after it: the D_SAMPLES sample periods in between must add up to 26 clocks, so with
+// R clocks per sample at least, D_SAMPLES·R ≥ 26: 4 at R = 7
 // (the fewest det_a takes), 3 at R = 9; the decision's schedule runs D_SAMPLES = 4 at R = 8.
 // CHECK_TIMING = 1 stops simulation when the contract is broken; hardware has no
 // such guard: a late result is applied one sample late, and one that arrives after its
@@ -36,7 +36,7 @@
 //
 // out_event is the detection event of the emitted sample (for the LTF search, which lives on
 // the NCO path's samples: rx_search): det_a's flag is kept by the sample's tag from its
-// output (5 clocks after the sample's edge) to the emission, inside the contract above.
+// output (6 clocks after the sample's edge) to the emission, inside the contract above.
 //
 // Inputs, all the same sample stream, each in its own pipeline stage of det_a:
 //   y_*: det_a's input (dc_block output); c_*: det_a stage 2 (C of that sample); d_valid/event_i:
@@ -149,7 +149,7 @@ module rx_latch
         if (rl_im)          l_im <= l_n;
     end
 
-    // ---- stage-4 sample counter (saturating at GATE − 1) and tag
+    // ---- counter of det_a's outputs (saturating at GATE − 1) and tag
     logic [$clog2(GATE)-1:0] nd;
     logic [TW-1:0]           td;
     logic                    issue;

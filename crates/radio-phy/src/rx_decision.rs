@@ -27,8 +27,8 @@
 //! ```
 //!
 //! and the result is applied at model sample n + L: detector A's run counter is cleared in
-//! the cycle sample n + L is in its fourth stage (`det_a` registers it there and counts with
-//! it in its fifth, Q15), so the result must be a register's output in cycle
+//! the third cycle after sample n + L's (`det_a` registers it there and counts with it in
+//! its last stage), so the result must be a register's output in cycle
 //! Y(n + L) + clear_latency, and in any case within that sample's R cycles (the
 //! hand-off and the gain's hold start with it). With samples exactly R apart that leaves
 //! (L − D)·R − 23 + 3 = 460 cycles at R = 8, D = 4, L = 64.
@@ -101,8 +101,8 @@ const TAIL: usize = 3 + 1 + 2;
 
 /// What the schedule is laid out against: the clock, the path delays of the blocks around
 /// the decision, and the memories' depths. The defaults are the front as built and decided
-/// on 2026-11-22: 160 MHz at 20 MS/s, D = 4 (the latch's contract D·R ≥ 24 with the
-/// arbiter's register, and a sample to spare), a fold of 4 (ADR 0008 decision 4).
+/// on 2026-11-22: 160 MHz at 20 MS/s, D = 4 (the latch's contract D·R ≥ 26, and
+/// 6 clocks to spare), a fold of 4 (ADR 0008 decision 4).
 /// Latencies are from cycle to cycle (see the module's text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecisionTiming {
@@ -122,12 +122,12 @@ pub struct DecisionTiming {
     /// Cycles from a correlator output to the registered acceptance: the square, the
     /// energy's running sum, the comparison with the maximum (an allowance for step 2: 3).
     pub search_latency: usize,
-    /// Cycles from a sample at detector A's input to its event (`det_a`: 5 since its fifth
-    /// stage, Q15). A latch asks the CORDIC in the event's own cycle (`rx_latch`'s request is
+    /// Cycles from a sample at detector A's input to its event (`det_a`: 6 since its squares
+    /// take two clocks). A latch asks the CORDIC in the event's own cycle (`rx_latch`'s request is
     /// combinational on it).
     pub det_latency: usize,
     /// Cycles from a sample at detector A's input to the cycle `det_a` takes the run
-    /// counter's clear with it (its fourth stage: 3); the decision's result is due then.
+    /// counter's clear with it (3, the second clock of its squares); the decision's result is due then.
     pub clear_latency: usize,
     /// Words of the history memory (the model's `HISTORY`: 512).
     pub history_depth: usize,
@@ -144,7 +144,7 @@ impl Default for DecisionTiming {
             z_latency: 5,
             corr_latency: 15,
             search_latency: 3,
-            det_latency: 5,
+            det_latency: 6,
             clear_latency: 3,
             history_depth: HISTORY,
             ring_depth: LTF_SYMBOL_LEN + GI_LEN + 1,

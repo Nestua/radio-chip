@@ -50,17 +50,20 @@
 // < 2^(THETA_BITS + 4D + 10). Both sides fit CMP_W = 4D + 11 + THETA_SHIFT + 1 bits.
 //
 // Stream: one sample per in_valid, 7 clocks or more after the last, never stalls. Pipeline: products, sums, the squares
-// and P1·P2, compare, count: fire/event_o registered 5 edges after the edge that takes
+// and P1·P2 (two clocks), compare, count: fire/event_o registered 6 edges after the edge that takes
 // the sample. The threshold's sum, its product by the constant and the comparison are one
 // sum of operands in stage 4 (lib/sumge_alone.sv): theta·P1·P2 is P1·P2 shifted to each
 // bit of theta, gated by the bit (Q18; before, to each set bit of a constant), and each square of C is three half-width products of stage 3
 // (c = hi·2^H + lo: hi², lo² and hi·lo), summed there too, since a full-width square a
 // cycle was the front's least margin (silicon_probe.md, 2026-11-30). P1·P2 is likewise two
-// products of stage 3, P1 by each half of P2 (2026-12-07).
-// `clear` is taken with the sample in stage 4, and only on a cycle that stage holds a valid
-// sample (v3): the top level asserts it on the cycle sample n is in stage 4, and the counter is
-// reset after the counting of that sample in stage 5, to express the model's count reset at
-// apply_pending of sample n (step 1 first). The fifth stage (Q15) left this cycle as it was.
+// products of stage 3, P1 by each half of P2 (2026-12-07). Stage 3 takes two clocks (v2, v3)
+// on one set of multipliers: the real part's three products and P1 by P2's lower half, then the
+// imaginary part's and the upper half (2026-12-31).
+// `clear` is taken with the sample in the second clock of stage 3, and only there (v3, three
+// cycles after the one the sample is at the input): the top level asserts it on that cycle of
+// sample n, and the counter is reset after the counting of that sample in stage 5, to express the model's count reset at
+// apply_pending of sample n (step 1 first). Neither the fifth stage (Q15) nor the
+// second clock of stage 3 moved this cycle.
 //
 // Detector B (det_b, Q25) takes the samples and the energy from here, having no history of its
 // own: w_re/w_im[k] = x(n−k) for k < STF_PERIOD, combinational with the sample at the input
@@ -336,7 +339,7 @@ module det_a
     end
 
     // ---- stage 3: the squares and P1·P2
-    logic             ok3, v3;
+    logic             ok3, v3, v3b, clr3;                // v3: the first halves are in, v3b: both
     logic [THETA_BITS-1:0] th3;                    // theta, registered once
     // Natural widths: squares 2·C_W (never negative), P1·P2 2·P_W unsigned (PP_W, the bound
     // of its two parts together); extended to CMP_W only for the shifts and the compare of
@@ -352,52 +355,59 @@ module det_a
     if (C_W != 2 * H) begin : g_c_even
         $error("det_a: C_W must be even for the squares' halves");
     end
+    // The two components, and the two halves of P2 below, go through one set of multipliers
+    // in two clocks (v2, v3): a sample comes once in 7 at the fewest, and c, p1 and p2 hold.
     // Each in a module of its own (lib/smul_alone.sv, mul_alone.sv; ADR 0011), exact.
-    logic signed [H-1:0]    ch_re, ch_im;
-    logic [H-1:0]           cl_re, cl_im;
-    logic signed [2*H-1:0]  hh_re, hh_im;          // hi², never negative
-    logic [2*H-1:0]         ll_re, ll_im;          // lo²
-    logic signed [C_W:0]    hl_re, hl_im;          // hi·lo
+    logic [C_W-1:0]         cx;                    // the component of this clock
+    logic signed [H-1:0]    ch;
+    logic [H-1:0]           cl;
+    logic signed [2*H-1:0]  hh;                    // hi², never negative
+    logic [2*H-1:0]         ll;                    // lo²
+    logic signed [C_W:0]    hl;                    // hi·lo
     // P1·P2 is not made whole either: with P2 = hi·2^PL + lo it is P1·lo + P1·hi·2^PL,
     // two products of P_W bits by half of them, each an operand of stage 4's sum a set bit
     // of THETA_NUM. Whole (31 by 31 bits) it was the block's worst path alone and the
     // whole receiver's in one seed (silicon_probe.md, 2026-12-07).
     localparam int PL = (P_W + 1) / 2;
     localparam int PH = P_W - PL;
-    logic [P_W+PL-1:0]      ppl;                   // P1 · P2's lower half
-    logic [P_W+PH-1:0]      pph;                   // P1 · P2's upper half
-    assign ch_re = c_re[C_W-1:H];
-    assign ch_im = c_im[C_W-1:H];
-    assign cl_re = c_re[H-1:0];
-    assign cl_im = c_im[H-1:0];
-    smul_alone #(.AW(H), .BW(H))     u_hh_re (.a(ch_re), .b(ch_re), .y(hh_re));
-    smul_alone #(.AW(H), .BW(H))     u_hh_im (.a(ch_im), .b(ch_im), .y(hh_im));
-    mul_alone  #(.AW(H), .BW(H))     u_ll_re (.a(cl_re), .b(cl_re), .y(ll_re));
-    mul_alone  #(.AW(H), .BW(H))     u_ll_im (.a(cl_im), .b(cl_im), .y(ll_im));
-    smul_alone #(.AW(H), .BW(H + 1)) u_hl_re (.a(ch_re), .b(signed'({1'b0, cl_re})), .y(hl_re));
-    smul_alone #(.AW(H), .BW(H + 1)) u_hl_im (.a(ch_im), .b(signed'({1'b0, cl_im})), .y(hl_im));
-    mul_alone  #(.AW(P_W), .BW(PL))  u_ppl   (.a(p1), .b(p2[PL-1:0]),    .y(ppl));
-    mul_alone  #(.AW(P_W), .BW(PH))  u_pph   (.a(p1), .b(p2[P_W-1:PL]), .y(pph));
+    logic [PL-1:0]          px;                    // the half of P2 of this clock
+    logic [P_W+PL-1:0]      pp;                    // P1 · that half
+    assign cx = v3 ? c_im : c_re;
+    assign ch = cx[C_W-1:H];
+    assign cl = cx[H-1:0];
+    assign px = v3 ? PL'(p2[P_W-1:PL]) : p2[PL-1:0];
+    smul_alone #(.AW(H), .BW(H))     u_hh (.a(ch), .b(ch), .y(hh));
+    mul_alone  #(.AW(H), .BW(H))     u_ll (.a(cl), .b(cl), .y(ll));
+    smul_alone #(.AW(H), .BW(H + 1)) u_hl (.a(ch), .b(signed'({1'b0, cl})), .y(hl));
+    mul_alone  #(.AW(P_W), .BW(PL))  u_pp (.a(p1), .b(px), .y(pp));
     logic [SQ_W-1:0]        sqd_re3, sqd_im3;      // {hi², lo²}
     logic [C_W-1:0]         sqx_re3, sqx_im3;      // hi·lo + 2^(C_W−1)
     logic [P_W+PL-1:0]      ppl3;
     logic [P_W+PH-1:0]      pph3;
-    logic                   unused_hl;             // hi·lo's upper sign bit, a copy
-    assign unused_hl = &{1'b0, hl_re[C_W], hl_im[C_W]};
+    logic                   unused_hl;             // hi·lo's upper sign bit, a copy; pp's of the short half
+    assign unused_hl = &{1'b0, hl[C_W], pp[P_W+PL-1:P_W+PH]};
     always_ff @(posedge clk) begin
         if (v2) begin
-            sqd_re3 <= {unsigned'(hh_re), ll_re};
-            sqd_im3 <= {unsigned'(hh_im), ll_im};
-            sqx_re3 <= {!hl_re[C_W-1], hl_re[C_W-2:0]};
-            sqx_im3 <= {!hl_im[C_W-1], hl_im[C_W-2:0]};
-            ppl3    <= ppl;
-            pph3    <= pph;
+            sqd_re3 <= {unsigned'(hh), ll};
+            sqx_re3 <= {!hl[C_W-1], hl[C_W-2:0]};
+            ppl3    <= pp;
             ok3  <= full2 && p1 != '0 && p2 != '0;
             en3  <= en2;
             th3  <= theta;
         end
-        if (!rst_n) v3 <= 1'b0;
-        else        v3 <= v2;
+        if (v3) begin
+            sqd_im3 <= {unsigned'(hh), ll};
+            sqx_im3 <= {!hl[C_W-1], hl[C_W-2:0]};
+            pph3    <= pp[P_W+PH-1:0];
+            clr3    <= clear;
+        end
+        if (!rst_n) begin
+            v3  <= 1'b0;
+            v3b <= 1'b0;
+        end else begin
+            v3  <= v2;
+            v3b <= v3;
+        end
     end
 
     // ---- stage 4: compare and run counter
@@ -477,12 +487,12 @@ module det_a
         if (!rst_n) begin
             v4 <= 1'b0;
         end else begin
-            v4 <= v3;
+            v4 <= v3b;
         end
-        if (v3) begin
+        if (v3b) begin
             f5   <= f4;
             r5   <= r4;
-            clr5 <= clear;
+            clr5 <= clr3;
             en5  <= en3;
         end
     end

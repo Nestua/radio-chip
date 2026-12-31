@@ -3,8 +3,8 @@
 // behind) → nco. Not synthesised on its own.
 //
 // in_clear marks the sample at which the model applies an acquisition (until the decision
-// engine exists, part d step 3, the vectors supply it). It is delayed to the cycle det_a's
-// stage 4 holds that sample (det_a's `clear` contract): the x edge, then det_a stages 1–3.
+// engine exists, part d step 3, the vectors supply it). It is delayed to the cycle det_a
+// takes it with that sample (its `clear` contract): the x edge, then three clocks of det_a.
 
 `default_nettype none
 

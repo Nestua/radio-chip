@@ -140,6 +140,10 @@ RTL, an event is known after `det_a` (4 clocks), then the latch read and add, th
   a clock later, so the count is 25 and the contract D·R ≥ 25. D = 4 at R = 8 keeps 7 clocks;
   D = 3 at R = 8 and D = 4 at R = 6 no longer meet it (D = 3 needs R ≥ 9, D = 4 R ≥ 7), and
   D = 5 at R = 5 is the build with nothing to spare. `docs/gates/rx_front.md`.)*
+  *(Note, 2026-12-31, the founder's yes of that date (Q46): detector A takes its squares in two
+  clocks, its event is a clock later, so the count is 26 and the contract D·R ≥ 26. D = 4 at
+  R = 8 keeps 6 clocks; D = 3 at R ≥ 9 and D = 4 at R ≥ 7 still hold; D = 5 at R = 5 no longer
+  does, and `det_a` takes no samples closer than 7 clocks. `docs/gates/silicon_probe.md`.)*
 - **Rejected:** changing the model so that the step acts from n + Δ. That is a behaviour change
   with G1/G2 reruns and no benefit.
 
