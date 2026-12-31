@@ -8546,7 +8546,7 @@ The test drove two steps of the rule: a threshold of 9/8, at which the noise on 
 
 - Over the 63 points +1.06 points of a hundred on average, from −0.1 to +11.7; the front's loss against a perfect one 6.3 to 5.2.
 - With 6 dB more noise on chain 1 the new front was worse than the shipped search on chain 0 alone by 6 to 8 points; now it is level with it within 1.5.
-- With a tone, a dead or a deaf chain nothing changes but 3 lost and 2 won in all. Those rows have a deaf chain 1 or a much quieter one, not the case under "what it costs".
+- With a tone, a dead or a deaf chain nothing changes but 2 frames lost and 2 won in all. Those rows have a deaf chain 1 or a much quieter one, not the case under "what it costs".
 - The column for the new front with three bits made room in the report; the entry above has its figures. The other columns are `origin/main`'s to the last digit.
 
 **False events** (`rxlink noise 800`, f542af9, `reports/rx_link_noise.txt`, 8·10⁸ samples):
