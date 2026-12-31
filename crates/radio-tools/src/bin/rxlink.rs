@@ -496,10 +496,11 @@ enum Heard {
     Noise(f64),
 }
 
-/// [`noise`]'s tables after the first: a tone whose chain stays, one whose chain leaves, a chain
-/// 6 and 12 dB quieter.
-const OTHERWISE: [Heard; 4] = [
+/// [`noise`]'s tables after the first: a tone whose chain stays, one near an eighth of the power,
+/// which must not be lifted, one whose chain leaves, a chain 6 and 12 dB quieter.
+const OTHERWISE: [Heard; 5] = [
     Heard::Tone(4.0),
+    Heard::Tone(24.0),
     Heard::Tone(400.0),
     Heard::Noise(0.5),
     Heard::Noise(0.25),

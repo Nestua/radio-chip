@@ -770,6 +770,123 @@ fn a_quiet_tone_is_not_lifted_beyond_the_bound() {
     assert!(bound <= 10 && lifted >= 1000, "{bound} {lifted}");
 }
 
+/// A tone of an eighth of the power stays in the search and would fire by itself once lifted: a
+/// chain with a steady tone is not. As many events on noise as without the levelling, and the
+/// packets on the other chain are found.
+#[test]
+fn a_steady_tone_is_not_lifted() {
+    let cfg = RxConfig::new(FS);
+    let of = |shift: u32| FixedRxConfig {
+        level_shift: shift,
+        ..steady(MasterBy::MetricRisen, 256)
+    };
+    for tone_on in [0, 1] {
+        let mut rng = Rng::new(0xb700);
+        let mut adc = vec![vec![(0i16, 0i16); 30_000]; 2];
+        for v in &mut adc[1 - tone_on] {
+            let mut at = || (70.7 * rng.gaussian()).round() as i16;
+            *v = (at(), at());
+        }
+        let adc = with_tone(adc, tone_on, 37.0, 0..30_000, &mut rng);
+        let events = |shift| front_events(&adc, &cfg, &of(shift)).0.len();
+        assert!(events(2) <= events(0) + 10, "{} {}", events(2), events(0));
+
+        // Noise of 163 steps rms under the packet.
+        let found = |seed: u64| {
+            let adc = scene(2, 10.0, &[(Rate::R6, 30)], 1500, 300, 8.0, 0xb800 + seed);
+            let mut alone = RxFrontFixed::new(cfg.clone(), summed(1));
+            let place = adc[1 - tone_on].iter().find_map(|&x| alone.push(x));
+            let place = place.unwrap().fft_start;
+            let end = adc[0].len();
+            let adc = with_tone(adc, tone_on, 60.0, 0..end, &mut Rng::new(seed));
+            let got = first(&cfg, of(2), &adc);
+            usize::from(got.is_some_and(|f| f.abs_diff(place) <= 4))
+        };
+        let found: usize = (0..16).map(found).sum();
+        assert!(found >= 15, "{found} with the tone on {tone_on}");
+    }
+}
+
+/// The level is that of the chains that search: neither a chain out of the search for its loud
+/// tone nor one that only the master is chosen from sets it.
+#[test]
+fn only_searching_chains_set_the_level() {
+    let cfg = RxConfig::new(FS);
+    let (mut out, mut beyond) = (0, 0);
+    for seed in 0..8 {
+        let lead = 3000;
+        let adc = scene(4, 0.0, &[(Rate::R6, 30)], lead, 300, 8.0, 0xb900 + seed);
+        let adc = scaled(adc, seed as usize % 2, 0.5);
+        let late = |events: Vec<usize>| -> Vec<usize> {
+            events.into_iter().filter(|&n| n >= lead - 500).collect()
+        };
+
+        let fx = FixedRxConfig {
+            level_shift: 2,
+            steady_out: 256,
+            ..summed(3)
+        };
+        let end = adc[0].len();
+        let toned = with_tone(adc[..3].to_vec(), 2, 1000.0, 0..end, &mut Rng::new(seed));
+        let (events, acquired) = front_events(&toned, &cfg, &fx);
+        // The two chains left, by the thresholds of a search with a chain out.
+        let left = FixedRxConfig {
+            theta_num: fx.theta_num_out,
+            rho_num: fx.rho_num_out,
+            ..levelled(2, 2)
+        };
+        let events = late(events);
+        assert_eq!(
+            events,
+            late(summed_events(&toned, &cfg, &left, &acquired)),
+            "seed {seed}"
+        );
+        out += events.len();
+
+        let adc = scaled(adc, 3, 2.0);
+        let fx = FixedRxConfig {
+            master_chains: 4,
+            ..levelled(2, 2)
+        };
+        let (events, acquired) = front_events(&adc, &cfg, &fx);
+        assert_eq!(
+            events,
+            summed_events(&adc, &cfg, &fx, &acquired),
+            "seed {seed}"
+        );
+        beyond += events.len();
+    }
+    assert!(out >= 40 && beyond >= 40, "{out} {beyond}");
+}
+
+/// The master is chosen from the chains as they are: with θ and ρ at 0 the events do not hang on
+/// the level, and every sample's values are those of the front without it, a chain a little
+/// under the other lifted over it or not.
+#[test]
+fn the_level_does_not_choose_the_master() {
+    let cfg = RxConfig::new(FS);
+    use MasterBy::{Correlation, Metric, MetricRisen, Power};
+    for by in [Power, Correlation, Metric, MetricRisen] {
+        for quiet in [0, 1] {
+            let adc = scene(2, 6.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xba00);
+            let adc = scaled(adc, quiet, 0.7);
+            let fx = |shift: u32| FixedRxConfig {
+                theta_num: 0,
+                rho_num: 0,
+                level_shift: shift,
+                ..steady(by, 0)
+            };
+            let [mut a, mut b] = [0, 2].map(|k| RxFrontFixed::new(cfg.clone(), fx(k)));
+            for n in 0..adc[0].len() {
+                let rest = [adc[1][n]];
+                let one = a.push_link_traced(adc[0][n], &rest);
+                let two = b.push_link_traced(adc[0][n], &rest);
+                assert_eq!(format!("{one:?}"), format!("{two:?}"), "{by:?} {quiet} {n}");
+            }
+        }
+    }
+}
+
 /// A steady tone 10 dB over the noise (R0-08c, open question 4). As shipped, an event renews
 /// the rise's waiver and the tone keeps the front searching for ever; with the waiver opened
 /// only by an event with a rise the idle front falls silent, and a packet 20 dB over the noise
