@@ -58,7 +58,9 @@
 //! a second register stands behind the memory (2026-12-01; 268 and 300 before). A 512-word
 //! macro's output comes 4.0 ns after its clock at 160 MHz, and logic behind it in the same
 //! cycle failed in the open flow or closed by 0.2 ns (`docs/gates/silicon_probe.md`,
-//! 2026-12-01). The energy ring, 81 words of flip-flops, keeps the one cycle.
+//! 2026-12-01). The energy ring's word (81 words, four small macros in
+//! the open flow) goes into its comparison in the cycle it comes, and the comparison has a
+//! register (2026-12-31).
 //!
 //! The stage counts of blocks that exist are theirs (`cordic_arb`, `nco`, the memory; the
 //! correlator's are `ltf_corr`'s with F in place of 8). Those of blocks not yet written

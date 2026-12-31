@@ -10,8 +10,8 @@
 #
 # The stores go through the probe's wrapper (ram_1w1r.sv beside this file, as ram_1w1r_ihp.sv
 # in the run): rx_decide's history (512 × 32, two read ports) is two of the PDK's 512 × 32
-# macros, rx_latch's line (256 × 32) one; rx_search's ring (81 × 44) four of 64 × 22 in two banks
-# (since 2026-12-31). The
+# macros, rx_latch's line (256 × 32) one; rx_search's ring (81 × 44) stays flip-flops here:
+# HL1's wrapper is older than the two banks of 64-word macros it has in rx_all.sh. The
 # macros' views and the wrapper are taken from a run that had them, $PROBE_ROOT/asic-$MACROS_FROM
 # (default HL1, its design rx_handoff_data). Macros are placed by the flow. Every port has the
 # placeholder of 20 % of the period as external delay; the hold margin is the probe's 0.3 ns
