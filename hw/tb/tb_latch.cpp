@@ -10,7 +10,7 @@
 // segment is followed by D flush samples, whose own outputs never appear. Exact latencies:
 // event kDLatency edges after its sample; step and z kSLatency and kZLatency edges after sample
 // k + D. Before each segment the chain is reset with a latch in flight (CORDIC mid-way, result
-// FIFO not empty), with a one-clock reset; three junk samples are in the detector's pipeline at
+// FIFO not empty), with a one-clock reset; the last of three junk samples is in the detector's pipeline at
 // each segment's end reset: nothing of either may come out or disturb the next run.
 // rx_latch's own timing check ($error) aborts the run if a latch is late. Exit code 0 = passed.
 
