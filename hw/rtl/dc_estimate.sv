@@ -172,7 +172,7 @@ module dc_estimate
             acc_re <= signed'(acc_re_n);
             acc_im <= signed'(acc_im_n);
         end
-        if (je)   d2   <= acc_re[2*Q+1:0];            // |d|² < 2^(2Q + 1)
+        if (je)   d2   <= acc_re[2*Q+1:0];            // |d|² < 2^(2Q)
         if (load) skip <= {d2, 8'b0} < (2*Q+10)'(AMP * AMP);
     end
 
@@ -227,10 +227,15 @@ module dc_estimate
     end
 
 `ifndef SYNTHESIS
-    // The contract: start PREP cycles after first or later, and one start for a first.
-    always_ff @(posedge clk)
-        if (rst_n && start && (first || pc != '0 || cnt != '0))
+    // The contract: start PREP cycles after first or later, and one start for a first (behind
+    // it acc no longer holds Σ₁·e).
+    logic prepared;
+    always_ff @(posedge clk) begin
+        if (!rst_n || first || start)    prepared <= 1'b0;
+        else if (pc == 4'(PREP - 1))     prepared <= 1'b1;
+        if (rst_n && start && (first || !prepared))
             $error("dc_estimate: start without a first %0d cycles before it", PREP);
+    end
 `endif
 
     // Bits that only feed a table address or a comparison elsewhere.
