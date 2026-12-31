@@ -6,7 +6,7 @@
 #   top:    rx_decide's two histories, rx_handoff's history, rx_symbol's two slots, pins
 #           down (R0)
 #   bottom: rx_chan's three and the deinterleaver's four, pins up (MX)
-#   left:   detector A's one, pins right (R90)
+#   left:   detector A's one and rx_latch's one, pins right (R90)
 set block [ord::get_db_block]
 set dbu [$block getDbUnitsPerMicron]
 set core [$block getCoreArea]
@@ -56,10 +56,13 @@ row [expr {$y1 - $e}] 1 R0 [list \
   [list $w512 $w512 $w512 $w32 $w32] [list $h512 $h512 $h512 $h $h] $x0 $x1 $g
 # Detector A's windows (R0-19: the products, the powers and the sums S in one memory of
 # 512 x 32) have no room in either row (the top one is 3.6 mm of the core's 4.8, the bottom
-# one 4.3): the macro stands in the middle of the left edge, pins towards the core (R90
-# turns the pins from the bottom side to the right). Until 2026-12-31 six macros stood there.
+# one 4.3): the macro stands on the left edge, pins towards the core (R90 turns the pins
+# from the bottom side to the right), and beside it the one of rx_latch's line of C, which
+# detector A writes; the two are centred. Until 2026-12-31 six macros of detector A stood
+# there, and the line was flip-flops.
 set col {}
-foreach {n w} [list {u_front.u_det.u_mem.g_macro512.u_m} $w512] {
+foreach {n w} [list {u_front.u_det.u_mem.g_macro512.u_m} $w512 \
+    {u_front.u_latch.u_cline.g_macro512.u_m} $w512] {
   # (Not there in a hardened front: rx_all.sh's HARD.)
   if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
   lappend col $n $w
