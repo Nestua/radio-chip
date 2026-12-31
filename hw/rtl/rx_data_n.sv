@@ -209,7 +209,9 @@ module rx_data_n
     // packet open or waiting for its end, for QUIET cycles (longer than what a dropped packet leaves
     // in the pipelines, the decoder's flush of 106 cycles; a margin, no output is known to need it). An enable a register does not do: it leaves
     // the buffers before the synthesis's own gates running (ADR 0004, item 2). A beat starts the clock in
-    // its own cycle, so no cycle of the stream or of an event changes.
+    // its own cycle, so no cycle of the stream or of an event changes. A reset starts it through
+    // awake_q, set at the reset's first edge, so rst_n lasts two cycles at least (checked below): taken
+    // straight into the gate, the net that resets the whole receiver had to reach it within a cycle.
     localparam int QUIET = 255;
     logic [7:0] quiet_q;            // on clk: cycles left before the clock stops
     logic       awake_q;            // quiet_q != 0
@@ -224,7 +226,7 @@ module rx_data_n
             awake_q <= quiet_q != 8'd1;
         end
     end
-    clock_gate u_clk (.clk, .en(!rst_n || in_valid || awake_q), .gclk);
+    clock_gate u_clk (.clk, .en(in_valid || awake_q), .gclk);
 
     // ------------------------------------------------------------------ the take
     wire take   = in_valid && ready_q;
@@ -716,6 +718,17 @@ module rx_data_n
                     s_disagree, fft_in_ready, fft_ov, fft_ob, pilot_g, slot_ok};
 
 `ifndef SYNTHESIS
+    // The reset's length: gclk's first edge is the reset's second.
+    logic rst_1, rst_2;             // rst_n at the last edge and at the one before
+    always_ff @(posedge clk) begin
+        rst_1 <= rst_n;
+        rst_2 <= rst_1;
+        if (rst_n && !rst_1 && rst_2) begin
+            $display("rx_data: a reset of one cycle");
+            $stop;
+        end
+    end
+
     // The contracts the schedule assumes and this level can see (radio_phy::rx_data's
     // violations): a stream's first beat only with no packet open; a flushed window's sample
     // never into the FFT's skid. (A soft pass into a full slot stops rx_deint itself.)
