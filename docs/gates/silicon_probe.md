@@ -5512,3 +5512,26 @@ The RTL passed all its gates and a review and is kept on the branch `r0-19-word-
 **Looked at and left:** `rx_decide`'s history is two macros of 512 words with the same content (0.15 mm² each), read twice a clock. One would need about 60 clocks more by count: the coarse sum 16 (with a store of 16 samples), the fine sum's reads in the rotation's gaps and behind it the rest. The decision takes 366 of its 460 clocks (398 at W = 16, `rx_decision.rs`); some 6 % would be left for the CORDIC's waits, or less. Not worth 0.13 mm².
 
 **Next, from the same look:** the multipliers of `det_a`'s third stage (0.22 mm²) work one clock in eight. Taken in two halves they would be half as many, for one clock of the event's latency. The front stood at 4.5 mm² of cells when last built alone (2026-11-30), against the 2.5 of ADR 0008.
+
+## 2026-12-31 — R0-19: the latch's delay line in one memory
+
+**0.38 mm² less placed, the same bits at the same clocks.** `rx_latch` keeps detector A's C of the last 72 samples, 64 bits each, and read two of them in the clock it wrote one. With two read ports and more than 32 bits a word no macro of the flow fits, so the line was 4 672 flip-flops, 0.522 mm², the largest thing of the front that was no arithmetic. It showed when the front was read by module (run `fs1`, synthesis only: 4.75 mm², source tree `src-df2`).
+
+**How.** One `ram_1w1r` of 256 words of 32 bits, one macro of 512 × 32. C's parts are written in two clocks; the four words of the next sample's sum are read in the four clocks from this sample's `d_valid` on, each into a register, and one adder behind the registers makes both parts of it. The block now needs 6 clocks between samples (`det_a` asks for 7); samples closer than that stop the simulation.
+
+**A first version added straight from the memory's output, and that was too slow.** Alone it closed with +0.13 ns (run `lm2`, `src-lm1`). In the whole receiver it was at −2.33 ns after placement, from the macro to the two sums (run `co39`, `src-ds2`, stopped there). A macro gives its word some 3 ns into the clock, and in the whole it stands far from the adder. The registers are 33 flip-flops more.
+
+**The latch alone**, IHP SG13G2, 160 MHz, typical corner (runs `lm0`, `lm3`; source trees `src-df2`, `src-rm3`):
+
+| | flip-flops | **one memory** |
+|---|---|---|
+| Cells and macros after synthesis | 0.564 mm² | **0.196** |
+| placed and routed | 0.589 | 0.207 |
+| Setup / hold at the end | +1.17 / +0.29 ns | +2.01 / +0.20 ns |
+| Routing violations | 0 | 0 |
+
+**G3** on vectors that did not change: `latch`, `search`, `front`, `decide`, `rx_top` 0 mismatches.
+- **Mutants:** 12 of 13 fail in `latch`. The one that passes, no read after an event, changes nothing: the sample after an event cannot have one.
+- **Review** of the first version (independent, no defect in the block): old and new side by side, C random and at full scale, samples 5 to 16 clocks apart, irregular, and after long gaps, 40 resets a run: 0 differences. It found that the new macro had no place in the whole's floor plan, where the run would have stopped; it now stands beside detector A's (`rx_all_macros_edge2.tcl`). The same comparison was run again by the author on the version with the registers: 6 to 16 clocks apart, irregular from 7 up, and after gaps of 5 000 clocks, 0 differences.
+
+**Not measured yet:** the whole receiver with the registers, and its power. It is being laid out together with three more changes to the front that wait behind this one.
