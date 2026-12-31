@@ -295,6 +295,13 @@ pub struct FixedRxConfig {
     pub theta_num_out: i64,
     /// The rise ([`FixedRxConfig::rho_num`]) while a searching chain is out, one chain's.
     pub rho_num_out: i64,
+    /// The searching chains brought to one level of noise before detector A sums them: a chain
+    /// whose reference window (`rx_front::RISE_LONG`) holds less power than the loudest's counts
+    /// 2^k times, the nearest power of two (from 3/2 on the next), with k at most this. 0: the
+    /// chains are summed as they are. A bound of 2 takes in 6 dB; without one a chain with a
+    /// quiet tone is lifted to the other's noise and fires (`docs/gates/rx_front.md`,
+    /// 2026-12-31). A model for a measurement (`rxlink weights`), not a decision.
+    pub level_shift: u32,
     /// Whether an event of detector A opens the rise's waiver only when the rise holds at the
     /// event itself, so that events under the waiver do not renew it. `false`: every event
     /// of A does (R0-08c's rule, the RTL). Read by [`RxFrontFixed`] alone. A model for a
@@ -364,6 +371,7 @@ impl Default for FixedRxConfig {
             steady_out: 0,
             theta_num_out: 185,
             rho_num_out: 1624,
+            level_shift: 0,
             waiver_needs_rise: false,
             cordic_iters: 16,
             cordic_bits: 18,
@@ -405,6 +413,7 @@ impl FixedRxConfig {
             && (0..1 << 16).contains(&self.rho_num)
             && (0..1 << THETA_BITS).contains(&self.theta_num_out)
             && (0..1 << 16).contains(&self.rho_num_out)
+            && self.level_shift <= 8
             && self.rho_shift <= 16
             && (1..=4).contains(&self.search_chains)
             && (1..=8).contains(&self.master_chains)
@@ -905,6 +914,23 @@ impl DetSums {
         self.long += o.long;
     }
 
+    /// The sums 2^k times as large, the nearest power of two to `loudest` over this chain's
+    /// reference, k ≤ `most` ([`FixedRxConfig::level_shift`]).
+    fn levelled(&self, loudest: i64, most: u32) -> Self {
+        // Sums under 2^40: with k ≤ 8 nothing here passes 2^50.
+        let k = (0..most)
+            .take_while(|&k| 2 * loudest >= (3 * self.long) << k)
+            .count() as u32;
+        Self {
+            c: (self.c.0 << k, self.c.1 << k),
+            p1: self.p1 << k,
+            p2: self.p2 << k,
+            short: self.short << k,
+            long: self.long << k,
+            full: self.full,
+        }
+    }
+
     /// The energy rise: short·LONG·2^s ≥ num·long·SHORT, i.e. the recent mean power at least
     /// num/2^s times the reference's; true on a silent reference.
     fn rise(&self, fx: &FixedRxConfig) -> bool {
@@ -953,8 +979,8 @@ impl DetSums {
 
     /// Whether the metric is at or above the threshold.
     fn fire(&self, fx: &FixedRxConfig) -> bool {
-        // Exact: a chain's |C|, P₁, P₂ < 48·2·4096² < 2^32, four chains' < 2^34, so
-        // 2^16·|C|² < 2^85 and θ_num·P₁·P₂ < 2^84 fit i128.
+        // Exact: a chain's |C|, P₁, P₂ < 48·2·4096² < 2^32, four chains' < 2^34, 2^42 with the
+        // greatest `level_shift`, so 2^16·|C|² < 2^101 and θ_num·P₁·P₂ < 2^100 fit i128.
         // (A common normalising shift sized on max(P₁, P₂) zeroed the smaller sum at a power
         // onset and fired on it — pre-PR review; an RTL may normalise each term separately only
         // if the model changes with it.)
@@ -1709,13 +1735,21 @@ impl RxFrontFixed {
         }
         let gone = self.leavers();
         let out = |i: usize| gone >> i & 1 == 1;
+        // The loudest reference of the chains that search ([`FixedRxConfig::level_shift`]).
+        let searching = self.own.iter().take(fx.search_chains.max(1)).enumerate();
+        let loudest = searching
+            .filter(|&(i, _)| !out(i))
+            .map(|(_, own)| own.long)
+            .max()
+            .unwrap_or(0);
         let mut sums: Option<DetSums> = None;
         let mut strongest: Option<(usize, DetSums)> = None;
         for (i, own) in self.own.iter().enumerate().filter(|&(i, _)| !out(i)) {
             if i < fx.search_chains.max(1) {
+                let own = own.levelled(loudest, fx.level_shift);
                 match &mut sums {
-                    Some(s) => s.add(own),
-                    None => sums = Some(*own),
+                    Some(s) => s.add(&own),
+                    None => sums = Some(own),
                 }
             }
             if i < fx.master_chains.max(1)

@@ -568,24 +568,34 @@ fn summed_events(
     for (n, &acquired) in acquired.iter().enumerate() {
         let (mut re, mut im, mut p1, mut p2) = (0i128, 0i128, 0i128, 0i128);
         let (mut short, mut long) = (0i128, 0i128);
-        for y in ys {
+        // Each chain's own reference; the summed search counts a chain below the greatest of them
+        // twice for each of `level_shift` doublings that 2/3 of the greatest still holds.
+        let refs: Vec<i128> = ys
+            .iter()
+            .map(|y| match n {
+                0..80 => 0,
+                _ => (n.saturating_sub(207)..=n - 80).map(|k| e(y[k])).sum(),
+            })
+            .collect();
+        let top = refs.iter().copied().max().unwrap_or(0);
+        for (y, &reference) in ys.iter().zip(&refs) {
+            let mut w = 1i128;
+            for _ in 0..fx.level_shift {
+                w *= if 2 * top >= 3 * w * reference { 2 } else { 1 };
+            }
             // 48 products of lag 16, the last with sample n; the rise's 64 samples, a gap of
             // 16 and 128 more, zeros before the first.
             if n >= 16 + 47 {
                 for k in n - 16 - 47..=n - 16 {
                     let (a, b) = (y[k], y[k + 16]);
-                    re += i128::from(a.0 * b.0 + a.1 * b.1);
-                    im += i128::from(a.1 * b.0 - a.0 * b.1);
-                    p1 += e(a);
-                    p2 += e(b);
+                    re += w * i128::from(a.0 * b.0 + a.1 * b.1);
+                    im += w * i128::from(a.1 * b.0 - a.0 * b.1);
+                    p1 += w * e(a);
+                    p2 += w * e(b);
                 }
             }
-            short += (n.saturating_sub(63)..=n).map(|k| e(y[k])).sum::<i128>();
-            if n >= 80 {
-                long += (n.saturating_sub(207)..=n - 80)
-                    .map(|k| e(y[k]))
-                    .sum::<i128>();
-            }
+            short += w * (n.saturating_sub(63)..=n).map(|k| e(y[k])).sum::<i128>();
+            long += w * reference;
         }
         let fire =
             p1 > 0 && p2 > 0 && (re * re + im * im) * 1024 >= i128::from(fx.theta_num) * p1 * p2;
@@ -657,6 +667,107 @@ fn the_summed_searchs_events_are_its_definitions() {
         found >= 18 && moved >= 12 && acquisitions >= 40,
         "found {found}, moved {moved}, acquired {acquisitions}"
     );
+}
+
+/// The search summed over `chains` chains brought to one level by at most 2^`shift`.
+fn levelled(chains: usize, shift: u32) -> FixedRxConfig {
+    FixedRxConfig {
+        level_shift: shift,
+        ..summed(chains)
+    }
+}
+
+/// `adc` with chain `c`'s samples `gain` times as large.
+fn scaled(mut adc: Vec<Vec<(i16, i16)>>, c: usize, gain: f64) -> Vec<Vec<(i16, i16)>> {
+    for v in &mut adc[c] {
+        let of = |x: i16| (gain * f64::from(x)).round().clamp(-2048.0, 2047.0) as i16;
+        *v = (of(v.0), of(v.1));
+    }
+    adc
+}
+
+/// The search over chains brought to one level follows its definition, for each bound and any
+/// chain the quiet one, and differs from the plain sum.
+#[test]
+fn the_levelled_searchs_events_are_its_definitions() {
+    let cfg = RxConfig::new(FS);
+    let mut moved = [0; 3];
+    for seed in 0..24 {
+        let snr = [-6.0, -3.0, 0.0, 6.0][seed as usize % 4];
+        let frames = [(Rate::R6, 30), (Rate::R6, 20)];
+        let gain = [0.5, 0.35, 0.2, 0.7][seed as usize / 4 % 4];
+        let adc = scene(4, snr, &frames, 500, 300, 8.0, 0xb400 + seed);
+        let adc = scaled(adc, seed as usize % 3, gain);
+        let of = |fx: &FixedRxConfig| {
+            let (events, acquired) = front_events(&adc, &cfg, fx);
+            assert_eq!(
+                events,
+                summed_events(&adc, &cfg, fx, &acquired),
+                "seed {seed} {fx:?}"
+            );
+            events
+        };
+        for (chains, moved) in [2, 3, 4].into_iter().zip(&mut moved) {
+            let plain = of(&levelled(chains, 0));
+            *moved += [1, 2, 5]
+                .iter()
+                .filter(|&&k| of(&levelled(chains, k)) != plain)
+                .count();
+        }
+    }
+    assert!(moved.iter().all(|&m| m >= 24), "{moved:?}");
+}
+
+/// With 7 dB more noise on one of two chains, its packet the same, more packets at a low SNR are
+/// found with the chains brought to one level, and none is lost on chains alike. Chain 0's packet
+/// is the stronger one: its noise hides the other's.
+#[test]
+fn a_noisy_chain_hides_fewer_packets_from_the_levelled_search() {
+    let cfg = RxConfig::new(FS);
+    let found = |shift: u32, noisy: Option<usize>| -> usize {
+        let of = |seed: u64| {
+            let mut adc = scene(2, 1.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xb500 + seed);
+            let clean = scene(2, 40.0, &[(Rate::R6, 30)], 500, 300, 8.0, 0xb500 + seed);
+            let place = first(&cfg, summed(2), &clean).unwrap();
+            if let Some(c) = noisy {
+                // Noise of twice the amplitude it has: 7 dB more in all.
+                let mut rng = Rng::new(seed);
+                let s = 2.0 * f64::from(ADC_FULL_SCALE) * 10f64.powf(-13.0 / 20.0) / 2f64.sqrt();
+                for v in &mut adc[c] {
+                    let mut at = |x: i16| (f64::from(x) + s * rng.gaussian()).round() as i16;
+                    *v = (at(v.0), at(v.1));
+                }
+            }
+            let fx = FixedRxConfig {
+                level_shift: shift,
+                ..steady(MasterBy::MetricRisen, 256)
+            };
+            usize::from(first(&cfg, fx, &adc).is_some_and(|f| f.abs_diff(place) <= 4))
+        };
+        (0..64).map(of).sum()
+    };
+    let gain = [0, 1].map(|c| (found(0, Some(c)), found(2, Some(c))));
+    assert!(gain[0].1 >= gain[0].0 + 24, "{gain:?}");
+    assert!(gain[1].1 >= 56, "{gain:?}");
+    assert_eq!([found(0, None), found(2, None)], [64, 64]);
+}
+
+/// A quiet tone is not lifted to the other chain's noise beyond the bound: with it there are few
+/// events on noise, with none the tone is half of the sum and fires all the time.
+#[test]
+fn a_quiet_tone_is_not_lifted_beyond_the_bound() {
+    const SAMPLES: usize = 60_000;
+    let cfg = RxConfig::new(FS);
+    let mut rng = Rng::new(0xb600);
+    let mut adc = vec![vec![(0i16, 0i16); SAMPLES]; 2];
+    for v in &mut adc[0] {
+        let mut at = || (45.0 * rng.gaussian()).round() as i16;
+        *v = (at(), at());
+    }
+    let adc = with_tone(adc, 1, 4.0, 0..SAMPLES, &mut rng);
+    let events = |shift: u32| front_events(&adc, &cfg, &levelled(2, shift)).0.len();
+    let (bound, lifted) = (events(2), events(8));
+    assert!(bound <= 10 && lifted >= 1000, "{bound} {lifted}");
 }
 
 /// A steady tone 10 dB over the noise (R0-08c, open question 4). As shipped, an event renews
