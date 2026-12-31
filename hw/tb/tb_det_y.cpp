@@ -5,12 +5,12 @@
 // P1 or P2 to 2^30, and a mutant of P1's top bit passed every gate (docs/gates/rx_front.md,
 // 2026-12-01).
 //
-// Each `reset` segment starts from reset. Samples are fed with an idle cycle after every 5th
+// Each `reset` segment starts from reset. Samples come every 8 clocks, one more after every 5th
 // and two after every 13th; C must come (c_valid) exactly kCLatency clock edges after the
 // edge that takes its sample and fire/event kDLatency edges after it (the 4 of make -C hw
 // det less the blocker's one). The threshold register `theta` is the segment's (written
-// during its reset); `search_en` comes with each sample, garbage while idle (Q18). Each segment ends with three junk
-// samples whose fire/event are still in the pipeline at the next reset: none may come out.
+// during its reset); `search_en` comes with each sample, garbage while idle (Q18). Each segment ends with a junk
+// sample whose fire/event is still in the pipeline at the next reset: it may not come out.
 // Exit code 0 = gate passed.
 
 #include <cstdint>
@@ -27,6 +27,8 @@
 #include "verilated.h"
 
 namespace {
+
+constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
 
 constexpr int kYBits = 13;
 // C is read as 32 bits: C_W = 2·DET_BITS + 6 at DET_BITS = 13 (the vectors' header).
@@ -91,6 +93,8 @@ struct Gate {
         }
     }
 
+    int junk_age = 0;
+
     void run(const Segment& seg) {
         label = &seg.label;
         want_y.clear();
@@ -107,7 +111,7 @@ struct Gate {
         for (size_t n = 0; n < seg.s.size(); ++n) {
             Sample x = seg.s[n];
             x.cycle = cycle + 1;
-            const int idle = (n % 5 == 4 ? 1 : 0) + (n % 13 == 12 ? 2 : 0);
+            const int idle = R - 1 + (n % 5 == 4 ? 1 : 0) + (n % 13 == 12 ? 2 : 0);
             const bool more = n + 1 < seg.s.size();
             dut.in_next = more && idle == 0;
             dut.in_valid = 1;
@@ -138,14 +142,14 @@ struct Gate {
         }
         // Junk in flight when the next segment's reset arrives: it must not come out.
         junk = true;
-        for (int k = 0; k < 3; ++k) {
-            dut.in_valid = 1;
-            dut.in_next = k < 2;
-            dut.in_re = 0xfff;
-            dut.in_im = 0x1000;
-            tick();
-        }
+        dut.in_valid = 1;
+        dut.in_next = 0;
+        dut.in_re = 0xfff;
+        dut.in_im = 0x1000;
+        tick();
         dut.in_valid = 0;
+        for (int i = 0; i < junk_age; ++i) tick();  // the reset meets it in another stage each time
+        junk_age = (junk_age + 1) % 4;
         dut.rst_n = 0;
         tick();
         junk = false;

@@ -6,7 +6,7 @@
 #   top:    rx_decide's two histories, rx_handoff's history, rx_symbol's two slots, pins
 #           down (R0)
 #   bottom: rx_chan's three and the deinterleaver's four, pins up (MX)
-#   left:   detector A's two (since #157), pins right (R90)
+#   left:   detector A's one, pins right (R90)
 set block [ord::get_db_block]
 set dbu [$block getDbUnitsPerMicron]
 set core [$block getCoreArea]
@@ -54,17 +54,13 @@ row [expr {$y1 - $e}] 1 R0 [list \
   {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} \
   {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m}] \
   [list $w512 $w512 $w512 $w32 $w32] [list $h512 $h512 $h512 $h $h] $x0 $x1 $g
-# Detector A's store of sums (R0-08c, #157: ram_1w2r of 256, two 512-word macros) has no
-# room in either row (the top one is 3.6 mm of the core's 4.8, the bottom one 4.3): the two
-# stand on the left edge, pins towards the core (R90 turns the pins from the bottom side to
-# the right), and with them, above and below, its windows' memories (R0-19: the products,
-# 64 x 54, and the powers, 64 x 26 twice). The column is centred.
+# Detector A's windows (R0-19: the products, the powers and the sums S in one memory of
+# 512 x 32) have no room in either row (the top one is 3.6 mm of the core's 4.8, the bottom
+# one 4.3): the macro stands in the middle of the left edge, pins towards the core (R90
+# turns the pins from the bottom side to the right). Until 2026-12-31 six macros stood there.
 set col {}
-foreach {n w} [list \
-  {u_front.u_det.u_p_mem.g_macros.g32\[0\].u_m} $w32 {u_front.u_det.u_p_mem.g_macros.g22\[0\].u_m} $w22 \
-  {u_front.u_det.u_s_mem.g_two.u_a.g_macro512.u_m} $w512 {u_front.u_det.u_s_mem.g_two.u_b.g_macro512.u_m} $w512 \
-  {u_front.u_det.u_e_mem.g_two.u_a.g_macros.g32\[0\].u_m} $w32 {u_front.u_det.u_e_mem.g_two.u_b.g_macros.g32\[0\].u_m} $w32] {
-  # (Not there when the store is flip-flops: rx_all.sh's RAM_MID_FLOPS=1.)
+foreach {n w} [list {u_front.u_det.u_mem.g_macro512.u_m} $w512] {
+  # (Not there in a hardened front: rx_all.sh's HARD.)
   if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
   lappend col $n $w
 }

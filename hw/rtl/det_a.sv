@@ -18,19 +18,28 @@
 //
 // What leaves the windows is not computed again: x(n−64)·conj(x(n−48)) is the product sample
 // n−48 brought in, |x(n−16)|², |x(n−48)|² and |x(n−64)|² are the powers of those samples. The products and
-// the powers of the last 64 samples are kept in memories (lib/ram_1w1r.sv, ram_1w2r.sv), so
-// the samples themselves are kept for one lag only. The words sample n needs are read while
-// sample n−1 is taken, and registered with sample n's own products. |x(n−16)|² alone comes from
+// the powers of the last 64 samples are kept in a memory, so
+// the samples themselves are kept for one lag only. |x(n−16)|² alone comes from
 // 16 words of registers (e16), read with sample n at the input: sample m's word is written the
 // clock after m is taken, when the read is at m+1's place or a later one.
 //
 // The rise's sums: S(n) = S(n−1) + |x(n)|² − |x(n−64)|², the two terms P2 adds and P1
 // subtracts (stage 1); the reference window y(n−207) … y(n−80) is S(n−80) + S(n−144), the S
-// of earlier samples kept in a memory of 256 (lib/ram_1w2r.sv), read for sample n while it is
-// in stage 1 and registered in stage 3, each taken as 0 before its sample exists (a
+// of earlier samples kept in the same memory, each taken as 0 before its sample exists (a
 // saturating count, so the memory needs no reset). With components in ±(2^(D−1) − 1) — what
 // dc_block gives, which never reaches −2^(D−1) — S < 64·2^(2D−1) = 2^(2D+5): P_W bits; a
 // driver of det_a alone must keep that (−4096 in both components for 64 samples is 2^31).
+//
+// One memory (lib/ram_1w1r.sv, 512 words of P_W bits, one macro) holds all three windows: a
+// sample comes once in 8 clocks at the fewest (ADR 0008), and in them the block writes
+// four words, sample n's, and reads six, sample n+1's, all of samples n−47 or older. Clock 1 is
+// the one after the edge that takes sample n (stage 1), a word read in clock k is in its register
+// from clock k + 2 on, and there until sample n+1 is past the stage that uses it. So the block
+// itself needs 7 clocks a sample; a sample sooner stops the simulation.
+//   clock    1      2      3      4      5     6
+//   write    C re   C im   |x|²   S                      of n
+//   read     C re   C im   |x|²   |x|²   S     S         of n−47, n−47, n−47, n−63, n−79, n−143
+//   words    0–63 C re, 64–127 C im, 128–191 |x|², 256–511 S, by the sample's number
 //
 // The model adds a sample's terms from n = 16 on (x(k) exists) and subtracts the oldest from
 // n = 64 on (k ≥ AUTOCORR_LEN), and may fire from n = 63 on (a full window) when P1, P2 > 0; a
@@ -40,7 +49,7 @@
 // 2D + 6 bits signed, P 2D + 5 unsigned; |C|² < 2^(4D+11), shifted by THETA_SHIFT; theta·P1·P2
 // < 2^(THETA_BITS + 4D + 10). Both sides fit CMP_W = 4D + 11 + THETA_SHIFT + 1 bits.
 //
-// Stream: one sample per in_valid, never stalls. Pipeline: products, sums, the squares
+// Stream: one sample per in_valid, 7 clocks or more after the last, never stalls. Pipeline: products, sums, the squares
 // and P1·P2, compare, count: fire/event_o registered 5 edges after the edge that takes
 // the sample. The threshold's sum, its product by the constant and the comparison are one
 // sum of operands in stage 4 (lib/sumge_alone.sv): theta·P1·P2 is P1·P2 shifted to each
@@ -102,7 +111,8 @@ module det_a
     localparam int CMP_W = 4 * D + 12 + THETA_SHIFT;
     localparam int RW    = $clog2(DET_RUN + 1);
     localparam int SPAN  = RISE_SHORT + RISE_GAP + RISE_LONG;
-    localparam int RA    = 8;                      // the S memory's address bits: 256 ≥ SPAN − RISE_SHORT + 1
+    localparam int RA    = 8;                      // the S window's address bits: 256 ≥ SPAN − RISE_SHORT + 1
+    localparam int MA    = RA + 1;                 // the memory's: S in its upper half
     localparam int WV_W  = $clog2(RISE_WAIVER);
     if (RISE_SHORT != DEPTH || RISE_LONG != 2 * RISE_SHORT || (1 << RA) <= SPAN - RISE_SHORT
         || RHO_NUM <= 0 || (1 << DA) != DEPTH) begin : g_rise_shape
@@ -135,7 +145,7 @@ module det_a
         if (!rst_n)                          n <= '0;
         else if (in_valid && int'(n) < DEPTH) n <= n + 1'b1;
     end
-    // The rise's sample index (wrapping, the S memory's address) and count (saturating).
+    // The rise's sample index (wrapping, the memory's address) and count (saturating).
     logic [RA-1:0]                    ni;
     logic [$clog2(SPAN+1)-1:0]        nr;
     always_ff @(posedge clk) begin
@@ -170,6 +180,7 @@ module det_a
     always_ff @(posedge clk) begin
         next_q <= in_next;
         if (rst_n && in_valid && !next_q) $error("det_a: a sample without in_next before it");
+        if (rst_n && in_valid && |slot) $error("det_a: a sample too soon after the last");
     end
 `endif
 
@@ -185,12 +196,11 @@ module det_a
     smul_alone #(.AW(D), .BW(D)) u_m_xi_xi (.a(x_im), .b(x_im), .y(m_xi_xi));
 
     // ---- stage 1: products, add/subtract/full-window flags
-    logic signed [PR_W:0]  a_re1, a_im1, s_re1, s_im1;   // x(k)·conj(x(n)), that of sample n−48
-    logic [PR_W-1:0]       ak1, an1, so1, sq1;          // |x(k)|², |x(n)|², |x(n−64)|², |x(n−48)|²
+    logic signed [PR_W:0]  a_re1, a_im1;                 // x(k)·conj(x(n))
+    logic [PR_W-1:0]       ak1, an1;                    // |x(k)|², |x(n)|²
     logic                  add1, sub1, full1, v1;
     logic                  en1, en2, en3;         // search_en with the sample (stages 1–3)
     logic [RA-1:0]         i1;                     // the sample's index
-    logic                  g80_1, g144_1;          // S(n−80), S(n−144) exist
     // The sum of each pair of products is a module too (lib/sum_alone.sv, ADR 0011): behind
     // the product it is the cycle's second carry chain, and as an expression here
     // x(k)·conj(x(n))'s failed in one seed of the receiver whole
@@ -203,46 +213,80 @@ module det_a
         (.a((PR_W+1)'(m_ki_xr)), .b((PR_W+1)'(m_kr_xi)), .y(a_im1_n));
     sum_alone #(.W(PR_W), .NA(2), .NB(0)) u_an1
         (.a({PR_W'(m_xr_xr), PR_W'(m_xi_xi)}), .b('0), .y(an1_n));
-    // The windows' memories, by the sample's number mod 64: written in stage 1 (a product is
-    // within ±2^(2D−1), 2D + 1 bits; a power 2D), read for the next sample when one is taken.
-    // The addresses read, n+1−48 and n+1−64, are never the one written then, n−1.
-    logic [DA-1:0]     na;                         // the next sample's number
-    logic [2*PR_W-1:0] prod_o;                     // the product of sample n−48
-    logic [E_W-1:0]    e48, e64;                   // |x(n−48)|², |x(n−64)|²
     logic [E_W-1:0]    e16 [0:LAG-1];              // |x|² of the last 16, by the number mod 16 (registers)
-    assign na = ni[DA-1:0] + 1'b1;
-    ram_1w1r #(.W(2 * PR_W), .DEPTH(DEPTH)) u_p_mem (
-        .clk, .we(v1), .waddr(i1[DA-1:0]), .wdata({a_re1[PR_W-1:0], a_im1[PR_W-1:0]}),
-        .re(in_valid), .raddr(na - DA'(LEN)), .rdata(prod_o)
-    );
-    ram_1w2r #(.W(E_W), .DEPTH(DEPTH)) u_e_mem (
-        .clk, .we(v1), .waddr(i1[DA-1:0]), .wdata(an1[E_W-1:0]),
-        .re_a(in_valid), .raddr_a(na - DA'(LEN)), .rdata_a(e48),
-        .re_b(in_valid), .raddr_b(na),            .rdata_b(e64)
-    );
     // A sample every 8 clocks at the fewest: each stage's data are taken with its valid only,
     // so that the synthesis can stop their clock in the other seven (ADR 0004).
     always_ff @(posedge clk) begin
         if (in_valid) begin
             a_re1 <= signed'(a_re1_n);
             a_im1 <= signed'(a_im1_n);
-            s_re1 <= (PR_W+1)'(signed'(prod_o[2*PR_W-1:PR_W]));
-            s_im1 <= (PR_W+1)'(signed'(prod_o[PR_W-1:0]));
             ak1   <= PR_W'(e16[ni[$clog2(LAG)-1:0]]);  // sample n−16's, its place taken by n's
             an1   <= an1_n;
-            so1   <= PR_W'(e64);
-            sq1   <= PR_W'(e48);
             add1  <= int'(n) >= LAG;
             sub1  <= int'(n) >= DEPTH;
             full1 <= int'(n) >= DEPTH - 1;
-            i1     <= ni;
-            g80_1  <= int'(nr) >= RISE_SHORT + RISE_GAP;
-            g144_1 <= int'(nr) >= SPAN - RISE_SHORT;
-            en1    <= search_en;
+            i1    <= ni;
+            en1   <= search_en;
         end
         if (v1) e16[i1[$clog2(LAG)-1:0]] <= an1[E_W-1:0];
         if (!rst_n) v1 <= 1'b0;
         else        v1 <= in_valid;
+    end
+
+    // ---- the windows' memory: the schedule is in the header. A product is within ±2^(2D−1),
+    // 2D + 1 bits; a power 2D; S P_W.
+    logic [6:1]             slot;                   // the header's clocks 1 to 6 (v1, v2 and on)
+    logic [6:3]             slot_q;
+    logic [7:2]             got;                    // the word read the clock before is out
+    assign slot = {slot_q, v2, v1};
+    logic                   m_we, m_re;
+    logic [MA-1:0]          m_wa, m_ra;
+    logic [P_W-1:0]         m_wd, m_rd;
+    logic signed [PR_W-1:0] s_re1, s_im1;           // the product of sample n−48
+    logic [E_W-1:0]         sq1, so1;               // |x(n−48)|², |x(n−64)|²
+    logic [P_W-1:0]         l80, l144;              // S(n−80), S(n−144), 0 before them
+    logic [DA-1:0]          n48;                    // sample n+1−48, by the number mod 64
+    logic [RA-1:0]          n1;                     // sample n+1
+    assign n1  = i1 + 1'b1;
+    assign n48 = n1[DA-1:0] - DA'(LEN);
+    assign m_we = |slot[4:1];
+    assign m_re = |slot;
+    always_comb begin
+        case (1'b1)
+            slot[1]: begin m_wa = {3'b000, i1[DA-1:0]}; m_wd = P_W'(a_re1[PR_W-1:0]); end
+            slot[2]: begin m_wa = {3'b001, i1[DA-1:0]}; m_wd = P_W'(a_im1[PR_W-1:0]); end
+            slot[3]: begin m_wa = {3'b010, i1[DA-1:0]}; m_wd = P_W'(an1); end
+            default: begin m_wa = {1'b1, i1};           m_wd = s_sum; end
+        endcase
+        case (1'b1)
+            slot[1]: m_ra = {3'b000, n48};
+            slot[2]: m_ra = {3'b001, n48};
+            slot[3]: m_ra = {3'b010, n48};
+            slot[4]: m_ra = {3'b010, n1[DA-1:0]};
+            slot[5]: m_ra = {1'b1, n1 - RA'(RISE_SHORT + RISE_GAP)};
+            default: m_ra = {1'b1, n1 - RA'(SPAN - RISE_SHORT)};
+        endcase
+    end
+    ram_1w1r #(.W(P_W), .DEPTH(1 << MA)) u_mem (
+        .clk, .we(m_we), .waddr(m_wa), .wdata(m_wd), .re(m_re), .raddr(m_ra), .rdata(m_rd)
+    );
+    always_ff @(posedge clk) begin
+        if (got[2]) s_re1 <= signed'(m_rd[PR_W-1:0]);
+        if (got[3]) s_im1 <= signed'(m_rd[PR_W-1:0]);
+        if (got[4]) sq1   <= m_rd[E_W-1:0];
+        if (got[5]) so1   <= m_rd[E_W-1:0];
+        // nr counts sample n by now: at least 80 (144) samples stand before n+1
+        if (!rst_n)      l80 <= '0;                 // the first sample has none read for it
+        else if (got[6]) l80 <= int'(nr) >= RISE_SHORT + RISE_GAP ? m_rd : '0;
+        if (!rst_n)      l144 <= '0;
+        else if (got[7]) l144 <= int'(nr) >= SPAN - RISE_SHORT ? m_rd : '0;
+        if (!rst_n) begin
+            slot_q <= '0;
+            got    <= '0;
+        end else begin
+            slot_q <= slot[5:2];
+            got    <= slot;
+        end
     end
 
     // ---- stage 2: running sums
@@ -282,34 +326,18 @@ module det_a
     end
     assign c_valid = v2;
 
-    // ---- the rise's running sum S (from the first sample) and its memory
+    // ---- the rise's running sum S (from the first sample)
     logic [P_W-1:0]  s_sum_n;
-    logic [RA-1:0]   i2;
-    logic            g80_2, g144_2;
     sum_alone #(.W(P_W), .NA(2), .NB(1)) u_s_sum
         (.a({P_W'(an1), s_sum}), .b(sub1 ? P_W'(so1) : '0), .y(s_sum_n));
     always_ff @(posedge clk) begin
         if (!rst_n)  s_sum <= '0;
         else if (v1) s_sum <= s_sum_n;
-        if (v1) begin
-            i2     <= i1;
-            g80_2  <= g80_1;
-            g144_2 <= g144_1;
-        end
     end
-    // S(n) written while sample n is in stage 2; S(n−80) and S(n−144) read while it is in
-    // stage 1, out in stage 2 (never the address written in that cycle: 80, 144 ≠ 1 mod 256).
-    logic [P_W-1:0] s80, s144;
-    ram_1w2r #(.W(P_W), .DEPTH(1 << RA)) u_s_mem (
-        .clk, .we(v2), .waddr(i2), .wdata(s_sum),
-        .re_a(v1), .raddr_a(i1 - RA'(RISE_SHORT + RISE_GAP)), .rdata_a(s80),
-        .re_b(v1), .raddr_b(i1 - RA'(SPAN - RISE_SHORT)),    .rdata_b(s144)
-    );
 
     // ---- stage 3: the squares and P1·P2
     logic             ok3, v3;
     logic [THETA_BITS-1:0] th3;                    // theta, registered once
-    logic [P_W-1:0]   s3, l80_3, l144_3;          // S(n), S(n−80), S(n−144) (0 before them)
     // Natural widths: squares 2·C_W (never negative), P1·P2 2·P_W unsigned (PP_W, the bound
     // of its two parts together); extended to CMP_W only for the shifts and the compare of
     // stage 4.
@@ -367,9 +395,6 @@ module det_a
             ok3  <= full2 && p1 != '0 && p2 != '0;
             en3  <= en2;
             th3  <= theta;
-            s3     <= s_sum;
-            l80_3  <= g80_2  ? s80  : '0;
-            l144_3 <= g144_2 ? s144 : '0;
         end
         if (!rst_n) v3 <= 1'b0;
         else        v3 <= v2;
@@ -429,10 +454,11 @@ module det_a
     logic [0:0][R_W-1:0]          rs_a;
     logic [2*RN_N-1:0][R_W-1:0]   rs_b;
     logic                         r4;
-    assign rs_a[0] = R_W'(s3) << (RHO_SHIFT + 1);
+    // s_sum, l80 and l144 are still sample n's here: they are registers of their own, held.
+    assign rs_a[0] = R_W'(s_sum) << (RHO_SHIFT + 1);
     for (genvar gk = 0; gk < RN_N; gk++) begin : g_rho
-        assign rs_b[2*gk]   = R_W'(l80_3)  << rho_bit(gk);
-        assign rs_b[2*gk+1] = R_W'(l144_3) << rho_bit(gk);
+        assign rs_b[2*gk]   = R_W'(l80)  << rho_bit(gk);
+        assign rs_b[2*gk+1] = R_W'(l144) << rho_bit(gk);
     end
     sumge_alone #(.W(R_W), .NA(1), .NB(2 * RN_N)) u_rise (.a(rs_a), .b(rs_b), .y(r4));
 

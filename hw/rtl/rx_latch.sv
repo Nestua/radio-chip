@@ -27,8 +27,8 @@
 // event, in whose cycle the request is made: 5 since its fifth stage, Q15; the arbiter's
 // register: 1; the CORDIC: 17; the FIFO write: 1), and the sample is emitted D_SAMPLES
 // samples after it: the D_SAMPLES sample periods in between must add up to 25 clocks, so with
-// R clocks per sample at least, D_SAMPLES·R ≥ 25: 5 at R = 5 (with nothing to spare), 4 at
-// R = 7, 3 at R = 9; the decision's schedule runs D_SAMPLES = 4 at R = 8.
+// R clocks per sample at least, D_SAMPLES·R ≥ 25: 4 at R = 7
+// (the fewest det_a takes), 3 at R = 9; the decision's schedule runs D_SAMPLES = 4 at R = 8.
 // CHECK_TIMING = 1 stops simulation when the contract is broken; hardware has no
 // such guard: a late result is applied one sample late, and one that arrives after its
 // sample was emitted blocks later latches until the 8-bit tag comes round. Pick D_SAMPLES

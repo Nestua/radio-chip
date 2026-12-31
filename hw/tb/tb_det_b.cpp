@@ -5,10 +5,10 @@
 //
 // Each `reset` segment starts from reset, with the threshold register `theta_b` the
 // segment's (written during its reset); `search_en` comes with each sample, garbage while
-// idle. Samples are fed with an idle cycle after every 5th and two after every 13th. m must
+// idle. Samples come every 8 clocks, one more after every 5th and two after every 13th. m must
 // come (m_valid) kMLatency clock edges after the edge that takes its sample, num and E
 // (s_valid) kSLatency after it, fire/event (out_valid) kDLatency after it. Each segment ends
-// with three junk samples still in the pipeline at the next reset: none may come out.
+// with a junk sample still in the pipeline at the next reset: it may not come out.
 // Exit code 0 = gate passed.
 
 #include <cstdint>
@@ -25,6 +25,8 @@
 #include "verilated.h"
 
 namespace {
+
+constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
 
 constexpr int kYBits = 13;
 constexpr int kMBits = 19;  // M_W = DET_BITS + 6 at DET_BITS = 13 (the vectors' header)
@@ -112,6 +114,8 @@ struct Gate {
         }
     }
 
+    int junk_age = 0;
+
     void run(const Segment& seg) {
         label = &seg.label;
         want_m.clear();
@@ -128,7 +132,7 @@ struct Gate {
         for (size_t n = 0; n < seg.s.size(); ++n) {
             Sample x = seg.s[n];
             x.cycle = cycle + 1;
-            const int idle = (n % 5 == 4 ? 1 : 0) + (n % 13 == 12 ? 2 : 0);
+            const int idle = R - 1 + (n % 5 == 4 ? 1 : 0) + (n % 13 == 12 ? 2 : 0);
             const bool more = n + 1 < seg.s.size();
             dut.in_next = more && idle == 0;
             dut.in_valid = 1;
@@ -159,14 +163,14 @@ struct Gate {
             ++mismatches;
         }
         junk = true;
-        for (int k = 0; k < 3; ++k) {
-            dut.in_valid = 1;
-            dut.in_next = k < 2;
-            dut.in_re = 0xfff;
-            dut.in_im = 0x1000;
-            tick();
-        }
+        dut.in_valid = 1;
+        dut.in_next = 0;
+        dut.in_re = 0xfff;
+        dut.in_im = 0x1000;
+        tick();
         dut.in_valid = 0;
+        for (int i = 0; i < junk_age; ++i) tick();  // the reset meets it in another stage each time
+        junk_age = (junk_age + 1) % 4;
         dut.rst_n = 0;
         tick();
         junk = false;

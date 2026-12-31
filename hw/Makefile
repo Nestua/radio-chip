@@ -427,10 +427,11 @@ det_b: vectors/det_b.txt
 	@# 16 power-up states: the count of its history's banks has one value that only a reset clears
 	for s in $$(seq 1 16); do ./obj_dir/det_b/sim_det_b vectors/det_b.txt +verilator+rand+reset+2 +verilator+seed+$$s || exit 1; done
 
-# Three builds: D_SAMPLES = 3 at R = 9 and R = 16 (the 10 MHz mode), D_SAMPLES = 4 at R = 7 and
-# at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 5 and 6, the only ones with two
-# latches in flight. With the arbiter's register and detector A's fifth stage (Q15) the
-# contract is D_SAMPLES·R ≥ 25: D = 5 at R = 5 meets it with nothing to spare.
+# Three builds: D_SAMPLES = 3 at R = 25/3 (three samples in 25 clocks), 9 and R = 16 (the 10 MHz mode), D_SAMPLES = 4 at R = 7 and
+# at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 7 and 8.
+# With the arbiter's register and detector A's fifth stage (Q15) the contract is
+# D_SAMPLES·R ≥ 25: D = 3 at R = 25/3 meets it with nothing to spare (until 2026-12-31 D = 5 at
+# R = 5 did; detector A, its windows in one memory, takes a sample in 7 clocks at the fewest).
 # Registers without a reset and the delay line start from random values (rand+reset+2).
 latch: vectors/latch.txt
 	rm -rf obj_dir/latch && mkdir -p obj_dir/latch
@@ -440,12 +441,13 @@ latch: vectors/latch.txt
 		$(SRC_latch) tb/tb_latch.cpp -o sim_latch
 	$(VERILATOR) $(VFLAGS) -GD_SAMPLES=5 --Mdir obj_dir/latch/d5 --top-module latch_chain \
 		$(SRC_latch) tb/tb_latch.cpp -o sim_latch
+	./obj_dir/latch/d3/sim_latch vectors/latch.txt 25/3 3 +verilator+rand+reset+2
 	./obj_dir/latch/d3/sim_latch vectors/latch.txt 9 3 +verilator+rand+reset+2
 	./obj_dir/latch/d3/sim_latch vectors/latch.txt 16 3 +verilator+rand+reset+2
 	./obj_dir/latch/d4/sim_latch vectors/latch.txt 7 4 +verilator+rand+reset+2
 	./obj_dir/latch/d4/sim_latch vectors/latch.txt 8 4 +verilator+rand+reset+2
-	./obj_dir/latch/d5/sim_latch vectors/latch.txt 5 5 +verilator+rand+reset+2
-	./obj_dir/latch/d5/sim_latch vectors/latch.txt 6 5 +verilator+rand+reset+2
+	./obj_dir/latch/d5/sim_latch vectors/latch.txt 7 5 +verilator+rand+reset+2
+	./obj_dir/latch/d5/sim_latch vectors/latch.txt 8 5 +verilator+rand+reset+2
 
 # One build per (D_SAMPLES, W): the schedule's default D = 4 with GI − B = 12 (the default
 # back-off), 16 (none: one ring word to spare) and 8; D = 3 and 5 at W = 12. The correlator

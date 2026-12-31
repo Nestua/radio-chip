@@ -3,20 +3,23 @@
 // requires the event, the NCO step in effect and the rotated sample z of every sample to match
 // radio_phy::rx_front_fixed::RxFrontFixed::push_traced bit for bit.
 //
-// usage: sim_latch <vectors.txt> <R> <D>   R = clocks per sample, D = the build's D_SAMPLES.
+// usage: sim_latch <vectors.txt> <R> <D>   R = clocks per sample, D = the build's D_SAMPLES;
+// R = T/N: every N samples in a row take T clocks, each as near to T/N as whole clocks go (25/3
+// with D = 3 is the edge of rx_latch's contract, D samples in 25 clocks).
 //
 // Samples come every R clocks, with one more idle clock after every 5th and two after every
 // 13th (idle inputs carry garbage). Sample k leaves the latch when sample k + D enters, so each
 // segment is followed by D flush samples, whose own outputs never appear. Exact latencies:
 // event kDLatency edges after its sample; step and z kSLatency and kZLatency edges after sample
 // k + D. Before each segment the chain is reset with a latch in flight (CORDIC mid-way, result
-// FIFO not empty), with a one-clock reset; three junk samples are in the detector's pipeline at
+// FIFO not empty), with a one-clock reset; the last of three junk samples is in the detector's pipeline at
 // each segment's end reset: nothing of either may come out or disturb the next run.
 // rx_latch's own timing check ($error) aborts the run if a latch is late. Exit code 0 = passed.
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -52,7 +55,8 @@ struct Segment {
 
 struct Gate {
     Vlatch_chain dut;
-    int R = 8, D = 3;
+    int R = 8, D = 3;  // R: the fewest clocks of a sample
+    int T = 8, N = 1;  // N samples in T clocks
     long cycle = 0, mismatches = 0;
     long es = 0, ss = 0, zs = 0;          // totals compared
     long in_flight_resets = 0;
@@ -130,7 +134,8 @@ struct Gate {
         dut.in_re = 0x7ff;  // garbage while idle
         dut.in_im = 0x800;
         dut.in_clear = 1;
-        int idle = R - 1;
+        const int m = static_cast<int>(k % static_cast<size_t>(N));
+        int idle = (m + 1) * T / N - m * T / N - 1;
         if (k % 5 == 4) idle += 1;
         if (k % 13 == 12) idle += 2;
         for (int i = 0; i < idle; ++i) tick();
@@ -173,7 +178,7 @@ struct Gate {
                          s.label.c_str(), ne, ns, nz, n + D, n, n);
             ++mismatches;
         }
-        // Junk in flight when the next segment's reset arrives, fed back to back behind an
+        // Junk in flight when the next segment's reset arrives, the last just before it, behind an
         // event-rich history: after the reset nothing may come out.
         junk = true;
         for (int k = 0; k < 3; ++k) {
@@ -182,6 +187,8 @@ struct Gate {
             dut.in_im = 0x800;
             dut.in_clear = 0;
             tick();
+            dut.in_valid = 0;
+            for (int i = 1; k < 2 && i < R; ++i) tick();
         }
         junk = false;
         quiet = true;
@@ -233,7 +240,9 @@ int main(int argc, char** argv) {
         segments.back().s.push_back(x);
     }
     Gate g;
-    g.R = std::atoi(argv[2]);
+    g.T = std::atoi(argv[2]);
+    if (const char* n = std::strchr(argv[2], '/')) g.N = std::atoi(n + 1);
+    g.R = g.N > 0 ? g.T / g.N : 0;
     g.D = std::atoi(argv[3]);
     if (g.R < 1 || g.D < 1) {
         std::cerr << "bad R or D\n";
@@ -251,9 +260,9 @@ int main(int argc, char** argv) {
         }
         g.run(s);
     }
-    std::printf("latch G3 (R = %d, D = %d): %zu segments, %ld samples (%ld events, %ld step changes, "
+    std::printf("latch G3 (R = %s, D = %d): %zu segments, %ld samples (%ld events, %ld step changes, "
                 "%ld acquisitions, %ld resets with a latch in flight), %ld mismatches\n",
-                g.R, g.D, segments.size(), samples, events, steps, acqs, g.in_flight_resets,
+                argv[2], g.D, segments.size(), samples, events, steps, acqs, g.in_flight_resets,
                 g.mismatches);
     if (g.ss == 0 || steps == 0 || events == 0 || g.in_flight_resets == 0) {
         std::cerr << "nothing compared — refusing to pass an empty gate\n";

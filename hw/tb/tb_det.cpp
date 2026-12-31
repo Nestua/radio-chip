@@ -4,10 +4,10 @@
 // detector_trace_fixed bit for bit.
 //
 // Each `reset` segment starts from reset (the blocker's start-up gear and the detector's
-// windows restart). Samples are fed with an idle cycle after every 5th and two after every
+// windows restart). Samples come every 8 clocks, one more after every 5th and two after every
 // 13th; y must come exactly kYLatency clock edges after its sample and fire/event kDLatency
-// edges after it. Each segment ends with three junk samples whose fire/event are still in the
-// pipeline at the next reset: none may come out. Exit code 0 = gate passed.
+// edges after it. Each segment ends with a junk sample whose fire/event is still in the
+// pipeline at the next reset: it may not come out. Exit code 0 = gate passed.
 
 #include <cstdint>
 #include <cstdio>
@@ -22,6 +22,8 @@
 #include "verilated.h"
 
 namespace {
+
+constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
 
 constexpr int kXBits = 12;
 constexpr int kYBits = 13;
@@ -91,6 +93,8 @@ struct Gate {
         }
     }
 
+    int junk_age = 0;
+
     void run(const Segment& seg) {
         label = &seg.label;
         want_y.clear();
@@ -112,6 +116,7 @@ struct Gate {
             dut.in_valid = 0;
             dut.in_re = 0x7ff;  // garbage while idle
             dut.in_im = 0x800;
+            for (int i = 1; i < R; ++i) tick();
             if (n % 5 == 4) tick();
             if (n % 13 == 12) {
                 tick();
@@ -127,13 +132,13 @@ struct Gate {
         }
         // Junk in flight when the next segment's reset arrives: it must not come out.
         junk = true;
-        for (int k = 0; k < 3; ++k) {
-            dut.in_valid = 1;
-            dut.in_re = 0x7ff;
-            dut.in_im = 0x800;
-            tick();
-        }
+        dut.in_valid = 1;
+        dut.in_re = 0x7ff;
+        dut.in_im = 0x800;
+        tick();
         dut.in_valid = 0;
+        for (int i = 0; i < junk_age; ++i) tick();  // the reset meets it in another stage each time
+        junk_age = (junk_age + 1) % 4;
         dut.rst_n = 0;
         tick();
         junk = false;
