@@ -8410,3 +8410,70 @@ The test drove two steps of the rule: a threshold of 9/8, at which the noise on 
 **For the founder (Q43, renewed):** in the amendment's point 3, this rule in the place of the power, with the history rebuilt; a loud tone stays open under every rule. Nothing of it is in the RTL. **Its price is not known:** one more compare per chain on sums that detector A forms anyway, beside what the metric and the rebuild need.
 **Open:** a loud tone on a searching chain. The master would have to change though the search has a candidate, or the tone's chain leave the sum.
 **Not measured:** a gain step of the AGC on a tone's chain (it would count as a rise), a tone together with a packet on the same chain, a tone that starts inside a frame, interference that comes and goes, three chains, AWGN.
+
+## 2026-12-30 · R0-17 · A chain with a steady tone leaves the search: the loud tone is stood, 0.300 to 0.404 decoded with it on chain 0
+
+**Question.** The entry above left one thing open under every rule: a loud tone on one of two searching chains. It gives the search a candidate before the packet comes, and the candidate holds the master.
+
+**G0, the rule** (`FixedRxConfig::steady_out`, model only, 0 = off by default):
+- A chain counts the samples in a row at which its own |C|²/(P₁·P₂) is 1/2 or more. At 256, and once its power P₁ is a quarter or more of its own and that of the chains that are not steady (`STEADY_SHARE`), it leaves the summed search and the choice of the master; at the first sample under 1/2 it is back. The short symbols of a preamble are 160 samples.
+- If every chain of the front is steady, none leaves.
+- When the chain that is the master leaves, the search in progress and its decision end: they rest on the tone's samples.
+- While a searching chain is out, detector A asks for one chain's θ² and rise (185 and 1624 of 2¹⁰) in place of the sum's (126, 1289).
+
+**Tests, seen to fail first** (`g2_rx_handoff_link.rs`): a tone of 4 to 1100 steps on either chain, the frame found by the metric among the risen, by the metric too for the loud ones; a quiet tone's chain that stays and a loud one's that is kept out while the other's level rises; a tone on both, the packet's chain under a weak one; a tone that starts 50 to 150 samples before the packet; a chain back when its tone ends; packets alone and tones on both, the same to the bit as without the rule; a lone chain on noise; `a_metric_of_a_half_is_steady` by hand. **Mutants** at 62e7769: 19 of 19 fail (one only after the two-tone test was given a noisier spur); the resets of the run's count and of the rise's waiver, taken as after an acquisition, no test tells.
+
+**Frames decoded** (`rxlink hard 2000`, commit 62e7769, `reports/rx_link_hard.txt`), 400 steps of tone and 0.6 of noise on one chain; 2A,B, the history rebuilt:
+
+| Tone on | SNR | shipped | metric | with the rule | metric among the risen | with the rule | a perfect front |
+|---|---|---|---|---|---|---|---|
+| chain 0 | −1 dB | 0 | 0 | 0.117 | 0.080 | **0.117** | 0.154 |
+| | 0 | 0 | 0 | 0.205 | 0.175 | **0.205** | 0.259 |
+| | +2 | 0 | 0 | 0.404 | 0.300 | **0.404** | 0.447 |
+| chain 1 | −1 | 0.137 | 0 | 0.137 | 0.107 | **0.137** | 0.171 |
+| | 0 | 0.231 | 0 | 0.231 | 0.194 | **0.231** | 0.262 |
+| | +2 | 0.450 | 0 | 0.450 | 0.354 | **0.450** | 0.485 |
+
+- At the report's other 57 points, a tone of 4 steps among them, the rule changes no column by a frame. The columns that were there are `origin/main`'s to the last digit.
+- With the tone on chain 1 the search over two chains was worse than the shipped one; now it is its equal, no better: the one chain left is the shipped search's.
+
+**False events** (`rxlink noise 800`, 62e7769, `reports/rx_link_noise.txt`, 8·10⁸ samples):
+
+| 2A,B, the metric among the risen, rebuilt | no chain leaves | with the rule |
+|---|---|---|
+| no tone | 27 | 27 |
+| 4 steps on chain 1 | 16 829 | 16 829 |
+| 400 steps on chain 1 | 99 720 323, 5 acquisitions | **32**, the shipped A,B's number |
+
+- No acquisitions but those 5. By the metric alone the rule's three numbers are the same.
+- With the sum's θ left in force the lone chain fired 4 570 times in 2·10⁸ samples (a trial, outside the reports), 2.3·10⁻⁵ a sample against the budget of 2.5·10⁻⁸.
+
+**Why the share** (trials outside the reports). In the first form every steady chain left. With a tone of 4 steps that cost: chain 0 0.799 to 0.761 at +2 dB, chain 1 0.849 to 0.814 (2000 frames, commit 4023768): a quiet tone hides nothing in the sum, and the chain left alone needs the stricter θ. By the share asked for, 200 frames a point at +2 dB, the metric among the risen:
+
+| Tone, on chain 0 / 1 | no chain leaves | any | an eighth | **a quarter** |
+|---|---|---|---|---|
+| 50 steps | 0.785 / 0.870 | 0.740 / 0.825 | 0.785 / 0.870 | 0.785 / 0.870 |
+| 100 | 0.765 / 0.870 | 0.735 / 0.825 | 0.765 / 0.870 | 0.765 / 0.870 |
+| 150 | 0.750 / 0.810 | 0.715 / 0.800 | 0.715 / 0.800 | 0.750 / 0.810 |
+| 200 | 0.575 / 0.650 | 0.670 / 0.765 | 0.670 / 0.765 | 0.665 / 0.765 |
+
+**The review** (its own scenes: flat channels, white noise, 300 paired frames a point, the front alone, "found" is an acquisition at its place)
+- **It found a defect in the first form.** The search was ended when the master's own count reached 256. With a weak spur on the packet's chain too, of 2 steps or more, every chain is steady at that moment and none leaves; when the packet came and the tone's chain left, nothing was ended: 0 found by the metric, up to 0.24 by the metric among the risen. Now the change of the set that is out decides: all found.
+- **A second look found a defect in the share's first form** (29e0420), where the power was compared with all the chains': with a spur on the packet's chain more than √3 times the tone on the other, the packet's chain left alone, and when the packet brought it back the quiet tone's stayed with the search open: 0 of 300 by the metric, by the metric among the risen as without the rule (0.07 to 0.32 with tones of 10 and 30). Now steady chains are left out of the comparison: 300 of 300 in the reviewer's scenes with spurs up to 200 steps, 0.77 to 0.95 with 300, 16 of 16 in the test, which failed first.
+- **Keeping a quiet tone's chain has a price at idle:** with 4 steps the sum is one noise chain under two chains' θ, 2.1·10⁻⁵ events a sample, 840 times the budget, as without the rule.
+- A third look at 62e7769: no defect; `steady_out` = 0 again `origin/main`'s to the bit (448 runs).
+- **The metric alone is not enough even so:** it takes a quiet tone's chain, which stays; with the tone starting 50 or 100 samples before the packet it finds none, the metric among the risen 0.97 to 1.00. The amendment's rule (Q43) stays as it is.
+- A tone together with the packet on one chain, 1000 steps on 500: at 10 dB 0.11 to 0.14 without the rule, 0.77 with it.
+- With `steady_out` = 0 the front is `origin/main`'s to the bit (1200 runs, 1 to 8 chains, every rule). It is 3 to 8 % slower for one chain.
+
+**What it does not stand** (the review)
+- A tone under some 5 dB over its own chain's noise: the metric does not stay at 1/2.
+- A tone of 200 to 400 samples on and 100 off: no useful gain.
+- A tone that starts with the packet: 0.06.
+- **A quiet tone's chain can count as loud for good:** if the other chain is steady for 256 samples (a tone of its own that ends), nothing is left to compare with, and the quiet one leaves until its own metric breaks. It costs what leaving costs: 0.763 of 1000 found against 0.815 at −2 dB, 0.968 against 0.975 at −1, nothing from 0 dB.
+- **A dead chain is not steady,** so the only chain that hears anything can leave: with chain 0 dead and a spur of 300 steps under the packet 0.470 found against 0.577; none lost with spurs up to 200.
+- **Four searching chains with one out:** one chain's θ for the three left is too strict, 289 of 1000 found at −3 dB against 452 without the rule, 983 against 970 at −1. It needs a θ for each number of chains before anyone uses it there.
+
+**For the hardware, not built:** a counter of 9 bits, a flag, one compare of the share, one of |C|² with P₁·P₂/2 a chain (each chain's own products; the sum's are there), the second pair of thresholds.
+
+**Open:** the loss that is left with a loud tone is the combining's, which `LinkWeight::Heard` cures (`rx_ofdm.md`, same day); the two together through the whole receiver are not measured. Three chains, a gain step on the tone's chain, HT preambles were not tried.

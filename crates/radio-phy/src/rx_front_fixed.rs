@@ -277,6 +277,24 @@ pub struct FixedRxConfig {
     /// of the LTF correlators (the reach of one window, at the event's new step), in place of
     /// leaving the old master's there. A model for a measurement (`rxlink hard`).
     pub master_rebuild: bool,
+    /// Samples in a row that a chain's own metric, detector A's |C|²/(P₁·P₂), is at 1/2 or
+    /// above before the chain leaves the search's sum and the choice of the master: a constant
+    /// tone, if loud beside the chains that are not steady ([`STEADY_SHARE`]). It is back at the
+    /// first sample under 1/2. A preamble's short symbols hold the metric for at most 160
+    /// samples; the DC blocker's tail after a strong frame can hold it for longer, with no frame
+    /// lost to it (`docs/gates/rx_front.md`, 2026-12-30). With every chain of the front steady
+    /// none leaves. For [`MasterBy::MetricRisen`]: the metric alone takes the chain of a quiet
+    /// tone, which stays, for its master. When the master leaves, the search in progress
+    /// ends: its samples are the tone's. 0: no chain leaves. A model for a measurement
+    /// (`rxlink hard`), not a decision.
+    pub steady_out: usize,
+    /// θ² of detector A ([`FixedRxConfig::theta_num`]) while a searching chain is out: one
+    /// chain's, right for two chains with one left. The sum's own θ on one chain fires on noise
+    /// some 900 times over the budget (the same entry). With more than one left it is stricter
+    /// than need be and costs acquisitions at low SNR.
+    pub theta_num_out: i64,
+    /// The rise ([`FixedRxConfig::rho_num`]) while a searching chain is out, one chain's.
+    pub rho_num_out: i64,
     /// Whether an event of detector A opens the rise's waiver only when the rise holds at the
     /// event itself, so that events under the waiver do not renew it. `false`: every event
     /// of A does (R0-08c's rule, the RTL). Read by [`RxFrontFixed`] alone. A model for a
@@ -343,6 +361,9 @@ impl Default for FixedRxConfig {
             master_chains: 1,
             master_by: MasterBy::Power,
             master_rebuild: false,
+            steady_out: 0,
+            theta_num_out: 185,
+            rho_num_out: 1624,
             waiver_needs_rise: false,
             cordic_iters: 16,
             cordic_bits: 18,
@@ -382,6 +403,8 @@ impl FixedRxConfig {
             && (0..1 << THETA_BITS).contains(&self.theta_num)
             && (0..1 << THETA_B_BITS).contains(&self.theta_b_num)
             && (0..1 << 16).contains(&self.rho_num)
+            && (0..1 << THETA_BITS).contains(&self.theta_num_out)
+            && (0..1 << 16).contains(&self.rho_num_out)
             && self.rho_shift <= 16
             && (1..=4).contains(&self.search_chains)
             && (1..=8).contains(&self.master_chains)
@@ -901,6 +924,14 @@ impl DetSums {
                 >= 3 * i128::from(self.long) * RISE_SHORT as i128
     }
 
+    /// Whether the metric |C|²/(P₁·P₂) is at 1/2 or above: a chain with a clean tone, or a clean
+    /// packet's short symbols.
+    fn steady(&self) -> bool {
+        // As in `fire`: |C|² ≤ P₁·P₂ < 2^64.
+        let p = i128::from(self.p1) * i128::from(self.p2);
+        self.full && p > 0 && 2 * iabs2(self.c) >= p
+    }
+
     /// Whether this chain's sums make it a better master than `o`'s.
     fn better(&self, o: &Self, by: MasterBy) -> bool {
         match by {
@@ -934,6 +965,13 @@ impl DetSums {
                 >= i128::from(fx.theta_num) * i128::from(self.p1) * i128::from(self.p2)
     }
 }
+
+/// A chain with a steady tone leaves the search ([`FixedRxConfig::steady_out`]) if its power P₁
+/// is once at least one in so many of its own and that of the chains that are not steady. Measured
+/// (`docs/gates/rx_front.md`, 2026-12-30): a quieter tone costs more frames by leaving, since the
+/// chains left need the stricter θ, than by staying. A quarter is under the 0.35 of the sum at
+/// which a tone alone fires two chains' θ (0.35² = 126/2^10), over the 0.22 of four chains'.
+const STEADY_SHARE: i64 = 4;
 
 /// Samples the energy rise spans: its recent window, the gap, its reference window.
 const RISE_SPAN: usize = RISE_SHORT + RISE_GAP + RISE_LONG;
@@ -1404,6 +1442,14 @@ pub struct RxFrontFixed {
     others: Vec<OtherChain>,
     /// The chain whose samples the latch, the rotator and the decision read.
     master: usize,
+    /// Each chain's samples in a row with a steady metric ([`FixedRxConfig::steady_out`]),
+    /// saturating there; and its sums at this sample.
+    steady: Vec<usize>,
+    own: Vec<DetSums>,
+    /// The chains with a steady tone that has been loud, a bit each; and those out of the search at
+    /// the last sample: the same, or none if that is every chain.
+    loud: u32,
+    gone: u32,
     det_b: DetBFixed,
     count: usize,
     /// Detector A's search enable for the next samples (Q18; `rx_front.sv`'s `search_en`).
@@ -1527,6 +1573,10 @@ impl RxFrontFixed {
                 fx.front_chains().clamp(1, 8) - 1
             ],
             master: 0,
+            steady: vec![0; fx.front_chains().clamp(1, 8)],
+            own: Vec::with_capacity(8),
+            loud: 0,
+            gone: 0,
             det_b: DetBFixed::new(),
             cfg,
             fx,
@@ -1650,21 +1700,44 @@ impl RxFrontFixed {
         // (`rx_front::RISE_WAIVER`, `rx_front::RxFront::push`).
         let waived = n < self.waive_until;
         let xd = narrow_iq(yv, Y_BITS, fx.det_bits);
-        let mut sums = self.det.push(xd);
-        let mut strongest = (0, sums);
-        for (i, (o, v)) in self.others.iter_mut().zip(rest).enumerate() {
+        self.own.clear();
+        self.own.push(self.det.push(xd));
+        for (o, v) in self.others.iter_mut().zip(rest) {
             let y = dc_out(&mut o.dc, (i64::from(v.0), i64::from(v.1)));
             o.y.put(n, y);
-            let own = o.det.push(narrow_iq(y, Y_BITS, fx.det_bits));
-            if i + 1 < fx.search_chains {
-                sums.add(&own);
+            self.own.push(o.det.push(narrow_iq(y, Y_BITS, fx.det_bits)));
+        }
+        let gone = self.leavers();
+        let out = |i: usize| gone >> i & 1 == 1;
+        let mut sums: Option<DetSums> = None;
+        let mut strongest: Option<(usize, DetSums)> = None;
+        for (i, own) in self.own.iter().enumerate().filter(|&(i, _)| !out(i)) {
+            if i < fx.search_chains.max(1) {
+                match &mut sums {
+                    Some(s) => s.add(own),
+                    None => sums = Some(*own),
+                }
             }
-            if i + 1 < fx.master_chains && own.better(&strongest.1, fx.master_by) {
-                strongest = (i + 1, own);
+            if i < fx.master_chains.max(1)
+                && strongest.is_none_or(|s| own.better(&s.1, fx.master_by))
+            {
+                strongest = Some((i, *own));
             }
         }
+        let sums = sums.unwrap_or_default();
+        // Fewer chains than θ and ρ are for: one chain's.
+        let alone = FixedRxConfig {
+            theta_num: fx.theta_num_out,
+            rho_num: fx.rho_num_out,
+            ..fx
+        };
+        let det_fx = if (0..fx.search_chains).any(out) {
+            alone
+        } else {
+            fx
+        };
         let event_b = self.det_b.push(xd, &fx) && self.det_b_search;
-        if self.det_search && sums.fire(&fx) && (sums.rise(&fx) || waived) {
+        if self.det_search && sums.fire(&det_fx) && (sums.rise(&det_fx) || waived) {
             self.count += 1;
             if self.count >= self.cfg.run.max(1) {
                 self.count = 0;
@@ -1674,7 +1747,7 @@ impl RxFrontFixed {
             self.count = 0;
         }
         // A's own event opens its rise waiver (det_a's, inside the block); B's does not.
-        if event && (sums.rise(&fx) || !fx.waiver_needs_rise) {
+        if event && (sums.rise(&det_fx) || !fx.waiver_needs_rise) {
             self.waive_until = n + RISE_WAIVER;
         }
         event = (event || event_b) && self.since_event >= EVENT_GAP;
@@ -1689,9 +1762,11 @@ impl RxFrontFixed {
             // both rest on its samples.
             // By `MetricRisen` it stays too where no chain has risen: late in the short symbols
             // the reference window is full of the packet itself.
-            let known = fx.master_by != MasterBy::MetricRisen || strongest.1.risen();
-            if known && self.pending.is_none() && !self.search.has_candidate() {
-                self.master = strongest.0;
+            let known = strongest.filter(|s| fx.master_by != MasterBy::MetricRisen || s.1.risen());
+            if let Some((i, _)) = known {
+                if self.pending.is_none() && !self.search.has_candidate() {
+                    self.master = i;
+                }
             }
             self.search.event(n);
             if let Some(k0) = (n + 1).checked_sub(LATCH_LAG + STF_PERIOD + COARSE_LEN) {
@@ -1732,6 +1807,50 @@ impl RxFrontFixed {
         // 3. LTF search; 4. the result of an accepted candidate, `decision_latency` later.
         self.search_step(n);
         self.apply_pending(n)
+    }
+
+    /// The chains out of the search at this sample, a bit each
+    /// ([`FixedRxConfig::steady_out`]), from their sums in `own`. The search that rests on a
+    /// master ends when that chain leaves.
+    fn leavers(&mut self) -> u32 {
+        let most = self.fx.steady_out;
+        if most == 0 {
+            return 0;
+        }
+        for (run, own) in self.steady.iter_mut().zip(&self.own) {
+            *run = if own.steady() {
+                (*run + 1).min(most)
+            } else {
+                0
+            };
+        }
+        let chains = || self.steady.iter().zip(&self.own);
+        // Up to eight chains' sums, each under 2^32.
+        let rest: i64 = chains().filter(|c| *c.0 < most).map(|c| c.1.p1).sum();
+        let mut gone = 0u32;
+        for (i, (run, own)) in chains().enumerate() {
+            // Only a chain loud beside those that are not steady: a quieter tone is no worse to
+            // the master among the risen than leaving is. Once loud it stays so, though a packet
+            // on the others makes its share small.
+            let loud = STEADY_SHARE * own.p1 >= rest + own.p1 || self.loud >> i & 1 == 1;
+            gone |= u32::from(*run == most && loud) << i;
+        }
+        self.loud = gone;
+        if gone.count_ones() as usize == self.own.len() {
+            gone = 0;
+        }
+        // The edge of the set that is out, not of the chain's own count: that one is over while
+        // every chain is steady, before another's packet brings that chain back.
+        // The run and the waiver end as after an acquisition; no frame was seen to hang on these
+        // two.
+        if gone & !self.gone & (1 << self.master) != 0 {
+            self.search.close();
+            self.pending = None;
+            self.count = 0;
+            self.waive_until = 0;
+        }
+        self.gone = gone;
+        gone
     }
 
     /// See [`crate::rx_front::RxFront`]: the same pending decision, bit for bit.
@@ -2424,6 +2543,22 @@ fn packet_end(fft_start: usize, symbols: usize, backoff: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Half of P₁·P₂ is steady, a hair under it is not; nor is a window that is not full or empty.
+    #[test]
+    fn a_metric_of_a_half_is_steady() {
+        let of = |c: IQ, p1: i64, full: bool| DetSums {
+            c,
+            p1,
+            p2: 50,
+            full,
+            ..DetSums::default()
+        };
+        assert!(of((70, 10), 200, true).steady()); // 5000 of 10000
+        assert!(!of((70, 9), 200, true).steady()); // 4981
+        assert!(!of((70, 10), 200, false).steady());
+        assert!(!of((0, 0), 0, true).steady());
+    }
 
     /// The RTL correlator folds tap pairs (k, 64 − k): it relies on the quantised taps keeping
     /// the LTF's Hermitian symmetry t(64 − k) = conj(t(k)) with t(0), t(32) real (the LTF is
