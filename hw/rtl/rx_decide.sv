@@ -12,8 +12,9 @@
 // cycles after its address: the macro's output is too late in its cycle for logic after it
 // (silicon_probe.md, 2026-12-01).
 //   0 … w        the grid: the ring at imax … imax + w, oldest first. T1 is the last position
-//                whose energy keeps 7/8 of the maximum's; registered in w + 2.
-//   c = w + 3    the final coarse sum: Σ v(T1 − 160 + i)·conj(v(T1 − 144 + i)), i < COARSE_LEN,
+//                whose energy keeps 7/8 of the maximum's; the comparison registered
+//                behind the memory's word (a macro's comes late), T1 in w + 3.
+//   c = w + 4    the final coarse sum: Σ v(T1 − 160 + i)·conj(v(T1 − 144 + i)), i < COARSE_LEN,
 //                v the history narrowed to EST_BITS (half to even), a product a cycle, both
 //                read ports; the sum registered and the CORDIC asked in c + 100.
 //   f = c + 96   the fine sum on the same multiplier, port b alone: v(T1 − 28 + i) in
@@ -32,7 +33,7 @@
 //   the CFO      coarse = −(coarse angle << 2); the fine angle is the lag-64 step itself;
 //                residual = the low 16 bits of (−fine angle − coarse), signed; the word
 //                handed on is coarse + residual (no coarse weight: ADR 0007).
-//   res_valid    the result registered: 8·w + 271 cycles after acc_valid when the CORDIC is
+//   res_valid    the result registered: 8·w + 272 cycles after acc_valid when the CORDIC is
 //                free at both requests, one more for each cycle a latch makes the coarse
 //                request wait.
 // No decision is made (res_valid at once, no sums) when T1 is less than 160 samples into the
@@ -186,6 +187,8 @@ module rx_decide
     // ---- the grid
     logic [GW-1:0]    gi;                         // reads issued after the strobe's own
     logic             g_run, gd_v, g_done;
+    logic             gq_v, gq_keep;              // the word's comparison, registered
+    logic [GW-1:0]    gq_k;
     logic [GW-1:0]    gd_k;                       // offset of the word on ring_data
     logic [POS_W:0]   t1x;                        // T1; the top bit: 2^POS_W or more
     logic [POS_W-1:0] t1;
@@ -416,7 +419,7 @@ module rx_decide
 
         if (!rst_n) begin
             busy <= 1'b0;
-            {g_run, gd_v, g_done, co_run, fi_run, ro_run} <= '0;
+            {g_run, gd_v, gq_v, g_done, co_run, fi_run, ro_run} <= '0;
             {m_co, m_f0, m_f1, m_last, ro_mv} <= '0;
             {d_co, d_f0, d_f1, d_last, n_v, n_last, p_v, p_last, ro_dv} <= '0;
             {t0_two, t0_last, t1_v, t2_v, t3_v, t1_s, t2_s, t3_s} <= '0;
@@ -454,13 +457,16 @@ module rx_decide
 
             // -- the grid's words: the last that keeps 7/8 of the maximum
             gd_v   <= ring_re;
-            g_done <= gd_v && int'(gd_k) == W;
+            gq_v   <= gd_v;
+            g_done <= gq_v && int'(gq_k) == W;
             if (gd_v) begin
-                gd_k <= gd_k + 1'b1;
-                if (ring_data >= keep) begin
-                    t1x    <= (POS_W+1)'(imax) + (POS_W+1)'(gd_k);
-                    t1_far <= lapped;
-                end
+                gd_k    <= gd_k + 1'b1;
+                gq_k    <= gd_k;
+                gq_keep <= ring_data >= keep;
+            end
+            if (gq_v && gq_keep) begin
+                t1x    <= (POS_W+1)'(imax) + (POS_W+1)'(gq_k);
+                t1_far <= lapped;
             end
             // T1 is registered: the coarse sum's reads, or no decision
             if (g_done) begin

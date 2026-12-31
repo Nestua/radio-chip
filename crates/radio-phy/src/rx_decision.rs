@@ -38,8 +38,8 @@
 //! | Cycles | What | Reads |
 //! |---|---|---|
 //! | 0 … w | the grid: the energies at imax … imax + w, oldest first; the last one that keeps 7/8 of the maximum is T1 | ring, one a cycle |
-//! | w + 2 | T1 registered (the word, the comparison) | |
-//! | c = w + 3 … c + 95 | the final coarse sum: product i from y(T1 − 160 + i) and y(T1 − 144 + i), narrowed to E bits, one product a cycle on one complex multiplier | port 0 and port 1 |
+//! | w + 3 | T1 registered (the word, the comparison's register, T1) | |
+//! | c = w + 4 … c + 95 | the final coarse sum: product i from y(T1 − 160 + i) and y(T1 − 144 + i), narrowed to E bits, one product a cycle on one complex multiplier | port 0 and port 1 |
 //! | c + 100 | the sum registered (the words 2: the memory's own register and one behind it; narrowed 1, the product 1, the accumulator 1); the CORDIC asked. A latch asking in the same cycle goes first and the decision asks again in the next | |
 //! | g + 1 | the sum at the CORDIC's input, g the cycle it is granted (the arbiter's register) | |
 //! | g + 19, g + 20 | the coarse angle, the step | |
@@ -51,8 +51,8 @@
 //! | + 1, + 3, + 1, + 2 | \|c1 + c2\|² behind \|c2\|² on one pair of multipliers, the squares, the sums, the two comparisons | |
 //! | + 1 | **the result registered** | |
 //!
-//! Without a wait at the CORDIC that is 8·w + 271 cycles at F = 4 (367 at w = 12, 399 at
-//! w = 16); the fine sum's branch ends at w + 301 and is the longer one only below w = 5.
+//! Without a wait at the CORDIC that is 8·w + 272 cycles at F = 4 (368 at w = 12, 400 at
+//! w = 16); the fine sum's branch ends at w + 302 and is the longer one only below w = 5.
 //!
 //! A word of the history is used two cycles after its address: the memory registers it, and
 //! a second register stands behind the memory (2026-12-01; 268 and 300 before). A 512-word
@@ -79,6 +79,8 @@ use std::collections::BTreeSet;
 
 /// A synchronous memory's read: the word is registered the cycle after its address.
 const MEM: usize = 1;
+/// The grid's comparison of a ring's word, registered (2026-12-31: a macro's word comes late).
+const KEEP: usize = 1;
 /// A read of the history: the memory's own cycle and a register behind its output.
 const HIST: usize = MEM + 1;
 /// From a registered pair of memory words to the registered sum: the narrowing, the
@@ -252,11 +254,11 @@ fn result_at(last_rotation_read: usize, fold: usize, fine_granted: usize) -> usi
 }
 
 /// Cycles from the acceptance strobe to the registered result when nothing else asks for
-/// the CORDIC, at w = GI − B: the schedule's table added up, 8·w + 271 at a fold of 4 for
+/// the CORDIC, at w = GI − B: the schedule's table added up, 8·w + 272 at a fold of 4 for
 /// w ≥ 5.
 pub fn schedule_len(w: usize, t: &DecisionTiming) -> usize {
     let fold = t.fold.max(1);
-    let coarse = w + MEM + 1 + 1;
+    let coarse = w + MEM + KEEP + 1 + 1;
     let coarse_ask = coarse + COARSE_LEN - 1 + HIST + MAC;
     let fine = coarse + COARSE_LEN;
     let fine_ask = fine + 2 * FINE_LEN - 1 + HIST + MAC;
@@ -446,8 +448,8 @@ pub fn run_schedule(
                 sym = Some(acc.imax + k);
             }
         }
-        // T1 registered: the last word, its comparison.
-        let grid = ring.last(0) + MEM + 1;
+        // T1 registered: the last word, its comparison, T1.
+        let grid = ring.last(0) + MEM + KEEP + 1;
 
         let mut run = DecisionRun {
             accepted_at: n,
