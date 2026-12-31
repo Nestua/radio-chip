@@ -170,6 +170,10 @@ integer data path, four chains, detector B on, 4000 frames a point):
 power sum for each of the two chains and their compare, the second history and the switches of
 the master. The RTL's probe decides whether the price holds.
 
+*(Note, 2026-12-31: a sketch by synthesis says about 0.86 mm², 0.76 by count with one set of product
+multipliers for both chains (`docs/gates/rx_front.md`). The founder keeps the decision at that price,
+Q45, the same day.)*
+
 **To measure before or with the RTL.** Chains whose gains differ after an AGC step, chains with
 unequal noise, the choice on longer frames and other rates, eight chains, Doppler.
 

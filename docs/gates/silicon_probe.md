@@ -5585,3 +5585,24 @@ ADR 0008's target is 2.5 mm². The largest parts left: the decision's correlator
 - **Review** (independent, no defect): old and new side by side for nine values of W, 600 decisions each, a fifth of them reset in the middle, correlations also at full scale: 0 differences, the result one clock later from W = 5 on.
 
 **Not measured yet:** a layout with it, and its power.
+
+## 2026-12-31 — R0-19: the search's ring in the open flow's memories
+
+**0.15 mm² less, the same bits, the decision one more clock later.** `rx_search` keeps its last 81 energies of 44 bits in a ring, which `rx_decide` reads back to find T1. The flow's small macro has 64 words, so the ring was flip-flops, 0.310 mm².
+
+**How.** Only the flow's memory body changed for the ring (`tools/syn/ihp_sg13g2/ram_1w1r.sv`; `hw/rtl` keeps its generic one): a memory of 65 to 128 words wider than 32 bits is two banks of 64 words, two macros of 64 × 22 each. The bank that was read is remembered with the read.
+
+**The macro's word comes late, so it has a register.** Run `fr3` (the front alone, `src-rm1`) was at −0.40 ns after global routing, from the ring's macro through the comparison with 7/8 of the maximum to T1 (11 endpoints; stopped there). A register behind the comparison took the path off the front's worst (`fr5`, `src-rm3`), but in the whole it was again at −0.70 ns after placement and −0.08 with the clock tree (`co40`). A register behind the word was worse, −0.96 ns with the clock tree (`co41`, `src-rm4`): what the comparison says opens the clock gate of T1's register, and a gate's clock comes earlier than a flip-flop's, here 4.3 ns against 5.1. Now the word is compared in four parts of 11 bits before the register, and the parts are put together behind it. The clocks are the same.
+
+**The schedule** is 8·w + 272 clocks: 368 of 460 at W = 12, 400 at W = 16 (Q46). The decision's requests meet the latch's at the CORDIC at W = 12 and W = 4 with the vectors' clock spacing, and `decide.txt` holds both.
+
+**Area**, synthesis only (runs `fs2`, `fr3`): the ring 0.310 → **0.159 mm²**, the front 4.049 → **3.898**. ADR 0008's target is 2.5.
+
+**The front alone with all five changes**, placed and routed at 160 MHz, typical corner (run `fr5`, `src-rm3`, the register behind the comparison): cells and macros 3.90 mm² after synthesis, 4.38 mm² placed and routed (0.76 of it macros), setup +0.37 ns, hold +0.37 ns, no routing violations.
+
+**G3:** `ram`, `ram_asic`, `latch`, `decide`, `decide_t1`, `front`, `handoff`, `rx_top` 0 mismatches; `g2_rx_decision` 8 of 8; `scripts/check.sh` "all gates green" at `65f08e3`.
+- **Mutants of the memory:** 3 of 5 fail in `ram_asic`. The two that pass change nothing a user can see: the bank's register clocked at every clock, and both banks read. The bench had been blind to a bank chosen by the wrong clock's address; address and enable now move after the edge.
+- **Mutants of the split comparison and its register:** 14 of 14 fail in `decide_t1`, 12 of them in `decide` too.
+- **Review** (of the version with the register behind the comparison): independent, no defect found. Old and new side by side with random stimulus: `rx_decide` at eight values of W from 1 to 16, about 128 000 results and 64 000 resets in flight; `rx_latch` at 6 to 11 clocks a sample, 400 000 samples a run; the whole front on the vectors' streams with random gaps and resets, also with the macros' models: 0 differences. At 5 clocks a sample the latch's sums are wrong and its check stops the run, so 6 is the true limit; the committed `latch` vectors come no closer than 7. Two comments that were wrong are corrected.
+
+**In the whole's floor plan** the four macros stand in the left column, two below and two above detector A's and the latch's. **Not measured yet:** the whole receiver with it, and its power.
