@@ -1749,7 +1749,8 @@ impl RxFrontFixed {
         for (i, own) in self.own.iter().enumerate().filter(|&(i, _)| !out(i)) {
             if i < fx.search_chains.max(1) {
                 // Not a chain as clean as a tone at this sample: lifted, one with a tenth of the
-                // power fires by itself. A packet that needs the lift is under it.
+                // power fires by itself. A packet that needs the lift is under it with 6 dB more
+                // noise on the other chain; with 12 dB this takes a part of the gain back.
                 let tone = own.steady();
                 let own = own.levelled(loudest, if tone { 0 } else { fx.level_shift });
                 match &mut sums {
