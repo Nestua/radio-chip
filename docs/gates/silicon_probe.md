@@ -5466,3 +5466,49 @@ The RTL passed all its gates and a review and is kept on the branch `r0-19-word-
 - No setup or hold violations at the typical corner, no hold violations at the fast and the slow one, no routing violations; setup at the slow corner misses as in every layout. In each mode's replay every output value is right (235 968 in all).
 - **By cell, traced through the netlist** (the same in a noise search and at 54 Mb/s): the memories' word gates take 0.08 mW where they took 0.42, and their new gates 0.02. The buffers on the free clock before all gates take 8.74 mW (391) against 9.04 (403).
 - **What the whole shows and what not:** the change does no harm and its own cells take less. The totals move by −0.7 to +0.7 mW, which is no more than two placements differ by; that the clock tree gains rests on the ten pairs above. `co36` is not the better layout: `co32` keeps the best slack.
+
+## 2026-12-31 — R0-19: detector A keeps its windows in one memory instead of three
+
+**0.37 mm² less in the present receiver, the same bits.** `det_a` kept three windows: the products of the last 64 samples, their powers, and the energy sums S of the last 144. In the flow they were six SRAM macros, 0.499 mm², the two of 512 words filled to a half with the same words. The three have 448 words of at most 31 bits: they fit one macro of 512 × 32.
+
+**How.** A sample comes once in 8 clocks (ADR 0008). In the clocks behind sample n the block writes its four words and reads the six that sample n + 1 needs, all of samples n − 47 and older, so nothing is read that was just written. The words wait in registers that took the place of stage 1's and stage 3's copies. The schedule is in `det_a.sv`'s header.
+
+**A narrower contract:** `det_a` now needs 7 clocks a sample; before, it took one every clock. The front never gave it more than one in 8 (`ltf_corr` needs 8). A sample too soon stops the simulation. The gates `det`, `det_y` and `det_b` fed samples back to back and now feed them every 8 clocks, with the same irregular gaps on top.
+
+**G3**, all on the committed vectors, which did not change: `det`, `det_y`, `det_b`, `det_ge`, `latch`, `front` 0 mismatches; `scripts/check.sh` green.
+- **Mutants, 16 of 16 fail:** each address off by one sample or in another window's words, S not written, S or a product a bit short, the counts at 80 and 144 off by one or left out, the two S registers without a reset. Two of them, the counts one late, fail in `det` only.
+- The first run had one mismatch a segment: at the first sample after a reset nothing has been read for it, and S(n − 80) was the run before's. The two registers got a reset.
+- **`latch` lost its edge and has it back.** It ran `rx_latch`'s contract, D_SAMPLES samples in 25 clocks, at 5 samples of 5 clocks, which `det_a` no longer takes; the next nearest had 2 clocks to spare, and the review showed that a CORDIC two clocks late passed. Now three samples take 25 clocks (R = 25/3): a result one clock late stops the gate.
+- **Review** (independent, no defect in the block): old and new side by side, every clock compared, 16 runs of 10⁶ samples with 7 to 20 clocks between them and resets at any moment: 0 differences; 4 of 4 mutants caught.
+
+**The detector alone**, IHP SG13G2, 160 MHz, typical corner, the same set-up (runs `dm2`, `dm3`; source trees `src-fd1`, `src-dm1`):
+
+| | three memories | **one** |
+|---|---|---|
+| Cells and macros after synthesis | 1.166 mm² | **0.815** |
+| placed and routed | 1.207 | **0.840** |
+| of it macros | 0.499 (six) | 0.151 (one) |
+| Core at the same utilisation | 2.91 | 2.03 |
+| Setup / hold at the end | +0.44 / +0.15 ns | +0.46 / +0.21 |
+| Routing violations | 0 | 0 |
+
+**The whole, `co37`:** `co36`'s recipe and placement seed with this detector (netlist `gd18`, source tree `src-dm2`), the macro on the left edge, the core 0.84 mm² smaller.
+
+| | `co36` | `co37` |
+|---|---|---|
+| Cells and macros | 12.01 mm² | **11.66** |
+| of it macros and hardened blocks | 6.27 | 5.92 |
+| Setup at 160 MHz, typical / slow, with the blocks' pins | +0.11 / −3.46 ns | +0.12 / −3.54 ns |
+| Hold, typical / fast / slow, with the pins | +0.35 / +0.20 / +0.56 | +0.24 / +0.11 / +0.42 |
+| 54 Mb/s | 132.0 mW | 133.5 |
+| 6 Mb/s | 91.4 | 92.9 |
+| Noise search | 50.5 | 51.9 |
+| Only the clock running | 19.7 | 19.5 |
+| IR drop, 54 Mb/s | 0.15 % | 0.13 % |
+
+- No setup or hold violations at the typical corner, no hold violations at the fast and the slow one, no routing or antenna violations; setup at the slow corner misses as in every layout. In each mode's replay every output value is right (235 968 in all).
+- **The power does not fall, it rises by 1.4 to 1.5 mW whenever samples come.** 1.1 to 1.3 of it is in the memories: the one macro is written four times and read six times a sample. The area is the gain, not the power.
+
+**Looked at and left:** `rx_decide`'s history is two macros of 512 words with the same content (0.15 mm² each), read twice a clock. One would need about 60 clocks more by count: the coarse sum 16 (with a store of 16 samples), the fine sum's reads in the rotation's gaps and behind it the rest. The decision takes 366 of its 460 clocks (398 at W = 16, `rx_decision.rs`); some 6 % would be left for the CORDIC's waits, or less. Not worth 0.13 mm².
+
+**Next, from the same look:** the multipliers of `det_a`'s third stage (0.22 mm²) work one clock in eight. Taken in two halves they would be half as many, for one clock of the event's latency. The front stood at 4.5 mm² of cells when last built alone (2026-11-30), against the 2.5 of ADR 0008.
