@@ -109,8 +109,8 @@ module rx_front
         .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .w_re(w_re), .w_im(w_im), .s_sum(s_sum),
         .out_valid(d_valid), .fire, .rise, .event_o(event_d)
     );
-    // Detector B on the same samples, its out_valid a clock before det_a's d_valid (whose squares
-    // take two clocks); b_event stays until the next sample's.
+    // Detector B on the same samples, its out_valid in the clock of det_a's d_valid (both take
+    // their squares in two clocks); b_event stays until the next sample's.
     logic                         b_valid, b_fire, b_event, b_mv, b_sv;
     logic signed [DET_BITS+5:0]   b_m_re, b_m_im;
     logic [2*DET_BITS+11:0]       b_num;

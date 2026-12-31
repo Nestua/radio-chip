@@ -31,8 +31,8 @@ constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
 constexpr int kYBits = 13;
 constexpr int kMBits = 19;  // M_W = DET_BITS + 6 at DET_BITS = 13 (the vectors' header)
 constexpr long kMLatency = 1;
-constexpr long kSLatency = 3;
-constexpr long kDLatency = 4;
+constexpr long kSLatency = 4;
+constexpr long kDLatency = 5;
 
 struct Sample {
     long long yr, yi, search, mr, mi, num, e, fire, event;
