@@ -4,8 +4,8 @@
 // radio_phy::rx_front_fixed::RxFrontFixed::push_traced bit for bit.
 //
 // usage: sim_latch <vectors.txt> <R> <D>   R = clocks per sample, D = the build's D_SAMPLES;
-// R = T/N: every N samples in a row take T clocks, each as near to T/N as whole clocks go (25/3
-// with D = 3 is the edge of rx_latch's contract, D samples in 25 clocks).
+// R = T/N: every N samples in a row take T clocks, each as near to T/N as whole clocks go (26/3
+// with D = 3 is the edge of rx_latch's contract, D samples in 26 clocks).
 //
 // Samples come every R clocks, with one more idle clock after every 5th and two after every
 // 13th (idle inputs carry garbage). Sample k leaves the latch when sample k + D enters, so each
@@ -34,7 +34,7 @@ namespace {
 constexpr int kXBits = 12;
 constexpr int kZBits = 12;
 constexpr int kPBits = 22;
-constexpr long kDLatency = 5;
+constexpr long kDLatency = 6;
 constexpr long kSLatency = 1;
 constexpr long kZLatency = 5;
 

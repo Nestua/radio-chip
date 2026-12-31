@@ -7,7 +7,7 @@
 //
 // Each `reset` segment starts from reset. Samples come every 8 clocks, one more after every 5th
 // and two after every 13th; C must come (c_valid) exactly kCLatency clock edges after the
-// edge that takes its sample and fire/event kDLatency edges after it (the 4 of make -C hw
+// edge that takes its sample and fire/event kDLatency edges after it (the 5 of make -C hw
 // det less the blocker's one). The threshold register `theta` is the segment's (written
 // during its reset); `search_en` comes with each sample, garbage while idle (Q18). Each segment ends with a junk
 // sample whose fire/event is still in the pipeline at the next reset: it may not come out.
@@ -33,7 +33,7 @@ constexpr int R = 8;  // clocks from a sample to the next, at the fewest (det_a)
 constexpr int kYBits = 13;
 // C is read as 32 bits: C_W = 2·DET_BITS + 6 at DET_BITS = 13 (the vectors' header).
 constexpr long kCLatency = 1;
-constexpr long kDLatency = 4;
+constexpr long kDLatency = 5;
 
 struct Sample {
     long yr, yi, search, cr, ci, fire, rise, event;

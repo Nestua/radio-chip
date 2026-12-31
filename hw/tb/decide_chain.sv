@@ -20,7 +20,7 @@ module decide_chain
     input  wire logic                         in_valid,
     input  wire logic signed [Y_BITS-2:0]     in_re,      // 12-bit ADC
     input  wire logic signed [Y_BITS-2:0]     in_im,
-    output logic                              d_valid,      // det_a's stage 4
+    output logic                              d_valid,      // det_a's output
     output logic                              event_d,
     output logic                              acc_valid,
     output logic [POS_W-1:0]                  acc_n,

@@ -2,7 +2,7 @@
 // 6): dc_block → det_a ∨ det_b → rx_latch → nco → ltf_corr → rx_search → rx_decide, the CORDIC
 // behind cordic_arb (a unit each for the latch and the decision, the latch first; ADR 0012). The decision's `acquired` clears det_a's run
 // counter and closes the search. Detector B (Q25, the founder 2026-12-21: in both profiles)
-// takes the same samples as A, its out_valid on det_a's edge; the front's event is A's or B's,
+// takes the same samples as A, its out_valid an edge before det_a's; the front's event is A's or B's,
 // whichever comes, and none is taken sooner than EVENT_GAP samples after the front's last (each
 // starts the latch's CORDIC; A alone never comes sooner, its run being 8). Neither resets the
 // other: A's run, rise and waiver stay inside det_a; B has nothing to clear. Each has its own
@@ -11,7 +11,7 @@
 // (hw/tb/decide_chain.sv, which wraps this module and looks inside) for everything between.
 //
 // In: one chain's stream, 12-bit I and Q with a valid, a sample in R clocks, R at least 8
-// (ltf_corr) and D_SAMPLES·R at least 25 (rx_latch). The front never stalls: there is no
+// (ltf_corr) and D_SAMPLES·R at least 26 (rx_latch). The front never stalls: there is no
 // ready.
 //
 // Out: acq_valid for one cycle when an acquisition is applied: the cycle after the third
@@ -109,7 +109,8 @@ module rx_front
         .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .w_re(w_re), .w_im(w_im), .s_sum(s_sum),
         .out_valid(d_valid), .fire, .rise, .event_o(event_d)
     );
-    // Detector B on the same samples, its out_valid on det_a's d_valid.
+    // Detector B on the same samples, its out_valid a clock before det_a's d_valid (whose squares
+    // take two clocks); b_event stays until the next sample's.
     logic                         b_valid, b_fire, b_event, b_mv, b_sv;
     logic signed [DET_BITS+5:0]   b_m_re, b_m_im;
     logic [2*DET_BITS+11:0]       b_num;
@@ -123,7 +124,7 @@ module rx_front
     localparam int GAP_W = $clog2(EVENT_GAP + 1);
     logic [GAP_W-1:0] since;                       // samples since the last, saturating
     logic             f_event;
-    assign f_event = (event_d | (b_valid & b_event)) && since >= GAP_W'(EVENT_GAP);
+    assign f_event = (event_d | b_event) && since >= GAP_W'(EVENT_GAP);
     always_ff @(posedge clk)
         if (!rst_n)       since <= GAP_W'(EVENT_GAP);
         else if (d_valid) since <= f_event ? GAP_W'(1)
@@ -174,7 +175,7 @@ module rx_front
     assign acq_fft   = acq_t1 - POS_W'(GI_LEN - W);          // modulo HISTORY
 
     logic unused;
-    assign unused = &{1'b0, fire, rise, b_fire, b_mv, b_m_re, b_m_im, b_sv, b_num, b_e,
+    assign unused = &{1'b0, fire, rise, b_valid, b_fire, b_mv, b_m_re, b_m_im, b_sv, b_num, b_e,
                       e_valid, e, s_valid, searching, acc_opened, dec_valid,
                       res_valid, res_sums, res_coarse_re, res_coarse_im, res_confirmation,
                       res_coherence, res_energy, res_fine_re, res_fine_im, rot_start};

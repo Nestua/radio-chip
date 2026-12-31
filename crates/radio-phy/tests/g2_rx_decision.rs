@@ -368,11 +368,11 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
         .count();
     assert!((1..=fits.len()).contains(&late), "{late}");
     // The stream's own latches: under a tone the detector's events go on while decisions
-    // are made. An event's latch asks 5 cycles after its sample, in the event's own cycle
-    // (`rx_latch` behind `det_a`'s fifth stage, Q15; 4 before it). A decision's requests come
-    // 23 + w + 103 and 23 + w + 279 cycles after a sample's: 5 more than a multiple of 8 at
-    // w = 15 (a back-off of 50 ns), where both meet the latch; at 100 ns (the meeting before
-    // the fifth stage), with no back-off and with the default neither does.
+    // are made. An event's latch asks 6 cycles after its sample, in the event's own cycle
+    // (`rx_latch` behind `det_a`, whose squares take two clocks; 5 before that). A decision's requests come
+    // 23 + w + 103 and 23 + w + 279 cycles after a sample's: 6 more than a multiple of 8 at
+    // w = 16 (no back-off), where both meet the latch; at 50 ns (the meeting before the
+    // two-clock squares), at 100 ns and with the default neither does.
     let tone = tone_scene(0x5c);
     let own = |backoff: f64| {
         let runs = run(&tone, &with_backoff(backoff), &t);
@@ -385,13 +385,13 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
             runs.iter().map(|r| r.fine_wait).sum::<usize>(),
         )
     };
-    let (met, before, missed, none) = (own(50.0), own(100.0), own(200.0), own(0.0));
+    let (met, before, missed, more) = (own(0.0), own(50.0), own(200.0), own(100.0));
     println!(
-        "own latches met: {met:?} at 50 ns, {before:?} at 100 ns, {missed:?} at 200 ns, \
-         {none:?} without back-off"
+        "own latches met: {met:?} without back-off, {before:?} at 50 ns, {missed:?} at 200 ns, \
+         {more:?} at 100 ns"
     );
     assert!(met.0 > 0 && met.1 > 0, "{met:?}");
-    assert_eq!((before, missed, none), ((0, 0), (0, 0), (0, 0)));
+    assert_eq!((before, missed, more), ((0, 0), (0, 0), (0, 0)));
     // Below w = 5 the fine sum's branch is the longer one, and its wait is the one that
     // counts (back-off 600 ns, w = 4).
     let narrow = with_backoff(600.0);
