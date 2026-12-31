@@ -10,8 +10,8 @@
 # files since): its macros' views, constraint and settings (the memory wrappers are those beside this file), with the front's
 # sources and the files that config lacks added (a file it names is not added again), the
 # top replaced
-# and its macros placed by hand (MACROS_TCL below). rx_search's ring stays flip-flops, as
-# in front_mem_blocks.sh.
+# and its macros placed by hand (MACROS_TCL below). rx_search's ring is four macros of 64
+# words, as in front_mem_blocks.sh.
 #
 # The hold margin asked of the repair is 0.3 ns (the founder, 2026-12-02), whatever the
 # set-up taken has: 0.2 left the deinterleaver macro's pins 0.02 ns short in one seed of

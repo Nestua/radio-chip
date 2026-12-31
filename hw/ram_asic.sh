@@ -3,7 +3,8 @@
 # models of cells_sim.v), one build for each way a memory is made there.
 # Usage, from hw/: ram_asic.sh <verilator and its flags> -- <sources>
 # A shape is <depth of h> <depth of c> <width of c> [<define>]. h: two 512-word macros, flip-flops.
-# c: flip-flops, a 512-word macro, the five mixes of 64-word macros, flip-flops by RAM_MID_FLOPS. The
+# c: two banks of 64-word macros (rx_search's ring is the 81 x 44), a 512-word macro, the five
+# mixes of 64-word macros, flip-flops by RAM_MID_FLOPS. The
 # 9-bit address of h at depth 513 is the one width warning let through. Every build is made anew, whatever
 # is in its directory (--no-skip-identical, make -B): a restored file may have an old time.
 set -eu
@@ -25,6 +26,9 @@ while read -r h c w def; do
     one "$h" "$c" "$w" $def & pids="$pids $!"
 done <<'SHAPES'
 512 72 64
+512 81 44
+512 128 54
+512 81 44 +define+RAM_MID_FLOPS
 513 72 26
 512 64 22
 512 64 26
