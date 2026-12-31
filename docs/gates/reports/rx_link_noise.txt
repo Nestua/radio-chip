@@ -11,13 +11,34 @@
   2A,B by the metric, level risen, rebuilt: 27 events (3.38e-8 a sample), 0 acquisitions
   2A,B by the metric, rebuilt, steady out: 27 events (3.38e-8 a sample), 0 acquisitions
   2A,B by the metric, level risen, rebuilt, steady out: 27 events (3.38e-8 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out, one level: 27 events (3.38e-8 a sample), 0 acquisitions
 
 # with a tone of 4 steps on chain 1 and 0.6 of noise
   2A,B by the metric, level risen, rebuilt: 16829 events (2.10e-5 a sample), 0 acquisitions
   2A,B by the metric, rebuilt, steady out: 16829 events (2.10e-5 a sample), 0 acquisitions
   2A,B by the metric, level risen, rebuilt, steady out: 16829 events (2.10e-5 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out, one level: 16829 events (2.10e-5 a sample), 0 acquisitions
+
+# with a tone of 24 steps on chain 1 and 0.6 of noise
+  2A,B by the metric, level risen, rebuilt: 34503 events (4.31e-5 a sample), 0 acquisitions
+  2A,B by the metric, rebuilt, steady out: 31232 events (3.91e-5 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out: 31232 events (3.91e-5 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out, one level: 31232 events (3.91e-5 a sample), 0 acquisitions
 
 # with a tone of 400 steps on chain 1 and 0.6 of noise
   2A,B by the metric, level risen, rebuilt: 99720323 events (1.25e-1 a sample), 5 acquisitions
   2A,B by the metric, rebuilt, steady out: 32 events (4.00e-8 a sample), 0 acquisitions
   2A,B by the metric, level risen, rebuilt, steady out: 32 events (4.00e-8 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out, one level: 32 events (4.00e-8 a sample), 0 acquisitions
+
+# with 0.5 times the noise on chain 1
+  2A,B by the metric, level risen, rebuilt: 755 events (9.44e-7 a sample), 0 acquisitions
+  2A,B by the metric, rebuilt, steady out: 755 events (9.44e-7 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out: 755 events (9.44e-7 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out, one level: 33 events (4.13e-8 a sample), 0 acquisitions
+
+# with 0.25 times the noise on chain 1
+  2A,B by the metric, level risen, rebuilt: 7672 events (9.59e-6 a sample), 0 acquisitions
+  2A,B by the metric, rebuilt, steady out: 7672 events (9.59e-6 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out: 7672 events (9.59e-6 a sample), 0 acquisitions
+  2A,B by the metric, level risen, rebuilt, steady out, one level: 755 events (9.44e-7 a sample), 0 acquisitions
