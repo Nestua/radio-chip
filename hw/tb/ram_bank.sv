@@ -1,7 +1,7 @@
-// Test wrapper for gate `ram` (make -C hw ram): the two memory shapes part d uses (ADR 0006).
+// Test wrapper for gate `ram` (make -C hw ram): the two memory shapes of part d (ADR 0006).
 //   h: ram_1w2r, 26 bits × 512 — the receiver's history y (2 × 13 bits);
-//   c: ram_1w1r, 64 bits × 72 — the delay line of detector A's C (2 × 32 bits), a depth that is
-//      not a power of two.
+//   c: ram_1w1r, 64 bits × 72 — the delay line of detector A's C as it was until 2026-12-31, a
+//      depth that is not a power of two.
 // The collision check is off: the random test makes collisions on purpose and does not compare
 // those reads (it checks that they disturb nothing else).
 
