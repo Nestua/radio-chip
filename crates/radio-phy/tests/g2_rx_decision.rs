@@ -525,15 +525,17 @@ fn what_does_not_fit_is_refused() {
     let t = DecisionTiming::default();
     let late = |t: DecisionTiming| run_schedule(&x, &cfg, &fx, &t, &no_idle, &no_latch);
     // The decision's correlator folded over 8 takes 464 clocks of the 460: late, since the
-    // history's words have a register behind the memory (460 of 460 before). With a search
-    // four cycles shorter it fits with none to spare, and one wait at the CORDIC is late.
+    // history's words have a register behind the memory (460 of 460 before). With the
+    // search and its correlator four cycles shorter together it fits with none to spare,
+    // and one wait at the CORDIC is late.
     assert_eq!(
         late(DecisionTiming { fold: 8, ..t }).unwrap_err(),
         ScheduleError::Late
     );
     let f8 = DecisionTiming {
         fold: 8,
-        search_latency: t.search_latency - 4,
+        corr_latency: t.corr_latency - 1,
+        search_latency: t.search_latency - 3,
         ..t
     };
     let fits = late(f8).unwrap();
