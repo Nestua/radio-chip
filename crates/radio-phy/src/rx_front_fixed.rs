@@ -382,7 +382,7 @@ impl Default for FixedRxConfig {
             nco_lut_bits: 9,
             nco_amp_bits: 11,
             z_bits: 12,
-            tap_bits: 8,
+            tap_bits: 6,
             corr_bits: 20,
             est_bits: 12,
             coarse_weight_64: 0,

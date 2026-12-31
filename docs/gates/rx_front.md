@@ -8607,3 +8607,31 @@ ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its 
 **Not in it:** the selectors of the master's samples for the latch, the search and the decision, the refill's path into the correlator, detector B, the control.
 
 **Open:** the price goes back to ADR 0013, as its amendment asks (Q45, the founder): 0.76 mm² by count with the products shared, 0.86 as drawn.
+
+## 2026-12-31 — Open question 12: shorter long-training taps, frames and area (R0-19; waits for the founder, Q47)
+
+**With taps of 6 or 4 bits instead of 8 the receiver loses no more frames, and the front is 0.24 or 0.37 mm² smaller. Below 7 bits the G2 rule on the start of a packet is broken**, so the width needs a decision on that rule. This branch holds the change at 6 bits; it is not merged before that.
+
+**Frames** (`rxper taps 3000`: twelve points, 36 000 paired frames, AWGN and TGn B, D, E, 6, 18 and 54 Mb/s, 0 to 45 dB):
+
+| Taps | lost where 8 bits decode | decoded where 8 bits lose | largest shift of the start |
+|---|---|---|---|
+| 6 bits | 0 | 1 | 2 samples |
+| 5 bits | 0 | 2 | 2 |
+| 4 bits | 0 | 4 | 2 |
+| 3 bits | 4 | 7 | 64 |
+
+**False acquisitions** (`rxper tapsfa 40000`): none at any width on noise under a quarter of the threshold, on short training symbols with noise behind them, or with a random symbol sent twice. With a tone behind them, of 40 000: 213 at 8 bits, 242 at 6, 170 at 5, 177 at 4, 709 at 3.
+
+**The G2 rule: the same start as the float receiver's in 99.9 % of the frames.** `rxfront g2joint 3000`, 11 995 paired frames, 12 allowed: 8 bits differ in 12 (the front has changed since 2026-11-18, when it was 5), 7 bits in 8, **6 bits in 21**. All by one sample. The smaller test in CI (1 500 frames) passes at 6 bits and refuses 4 (7 differ).
+
+**Area** of the front, synthesis only, IHP SG13G2 (runs `fr6`, `fr9`, `fr7`; the RTL of `245eb30`):
+
+| Taps | front | search's correlator | decision's correlator |
+|---|---|---|---|
+| 8 bits | 3.912 mm² | 0.581 | 0.653 |
+| 6 bits | 3.674 | 0.509 | 0.522 |
+| 4 bits | 3.541 | 0.467 | 0.458 |
+
+**G3 at 6 bits:** `ltf_corr`, `search`, `search_alone`, `decide`, `decide_t1`, `front`, `handoff`, `handoff_n`, `rx_top`, `rx_top_n` 0 mismatches. One scene of `decide.txt` needed a longer search by its generator (a burst's length varies with the seed now).
+
