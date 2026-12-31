@@ -170,7 +170,7 @@ struct Gate {
         tick();
         dut.in_valid = 0;
         for (int i = 0; i < junk_age; ++i) tick();  // the reset meets it in another stage each time
-        junk_age = (junk_age + 1) % 4;
+        junk_age = (junk_age + 1) % 5;
         dut.rst_n = 0;
         tick();
         junk = false;

@@ -2,7 +2,7 @@
 // 6): dc_block → det_a ∨ det_b → rx_latch → nco → ltf_corr → rx_search → rx_decide, the CORDIC
 // behind cordic_arb (a unit each for the latch and the decision, the latch first; ADR 0012). The decision's `acquired` clears det_a's run
 // counter and closes the search. Detector B (Q25, the founder 2026-12-21: in both profiles)
-// takes the same samples as A, its out_valid an edge before det_a's; the front's event is A's or B's,
+// takes the same samples as A, its out_valid on det_a's edge; the front's event is A's or B's,
 // whichever comes, and none is taken sooner than EVENT_GAP samples after the front's last (each
 // starts the latch's CORDIC; A alone never comes sooner, its run being 8). Neither resets the
 // other: A's run, rise and waiver stay inside det_a; B has nothing to clear. Each has its own

@@ -13,7 +13,7 @@
 //
 // The taps are constants: each conj(q_i)·x is a product by a constant (shifts and at most one
 // add, exempt under ADR 0011), and the sixteen of a component are two sums of eight
-// (lib/sum_alone.sv), added in stage 2. No multipliers but the two squares of m.
+// (lib/sum_alone.sv), added in stage 2. No multiplier but the one of m's two squares.
 //
 // The samples and the energy are detector A's (Q25: one history, one energy sum): w_re/w_im[k]
 // = x(n−k), combinational with in_valid, and s_sum = S(n) = E(n), registered by det_a in its
