@@ -5656,4 +5656,6 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 - **Mutants**, with that check taken out: 3 of 4 fail in `rx_data` (`sig_done` a window early, `sig_last` kept up, `sig_last` a window late). `sig_done` not cleared by a new packet passes every vector: none has a mark before SIGNAL's window in a run's second packet or later. The new check stops the simulation on it.
 - **Review** (independent, no defect): the old and the new `rx_data_n` (one chain) in lockstep with random packets, gaps, cuts and resets, about 93 million cycles and 42 000 packets, 10 700 marks before SIGNAL's window in a run's second packet or later among them: 0 differences. That stimulus catches the fourth mutant too.
 
-**Not measured yet:** synthesis and a layout with it.
+**Synthesis** of the whole (netlist `gd26`, source tree `src-sp3`): 275 clock gates and 22 335 flip-flops, two more than `gd25`. `clock_gate/g3.sh rx_top` on it: 0 mismatches on 92 816 samples, and the four netlists with a clock gate held open are refused.
+
+**Not measured yet:** a layout with it. The whole meets 160 MHz without it (`co46`).
