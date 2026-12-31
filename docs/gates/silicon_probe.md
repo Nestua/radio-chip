@@ -5606,3 +5606,42 @@ ADR 0008's target is 2.5 mm². The largest parts left: the decision's correlator
 - **Review** (of the version with the register behind the comparison): independent, no defect found. Old and new side by side with random stimulus: `rx_decide` at eight values of W from 1 to 16, about 128 000 results and 64 000 resets in flight; `rx_latch` at 6 to 11 clocks a sample, 400 000 samples a run; the whole front on the vectors' streams with random gaps and resets, also with the macros' models: 0 differences. At 5 clocks a sample the latch's sums are wrong and its check stops the run, so 6 is the true limit; the committed `latch` vectors come no closer than 7. Two comments that were wrong are corrected.
 
 **In the whole's floor plan** the four macros stand in the left column, two below and two above detector A's and the latch's. **Not measured yet:** the whole receiver with it, and its power.
+
+## 2026-12-31 — R0-19: two paths that kept the whole receiver from its clock
+
+**With all five changes of the front the whole did not meet 160 MHz.** Runs `co40` to `co44`, different netlists and seeds, setup slack of the worst path of each kind behind the clock tree, typical corner:
+
+| Path | `co40` | `co41` | `co42` | `co43` | `co44` |
+|---|---|---|---|---|---|
+| `dc_block`'s output through a product and the pair's sum to detector A's stage 1 | −0.76 | −0.85 | −0.55 (global routing) | −0.08 | −1.03 |
+| the reset, or the symbol index through `drop`, into the clock gates of `rx_channel_n`'s pilot gains | none seen | none seen | −2.05 | −1.64 | −1.09 |
+
+After global routing `co42` had −0.31 ns by the flow's own figure and `co43` −0.54; both were stopped there. No layout of the whole with the five changes has met timing so far.
+
+**The two cures**, neither costs a clock:
+- **Detector A:** the six products are registered as they are, and stage 2's sums take both products of a pair (one operand more each). The pair's own sum is made behind the registers, for the memory and the 16 words alone.
+- **Pilot gains:** `pg` has no reset and no `drop` any more. Each is written before `chan_valid` in every packet, and nothing reads it earlier.
+
+**G3** at `5b9778d`: `det`, `det_y`, `det_b`, `det_ge`, `latch`, `search`, `front`, `rx_channel`, `rx_channel_n`, `rx_symbol_n`, `rx_data`, `rx_data_n`, `rx_top` 0 mismatches.
+- **Mutants:** detector A, 9 of 9 fail in `det` and in `det_y`. Pilot gains, 3 of 5 fail in `rx_channel_n`; the two that pass change no result: written a clock early (the second pass writes over it), and the four in reverse order (one transceiver uses only the sums of the pairs 0 + 3 and 1 + 2).
+- **Review** (independent, no functional defect), old and new RTL side by side with random stimulus, 0 differences: the ring's comparison in four parts (about 5 800 results at each of W = 4, 12, 16), detector A (787 000 samples, full scale and −4096 included), `rx_channel_n` (1/1, 2/1, 2/2 and 4/2 chains/transceivers, about 5 600 packets and 15 000 drops or resets each). It found one comment without its bound: 8·w + 272 holds from w = 5 on, w + 302 below (306 at W = 4); corrected here and in ADR 0008's note.
+
+**With the two cures the whole meets 160 MHz.** Two runs of one netlist (`gd25`, source tree `src-sp2`) that differ in the placement seed, `co45` with +0.19 ns and `co46` with +0.22 ns at the end, both without a routing or antenna violation left. A third seed, `co47`, had −0.05 ns after global routing and was stopped there. `co37` is the last layout before the five changes and the latch's memory:
+
+| | `co37` | `co46` |
+|---|---|---|
+| Cells and macros | 11.66 mm² | **10.84** |
+| of it macros and hardened blocks | 5.92 (14) | 6.23 (19) |
+| Flip-flops outside the hardened blocks | 30 956 | 22 333 |
+| Setup at 160 MHz, typical / slow | +0.12 / −3.54 ns | +0.22 / −3.32 ns |
+| Hold, typical / fast / slow, with the pins | +0.24 / +0.11 / +0.42 | +0.32 / +0.19 / +0.53 |
+| 54 Mb/s | 133.5 mW | 137.3 |
+| 6 Mb/s | 92.9 | 96.8 |
+| Noise search | 51.9 | 55.5 |
+| Only the clock running | 19.5 | 19.4 |
+| IR drop, 54 Mb/s, worst (average) | 1.6 mV, 0.13 % (0.03 mV) | 2.9 mV, 0.24 % (0.03 mV) |
+
+- No setup violation at the typical corner, no hold violation at any of the three; setup at the slow corner misses as in every layout. In each mode's replay every output value is right (235 968 in all).
+- **0.82 mm² less, and 3.6 to 3.9 mW more whenever samples come.** The memories take 4.6 mW more in all three modes; the logic and the clock give back up to 1.0. As with detector A's windows, the gain is the area, not the power.
+- The worst path now runs from the search's largest energy to the decision's register `gd_t`.
+- **The second placement says the same.** `co45`: +0.19 / −3.40 ns, hold +0.26 / +0.15 / +0.50, 10.84 mm², 137.2 / 96.7 / 55.3 / 18.7 mW in the order of the table, IR drop 0.13 %, every output value right. So `co46`'s 0.24 % belongs to its placement, not to the netlist.
