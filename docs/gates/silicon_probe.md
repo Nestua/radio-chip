@@ -5677,3 +5677,21 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 - **The synthesised whole** (`gd27`, `clock_gate/g3.sh rx_top`): 0 mismatches on 92 816 samples; the four netlists with a clock gate held open are refused.
 - **Mutants:** 12 of 12 of the estimator fail in `dc_estimate`. In the hand-off, no `first` at all and one that takes the first sum before its last word fail in `handoff`; a `first` one clock early changes nothing, because the sum is read five clocks behind it.
 - **Review** (independent, no functional defect): old and new estimator side by side on 12 million random and extreme inputs, old and new hand-off in lockstep for 200 million clocks with 211 000 declarations and 13 300 resets, one and two chains: 0 differences. It found the simulation's check of the contract too weak, a second `start` for one `first` passed; corrected, and the corrected check stops both kinds of misuse.
+
+## 2026-12-31 — R0-19: detector B's squares on one multiplier
+
+**0.036 mm² less in the block, the same bits, no contract changed.** `det_b` squared both parts of m in one clock of the eight a sample has, with a multiplier each, and since detector A takes its squares in two clocks it was ready a clock before it was asked. One multiplier now makes both squares, the real part's first; B's event comes a clock later, in the clock of A's. The front's event, the latch's contract and every later clock stay. `det_b` itself now needs two clocks between samples; the front has eight.
+
+**Area**, synthesis only (source trees `src-sp4`, `src-sp5`):
+
+| | two | **one** |
+|---|---|---|
+| `det_b` alone, the front by module (`fr10`, `fr11`) | 0.365 mm² | **0.329** |
+| The front, by module | 3.912 | 3.874 |
+| The whole, flat (`gd27`, `gd28`) | 10.492 | 10.496 |
+
+**The whole's figure does not show it.** The multiplier is gone there too (0.034 mm²), but the flat logic around it came out 0.04 larger. A change of this size cannot be read from one netlist of the whole.
+
+**G3** (`make -C hw det_b front decide handoff rx_top` at cedbc08): `det_b` with the clocks of num, E and the event one later, the others as they were, 0 mismatches; no vector changed. The synthesised whole (`gd28`): 0 mismatches on 92 816 samples, the four netlists with a clock gate held open refused.
+- **Mutants:** 4 of 4 fail in `det_b` (the real part squared twice; the imaginary square taken a clock early; the history written a clock early; the real square off by one), and B's event one more clock late fails in `front`.
+- **Review** (independent, no functional defect): old and new front in lockstep for 720 million clocks, 70 million samples and 15 594 resets, detector B's event 667 047 times, 8 956 of them with A's: 0 differences in any output. `theta_b` is read a clock later than before, which only a write with B's search on could show, and the contract excludes that. The test bench's sample before a reset now meets all five stages.

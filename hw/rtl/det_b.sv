@@ -13,7 +13,7 @@
 //
 // The taps are constants: each conj(q_i)·x is a product by a constant (shifts and at most one
 // add, exempt under ADR 0011), and the sixteen of a component are two sums of eight
-// (lib/sum_alone.sv), added in stage 2. No multipliers but the two squares of m.
+// (lib/sum_alone.sv), added in stage 2. No multiplier but the one of m's two squares.
 //
 // The samples and the energy are detector A's (Q25: one history, one energy sum): w_re/w_im[k]
 // = x(n−k), combinational with in_valid, and s_sum = S(n) = E(n), registered by det_a in its
@@ -26,10 +26,11 @@
 // ±(2^(D−1) − 1), det_a's contract (E_W = 2D + 5 unsigned); B_TAP_ENERGY·E < 2^(2D+12). Both
 // sides of the compare fit CMP_W = 2D + 13 + THETA_B_BITS bits.
 //
-// Stream: one sample per in_valid, never stalls. Pipeline: the tap terms and their half-sums
-// (stage 1), m, with E beside it in det_a (2), the squares of m and B_TAP_ENERGY·E (3),
-// |m|² into a history of 48 samples and num (4), the compare (5). Counted from the edge that takes
-// the sample: m_valid 1 edge after it, s_valid (num, E) 3, out_valid (fire, event) 4. The history of |m|² has no reset: a
+// Stream: one sample per in_valid, two clocks apart or more (det_a asks for 7), never stalls.
+// Pipeline: the tap terms and their half-sums (stage 1), m, with E beside it in det_a (2), the
+// squares of m by one multiplier in two clocks and B_TAP_ENERGY·E (3), |m|² into a history of 48
+// samples and num (4), the compare (5). Counted from the edge that takes the sample: m_valid 1
+// edge after it, s_valid (num, E) 4, out_valid (fire, event) 5, with det_a's. The history of |m|² has no reset: a
 // saturating sample counter decides what of it is used, as in the model.
 
 `default_nettype none
@@ -156,29 +157,35 @@ module det_b
     end
     assign m_valid = v2;
 
-    // ---- stage 3: the squares of m, B_TAP_ENERGY·E
-    logic signed [2*M_W-1:0] sq_re_n, sq_im_n;
-    smul_alone #(.AW(M_W), .BW(M_W)) u_sq_re (.a(m_re), .b(m_re), .y(sq_re_n));
-    smul_alone #(.AW(M_W), .BW(M_W)) u_sq_im (.a(m_im), .b(m_im), .y(sq_im_n));
+    // ---- stage 3: the squares of m, the real part's first, B_TAP_ENERGY·E
+    logic                    v2i;                      // the imaginary part's clock
+    logic signed [M_W-1:0]   m_sq;
+    logic signed [2*M_W-1:0] sq_n;
+    assign m_sq = v2i ? m_im : m_re;
+    smul_alone #(.AW(M_W), .BW(M_W)) u_sq (.a(m_sq), .b(m_sq), .y(sq_n));
     logic [SQ_W-1:0] sq_re3, sq_im3;
     logic [K_W-1:0]  ke3;
     logic [E_W-1:0]  e3;
     logic            nz3, full3, en3, v3;
     always_ff @(posedge clk) begin
         if (v2) begin
-            sq_re3 <= SQ_W'(sq_re_n);
-            sq_im3 <= SQ_W'(sq_im_n);
+            sq_re3 <= SQ_W'(sq_n);
             ke3    <= K_W'(s_sum) * K_W'(B_TAP_ENERGY);      // a product by a constant (ADR 0011)
             e3     <= s_sum;
             nz3    <= s_sum != '0;
             full3  <= full2;
             en3    <= en2;
         end
-        if (!rst_n) v3 <= 1'b0;
-        else        v3 <= v2;
+        if (v2i) sq_im3 <= SQ_W'(sq_n);
+        if (!rst_n) {v2i, v3} <= '0;
+        else        {v2i, v3} <= {v2, v2i};
     end
     logic unused_sq;                                   // the squares' upper bits, always 0
-    assign unused_sq = &{1'b0, sq_re_n[2*M_W-1:SQ_W], sq_im_n[2*M_W-1:SQ_W]};
+    assign unused_sq = &{1'b0, sq_n[2*M_W-1:SQ_W]};
+`ifndef SYNTHESIS
+    always_ff @(posedge clk)
+        if (rst_n && v2 && v2i) $error("det_b: samples too close for one multiplier");
+`endif
 
     // ---- stage 4: |m|² into the history, num
     logic [M2_W-1:0]  m2_n;

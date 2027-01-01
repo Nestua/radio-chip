@@ -2,7 +2,7 @@
 // 6): dc_block → det_a ∨ det_b → rx_latch → nco → ltf_corr → rx_search → rx_decide, the CORDIC
 // behind cordic_arb (a unit each for the latch and the decision, the latch first; ADR 0012). The decision's `acquired` clears det_a's run
 // counter and closes the search. Detector B (Q25, the founder 2026-12-21: in both profiles)
-// takes the same samples as A, its out_valid an edge before det_a's; the front's event is A's or B's,
+// takes the same samples as A, its out_valid on det_a's edge; the front's event is A's or B's,
 // whichever comes, and none is taken sooner than EVENT_GAP samples after the front's last (each
 // starts the latch's CORDIC; A alone never comes sooner, its run being 8). Neither resets the
 // other: A's run, rise and waiver stay inside det_a; B has nothing to clear. Each has its own
@@ -109,8 +109,8 @@ module rx_front
         .c_valid(cd_valid), .c_re(cd_re), .c_im(cd_im), .w_re(w_re), .w_im(w_im), .s_sum(s_sum),
         .out_valid(d_valid), .fire, .rise, .event_o(event_d)
     );
-    // Detector B on the same samples, its out_valid a clock before det_a's d_valid (whose squares
-    // take two clocks); b_event stays until the next sample's.
+    // Detector B on the same samples, its out_valid in the clock of det_a's d_valid (both take
+    // their squares in two clocks); b_event stays until the next sample's.
     logic                         b_valid, b_fire, b_event, b_mv, b_sv;
     logic signed [DET_BITS+5:0]   b_m_re, b_m_im;
     logic [2*DET_BITS+11:0]       b_num;
