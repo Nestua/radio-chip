@@ -12,7 +12,7 @@ module rx_handoff_data
     import rx_front_rom_pkg::*;
 (
     input  wire                              clk,
-    input  wire                              rst_n,
+    input  wire                              rst_n,       // two cycles at least (rx_data_n)
     input  wire        [15:0]                ratio,
     // from rx_front and the ADC
     input  wire                              in_valid,

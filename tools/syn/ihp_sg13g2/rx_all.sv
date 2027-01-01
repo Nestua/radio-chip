@@ -17,7 +17,7 @@ module rx_all
     import rx_front_rom_pkg::*;
 (
     input  wire                              clk,
-    input  wire                              rst_n,
+    input  wire                              rst_n,       // two cycles at least (rx_data_n)
     input  wire        [15:0]                ratio,
     // from the ADC
     input  wire                              in_valid,

@@ -5695,3 +5695,15 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 **G3** (`make -C hw det_b front decide handoff rx_top` at cedbc08): `det_b` with the clocks of num, E and the event one later, the others as they were, 0 mismatches; no vector changed. The synthesised whole (`gd28`): 0 mismatches on 92 816 samples, the four netlists with a clock gate held open refused.
 - **Mutants:** 4 of 4 fail in `det_b` (the real part squared twice; the imaginary square taken a clock early; the history written a clock early; the real square off by one), and B's event one more clock late fails in `front`.
 - **Review** (independent, no functional defect): old and new front in lockstep for 720 million clocks, 70 million samples and 15 594 resets, detector B's event 667 047 times, 8 956 of them with A's: 0 differences in any output. `theta_b` is read a clock later than before, which only a write with B's search on could show, and the contract excludes that. The test bench's sample before a reset now meets all five stages.
+
+## 2027-01-01 — R0-19: the data path's clock gate off the reset's net
+
+**No layout of the netlist `gd27` closed.** `co48` and `co49` (the whole with the five merged changes and the hand-off's estimator on four multipliers; seeds 1 and 3, set-up `cp30`) stood at −0.20 and −0.33 ns after the repair of the global route and were stopped there.
+
+**The worst path of `co48`** at that step was the reset: 6.35 ns from its register to the gate in front of the data path's clock (−0.34 ns). The net resets the whole receiver, and the gate's enable took it directly.
+
+**The change:** the enable loses `!rst_n`. `awake_q`, a register on the free clock, is set at the reset's first edge and starts the clock at the second. **A reset now lasts two cycles at least**; `rx_data_n` and the modules above it say so at their pins, and a check in simulation stops on a shorter one. A receiver that is reset while its clock is running sees no difference. `rx_decide`'s gate still takes the reset directly.
+
+**G3** (`make -C hw rx_data rx_data_n rx_top rx_top_n lint` at 83c0ff6): 0 mismatches, no vector changed.
+- **The gate did not test the new path.** With a reset that no longer wakes the clock, `rx_data_n` and `rx_top_n` still passed: from the one power-up state they start in, the clock was running. `rx_data_n` now also runs a short packet from 32 random power-up states; that mutant fails 7 of them.
+- **Review** (independent): old and new in lockstep, 18 180 resets of 2 to 40 cycles at random moments, 5 810 of them with the clock asleep: 0 differences in any output from the reset's second edge on. During the first two cycles after power-up, an output's garbage can last one cycle longer than before. It found the length check blind to half the one-cycle resets at power-up; the check now keeps a 32-bit mark instead of a bit.

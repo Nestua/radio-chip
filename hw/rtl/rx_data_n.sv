@@ -63,7 +63,7 @@ module rx_data_n
 )
 (
     input  wire                              clk,
-    input  wire                              rst_n,       // synchronous, active low
+    input  wire                              rst_n,       // synchronous, active low, two cycles at least
     input  wire        [15:0]                ratio,       // fs/fc (rx_track), the MAC's register
     // the hand-off's stream
     input  wire                              in_valid,
@@ -718,14 +718,19 @@ module rx_data_n
                     s_disagree, fft_in_ready, fft_ov, fft_ob, pilot_g, slot_ok};
 
 `ifndef SYNTHESIS
-    // The reset's length: gclk's first edge is the reset's second.
-    logic rst_1, rst_2;             // rst_n at the last edge and at the one before
+    // The reset's length, two cycles at least. The edges seen are kept as 32-bit marks, which the
+    // random state of a power-up does not hold by chance.
+    localparam logic [31:0] LOW_ONCE = 32'h6c6f7731, LOW_TWICE = 32'h6c6f7732;
+    logic [31:0] rst_seen;
     always_ff @(posedge clk) begin
-        rst_1 <= rst_n;
-        rst_2 <= rst_1;
-        if (rst_n && !rst_1 && rst_2) begin
-            $display("rx_data: a reset of one cycle");
-            $stop;
+        if (!rst_n) begin
+            rst_seen <= rst_seen == LOW_ONCE || rst_seen == LOW_TWICE ? LOW_TWICE : LOW_ONCE;
+        end else begin
+            rst_seen <= '0;
+            if (rst_seen == LOW_ONCE) begin
+                $display("rx_data: a reset of one cycle");
+                $stop;
+            end
         end
     end
 
