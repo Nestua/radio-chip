@@ -117,6 +117,12 @@ table") is of kinds decisions 1 to 3 do not describe:
 None of these makes a new duty: decision 1 still says what must be a module, and the last
 two say what else may be one, on evidence.
 
+## Amendment, 2027-01-01: a block written for any width
+
+Approved by the founder on this date (Q47, PR #319). A product in a block written for any
+width stays a module when the width in use falls under 8 bits (the correlators' taps,
+`ltf_corr` and `ltf_corr1`, 6 bits since 2027-01-01); no failed path is asked for.
+
 ## Consequences
 
 - More small instances in the RTL and a file list that names the library modules for

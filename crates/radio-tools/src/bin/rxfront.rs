@@ -512,7 +512,9 @@ fn g2_frames(per_case: usize) -> Vec<G2Frame> {
 }
 
 /// Budget check of one configuration on the paired frames: per case Pd and acquisition
-/// differences, CFO RMS ratio; overall timing mismatches. Returns (pass, summary).
+/// differences, CFO RMS ratio; overall the FFT starts that differ and the largest such shift,
+/// two samples allowed (until 2027-01-01: differing in 0.1 % of the frames at most). That the
+/// shifts lose no frame is `rxper taps`'s and the G2 test's. Returns (pass, summary).
 fn g2_eval(frames: &[G2Frame], fx: &FixedRxConfig) -> (bool, String) {
     let cfg = RxConfig::new(FS);
     let chunk = frames.len().div_ceil(threads());
@@ -536,7 +538,7 @@ fn g2_eval(frames: &[G2Frame], fx: &FixedRxConfig) -> (bool, String) {
     .collect();
     let mut pass = true;
     let mut parts = Vec::new();
-    let (mut both_all, mut mism_all) = (0usize, 0usize);
+    let (mut both_all, mut mism_all, mut furthest) = (0usize, 0usize, 0usize);
     for case in 0..G2_CASES.len() {
         let (mut dpf, mut dpx, mut ddis, mut of, mut ox, mut both, mut mism) =
             (0i64, 0i64, 0i64, 0i64, 0i64, 0, 0);
@@ -554,9 +556,8 @@ fn g2_eval(frames: &[G2Frame], fx: &FixedRxConfig) -> (bool, String) {
             match (fr.acq, acq) {
                 (Some(a), Some(b)) => {
                     both += 1;
-                    if a.0 != b.0 {
-                        mism += 1;
-                    }
+                    mism += usize::from(a.0 != b.0);
+                    furthest = furthest.max(a.0.abs_diff(b.0));
                     ef += (a.1 - fr.cfo).powi(2);
                     ex += (b.1 - fr.cfo).powi(2);
                 }
@@ -577,10 +578,13 @@ fn g2_eval(frames: &[G2Frame], fx: &FixedRxConfig) -> (bool, String) {
             (ratio - 1.0) * 100.0
         ));
     }
-    pass &= mism_all * 1000 <= both_all;
+    pass &= furthest <= 2;
     (
         pass,
-        format!("timing≠ {mism_all}/{both_all} | {}", parts.join(" | ")),
+        format!(
+            "timing≠ {mism_all}/{both_all} (by {furthest}) | {}",
+            parts.join(" | ")
+        ),
     )
 }
 
@@ -620,7 +624,7 @@ fn g2(per_case: usize) {
         "# budget: frames where detection or acquisition disagree ≤ 1 % + 3σ per case, CFO RMS"
     );
     println!(
-        "# ≤ +10 % per case, FFT start identical in ≥ 99.9 % overall; FA = detector events on"
+        "# ≤ +10 % per case, FFT start within 2 samples in every frame; FA = detector events on"
     );
     println!(
         "# 5 × 3 M noise samples at -15/-30/-45/-55/-65 dBFS (detector widths only; must be 0)"

@@ -2745,11 +2745,11 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
     };
     // A tone burst and then noise of a few LSB: small integer energies, where 7/8 of the
     // maximum is rounded as the model rounds it or not at all.
-    let faint = |seed: u64| {
-        let mut x = tone_burst_scene(900, &[(150, 120)], 0x5EA2_0001);
+    let faint = |burst: usize, seed: u64| {
+        let mut x = tone_burst_scene(900, &[(150, burst)], 0x5EA2_0001);
         let mut rng = Rng::new(seed);
         let span = 3.0 + (seed % 5) as f64 * 2.0;
-        for v in x.iter_mut().skip(270) {
+        for v in x.iter_mut().skip(150 + burst) {
             *v = (
                 (rng.uniform() * span) as i16 - (span as i16) / 2,
                 (rng.uniform() * span) as i16 - (span as i16) / 2,
@@ -2791,8 +2791,10 @@ fn decide_vectors(out: &mut impl Write) -> io::Result<()> {
         decide_segment(out, "stream_cut_into_a_frame", &cut, w, &mut c)?;
         decide_segment(out, "frame_clipping", &clipping, w, &mut c)?;
         {
-            let scene = (0..300u64).find_map(|k| {
-                let x = faint(0xDEC1_4000 + k);
+            let scene = (0..3000u64).find_map(|k| {
+                // A burst of another length after every 300 seeds: with some the only decision
+                // is the burst's own, and none falls into the noise.
+                let x = faint(120 + 8 * (k / 300) as usize, 0xDEC1_4000 + k);
                 let mut probe = DecideCover::default();
                 decide_segment(&mut io::sink(), "probe", &x, w, &mut probe).ok()?;
                 (probe.keep_rounding > 0).then_some(x)

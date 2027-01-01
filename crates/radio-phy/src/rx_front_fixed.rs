@@ -382,7 +382,7 @@ impl Default for FixedRxConfig {
             nco_lut_bits: 9,
             nco_amp_bits: 11,
             z_bits: 12,
-            tap_bits: 8,
+            tap_bits: 6,
             corr_bits: 20,
             est_bits: 12,
             coarse_weight_64: 0,
@@ -2641,9 +2641,9 @@ mod tests {
     fn the_searchs_correlator_is_ltf_corr() {
         let mut state = 0x1357u64;
         let d = FixedRxConfig::default();
-        // The shipped widths, the widest that stay in 32 bits, the first that do not, the
+        // The shipped widths, those before 2027-01-01, the widest that stay in 32 bits, the first that do not, the
         // widest there are.
-        for (z_bits, tap_bits) in [(12, 8), (16, 8), (8, 16), (17, 8), (30, 16)] {
+        for (z_bits, tap_bits) in [(12, 6), (12, 8), (16, 8), (8, 16), (17, 8), (30, 16)] {
             let fx = FixedRxConfig {
                 z_bits,
                 tap_bits,

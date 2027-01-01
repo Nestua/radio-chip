@@ -3,7 +3,9 @@
 //!
 //! Budget (`docs/gates/rx_front.md`, G0 entries): Pd within Monte-Carlo noise of the float
 //! model; no false alarm in 6·10⁷ noise samples at several input levels; CFO RMS at most +10 %
-//! of the float model's; FFT start identical in ≥ 99.9 % of the frames both acquire.
+//! of the float model's; FFT start within two samples of the float model's in every frame both
+//! acquire, and no more frames lost with it than with the float model's start (until 2027-01-01:
+//! identical in ≥ 99.9 %).
 //!
 //! The arithmetic primitives are checked against references we did not write: the CORDIC
 //! against `f64::atan2`, the NCO table against `f64::sin_cos`, each within a bound derived from its construction (loose, not tight).
@@ -30,6 +32,8 @@ type C = (f64, f64);
 
 /// Start of T1 within a PPDU.
 const T1: usize = 192;
+/// How far the start may lie from the float model's, in samples (G2).
+const START_WITHIN: usize = 2;
 /// Packet RMS after the AGC: −15 dBFS.
 const PACKET_DBFS: f64 = -15.0;
 
@@ -142,7 +146,7 @@ fn fixed_point_meets_the_g2_budget_on_frames() {
     let f = preamble();
     let mut rng = Rng::new(0x08c3);
     let d_taps = tgn_taps(TgnModel::D, false);
-    let (mut all_both, mut all_same) = (0usize, 0usize);
+    let mut furthest = 0usize;
     for (name, snr, trials) in [
         ("AWGN 4 dB", 4.0, 400),
         ("AWGN 10 dB", 10.0, 400),
@@ -174,9 +178,8 @@ fn fixed_point_meets_the_g2_budget_on_frames() {
             match (a, b) {
                 (Some(a), Some(b)) => {
                     both += 1;
-                    if a.fft_start == b.fft_start {
-                        same += 1;
-                    }
+                    same += usize::from(a.fft_start == b.fft_start);
+                    furthest = furthest.max(a.fft_start.abs_diff(b.fft_start));
                     e_f.push(a.cfo_hz - cfo);
                     e_x.push(b.cfo_hz(&fx, fs) - cfo);
                 }
@@ -206,14 +209,138 @@ fn fixed_point_meets_the_g2_budget_on_frames() {
             "{name}: acquisition disagrees in {}",
             only_f + only_x
         );
-        all_both += both;
-        all_same += same;
         assert!(rx <= 1.10 * rf, "{name}: CFO rms {rx} vs {rf}");
     }
-    // Timing identical in ≥ 99.9 % of the frames both acquired, over all cases.
+    // The start within two samples in every frame both acquired, over all cases.
     assert!(
-        (all_both - all_same) * 1000 <= all_both,
-        "timing identical in {all_same}/{all_both}"
+        furthest <= START_WITHIN,
+        "a start {furthest} samples from the float model's"
+    );
+}
+
+/// The other half of the rule on the start: on whole frames near the decoder's limit the
+/// integer front loses no more of them than it did before the rule was changed, with taps of
+/// 8 bits (`BEFORE`). Each front decodes from its own start with its own frequency word; a
+/// frame it does not acquire is a lost one. Few frames come out differently, and chance alone
+/// decides which, so the frames lost anew may outnumber the ones gained by three standard
+/// deviations of such a count: ten lost and none gained of the 4000 are refused, nine are not,
+/// and where frames also flip the other way it takes more (25 lost and 8 gained pass).
+///
+/// A fault both widths share cancels in that comparison, so the front is also held to the float
+/// one: another start in one frame of a hundred at most, and at most nine frames missed that
+/// the float front acquires.
+///
+/// The first half holds here too, but the float front is at its own limit and can be the one
+/// that is wrong: in one frame of TGn B at 5 dB it starts 67 samples early and the integer one
+/// does not, with taps of 6, 8 and 10 bits alike. So a start further than `START_WITHIN` from
+/// the float model's has to lie within `START_WITHIN` of where the frame begins.
+#[test]
+fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
+    const BEFORE: u32 = 8;
+    // Frames acquired, other than before, starts that are wrong, frames lost anew, frames
+    // gained; against the float front: both acquired, other starts, missed.
+    let point = |number: u64, model: TgnModel, rate: Rate, snr: f64| -> [usize; 8] {
+        let (fs, carrier) = (20e6, 5.8e9);
+        let cfg = RxConfig::new(fs);
+        let fx = FixedRxConfig::default();
+        let before = FixedRxConfig {
+            tap_bits: BEFORE,
+            ..fx
+        };
+        let fo = FixedOfdmConfig::default();
+        let tx = IfftConfig::tx_default();
+        let scale = 1.0 / f64::from(1u32 << tx.data.frac_bits());
+        let taps = tgn_taps(model, false);
+        let ratio = clock_ratio(fs, carrier).unwrap();
+        let mut rng = Rng::new(0x0747_0000 + number);
+        let mut n = [0usize; 8];
+        for _ in 0..500 {
+            let psdu: Vec<u8> = (0..100).map(|_| (rng.next_u64() & 0xff) as u8).collect();
+            let f: Vec<C> = build_ppdu(&psdu, rate, 0x5d, &tx)
+                .unwrap()
+                .iter()
+                .map(|s| (s.re as f64 * scale, s.im as f64 * scale))
+                .collect();
+            let ch = Multipath::new(taps.clone(), Doppler::Static, 1, fs, &mut rng);
+            let mut x = vec![(0.0, 0.0); 500];
+            x.extend_from_slice(&f);
+            x.extend(vec![(0.0, 0.0); 200]);
+            let ppm = (rng.uniform() * 2.0 - 1.0) * 40.0;
+            let x = resample(&ch.apply(&x), ppm);
+            let x = frequency_offset(&x, ppm * 1e-6 * carrier, fs, 1.0);
+            let p = mean_power(&f);
+            let x = awgn(&x, snr, p, &mut rng);
+            let gain = f64::from(ADC_FULL_SCALE) * 10f64.powf(PACKET_DBFS / 20.0) / p.sqrt();
+            let adc = to_adc(&x, gain);
+            let at = |fx: &FixedRxConfig| {
+                acquire_fixed(&adc, &cfg, fx).map(|a| (a.fft_start, a.cfo_phase))
+            };
+            let (now, then) = (at(&fx), at(&before));
+            n[0] += usize::from(now.is_some());
+            let float = acquire(&as_f64(&adc), 0, &cfg);
+            n[7] += usize::from(now.is_none() && float.is_some());
+            if let (Some((b, _)), Some(a)) = (now, float) {
+                n[5] += 1;
+                n[6] += usize::from(a.fft_start != b);
+                n[2] += usize::from(
+                    a.fft_start.abs_diff(b) > START_WITHIN
+                        && b.abs_diff(500 + T1 - 4) > START_WITHIN,
+                );
+            }
+            if now == then {
+                continue;
+            }
+            n[1] += 1;
+            let lost = |at: Option<(usize, i64)>| {
+                let Some((start, word)) = at else {
+                    return true;
+                };
+                let z = handoff_fixed(&adc, start, word, &fx).unwrap();
+                let track = FixedTracking::from_cfo_word(word, ratio, &fo);
+                !decode_ppdu_fixed(&z, start, &RxOfdmConfig::default(), &fo, track)
+                    .is_ok_and(|d| d.psdu == psdu)
+            };
+            match (lost(now), lost(then)) {
+                (true, false) => n[3] += 1,
+                (false, true) => n[4] += 1,
+                _ => {}
+            }
+        }
+        n
+    };
+    // Two runs of every point, each on its own thread.
+    let points = [
+        (TgnModel::B, Rate::R6, 5.0),
+        (TgnModel::D, Rate::R18, 15.5),
+        (TgnModel::D, Rate::R54, 27.0),
+        (TgnModel::E, Rate::R54, 27.0),
+    ];
+    let point = &point;
+    let parts: Vec<[usize; 8]> = std::thread::scope(|s| {
+        let runs: Vec<_> = (0u64..8)
+            .zip(points.iter().cycle())
+            .map(|(k, &(model, rate, snr))| s.spawn(move || point(k, model, rate, snr)))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let sum = |i: usize| parts.iter().map(|p| p[i]).sum::<usize>();
+    let (frames, moved, wrong, anew, gained) = (sum(0), sum(1), sum(2), sum(3), sum(4));
+    let (both, other, missed) = (sum(5), sum(6), sum(7));
+    println!(
+        "{frames} of 4000 frames acquired, {moved} with another start than with {BEFORE}-bit taps, \
+         {wrong} starts wrong, {anew} frames lost anew, {gained} gained"
+    );
+    assert!(moved > 0, "no start differs: nothing was compared");
+    assert_eq!(wrong, 0, "a start more than {START_WITHIN} samples off");
+    assert!(
+        anew <= gained || (anew - gained).pow(2) <= 9 * (anew + gained),
+        "{anew} frames lost anew, {gained} gained"
+    );
+    println!("against the float front: {other} other starts of {both}, {missed} frames missed");
+    assert!(other * 100 <= both, "{other} of {both} starts differ");
+    assert!(
+        missed <= 9,
+        "{missed} frames the float front acquires are missed"
     );
 }
 
