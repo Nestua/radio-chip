@@ -5731,3 +5731,17 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 - No routing or antenna violations in any but `mvd`. That one stood between 300 and 500 routing violations for twenty iterations, 299 at the 34th, and was stopped.
 - **Hold between flip-flops** is met at three corners in `mt8`, `mt9`, `msb`, `msc` and `mvc`, the least +0.15 ns (`mvc`, fast). `msb` and `msc` alone show −0.23 and −0.26 ns at the slow corner on their inputs, as `msa` does (−0.24): the assumed arrival does not scale with the corner.
 - `hard/block.sh` takes the setting as `UTIL`, 55 unless given.
+- **The decoder at 60 %** (`mve`, density 0.73, the flow's seed) routed without violations and missed the clock by 0.42 ns.
+
+**The whole with denser blocks closes: `co51`.** The netlist `gd29` (detector B on one multiplier, the offset estimator on four, the clock gate off the reset's net), placement seed 1, `mt8`, `msb` and `mvc` in the place of `mt6`, `msa` and `mvb` (set-up `cp33`), all else as `co46`:
+
+| | `co46` | **`co51`** |
+|---|---|---|
+| Setup, typical corner, 160 MHz | +0.22 ns | **+0.01** |
+| Cells and macros | 10.84 mm² | **9.21** |
+| Die | 27.87 mm² | **23.74** |
+| Routing and antenna violations | 0 | 0 |
+
+**What the chip costs is its die, not "cells and macros".** The entries before this one compare the second figure alone; the core is 40 % full in all of them, so the die is 2.5 times as large.
+
+**The +0.01 ns is the hold repair's.** The worst path goes from the search ring's SRAM to the decision's comparison (`gq_gt`), and the next group of paths has +0.37. Four delay cells stand in it, 1.57 ns together, put there for hold: the decision's clock arrives 1.09 ns later than the SRAM's (2.98 ns after the chip's pin against 1.89). The repair takes what setup leaves it, so the slack of such a path says little about the logic.
