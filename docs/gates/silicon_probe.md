@@ -5751,3 +5751,24 @@ The powers are from recorded switching, 48 000 to 86 000 output values checked i
 **What the chip costs is its die, not "cells and macros".** The entries before this one compare the second figure alone; the core is 40 % full in all of them, so the die is 2.5 times as large.
 
 **The +0.01 ns is the hold repair's.** The worst path goes from the search ring's SRAM to the decision's comparison (`gq_gt`), and the next group of paths has +0.37. Four delay cells stand in it, 1.57 ns together, put there for hold: the decision's clock arrives 1.09 ns later than the SRAM's (2.98 ns after the chip's pin against 1.89). The repair takes what setup leaves it, so the slack of such a path says little about the logic.
+
+## 2027-01-01 — R0-19: the whole's own core fuller, and the decision's comparison in eight parts
+
+**The decoder at 60 % closes with another seed.** `mvf` (density 0.73, seed 2): +0.09 ns, 1.508 mm², hold between flip-flops +0.27, +0.43 and +0.15 ns (typical, slow, fast), no routing or antenna violation. `mve`, the same but for the seed, had −0.42.
+
+**The whole at 55 % of its core instead of 40: `co54`.** The netlist of `co51` (`gd29`), the densest blocks (`mt9`, `msc`, `mvc`), placement seed 1, set-up `cp36`:
+
+| | `co51` | `co54` |
+|---|---|---|
+| Core utilisation asked | 40 % | 55 % |
+| Die | 23.74 mm² | **16.79** |
+| Cells and macros | 9.21 mm² | 8.91 |
+| Routing and antenna violations | 0 | 0 |
+| Hold, typical corner | +0.34 ns | +0.19 |
+| Setup, typical corner, 160 MHz | +0.01 ns | **−0.26, does not close** |
+
+Two registers fail and nothing else: `gq_eq[1]` and `gq_gt[1]` of `rx_decide`, −0.26 and −0.21 ns, from the search ring's SRAM. The next group of paths has +0.24. It is the worst path of `co51` too. The SRAM's word takes 3.1 ns of the clock, the choice between the ring's macros and a quarter of the comparison the rest. Behind the register, where the quarters are put together for the clock gate of `t1x`, 2.65 ns are unused (`co51`: 3.20).
+
+**The cure: eight parts instead of four** (`rx_decide.sv`, `KP`). No clock more, so ADR 0008's 8·w + 272 stands. At commit `9e4e463`, `make -C hw lint decide decide_t1 front`: 0 mismatches. Three mutants, each stopped by `decide_t1` and by `decide`: equality of all parts counted as less, the lowest part left out, one part's equality always true.
+
+**The supply grid sets a limit to where the raised SRAM stands.** `co55` stopped at the grid: between the channel's gains, raised over the row's first place, and the left column a strip of 4 µm was left, too narrow for a strap. The gains stand over the row's second place now (`rx_all_macros_edge2.tcl`); in a large core all 18 places are the same.
