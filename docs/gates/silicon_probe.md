@@ -5797,3 +5797,30 @@ Two registers fail and nothing else: `gq_eq[1]` and `gq_gt[1]` of `rx_decide`, �
 **The reset's net.** That −0.07 was a path from the wrapper's one reset register, 525 pins over the whole core, through two delay cells of the hold repair. `rx_all.sv` has one register for each of the three parts now. Written as three registers with `keep` on the signals they came out of the synthesis as one (`gd31`: 1, 1 and 525 pins); as three library cells they stay (`gd32`: 469, 55 and 13 pins, 280 clock gates, 22 021 flip-flops, 0 mismatches on 92 816 samples). In no finished layout yet.
 
 **The supply grid sets a limit to where the raised SRAM stands.** `co55` (`co54` with `mvf` for `mvc` and seed 3; a slightly smaller core, 4.03 mm) stopped at the grid: between the channel's gains, raised over the row's first place, and the left column the cuts of the cell rows left a strip of 4 µm, too narrow for a strap. The gains stand over the row's second place now (`rx_all_macros_edge2.tcl`), and the grid of `co56`, the same run with that, is connected. In a large core all 18 places the script names are the same. Below a core of about 3.9 mm the bottom row meets the left column: 60 % utilisation needs another arrangement.
+
+## 2027-01-01 — The whole at 60 % of its core closes: a die of 15.5 mm² (R0-19)
+
+**`co59`: +0.19 ns, a die of 15.52 mm² against `co57`'s 16.75, nothing left to mend in routing or antennas.** The netlist `gd32` (`src-sp9`, main's RTL as of #318), the blocks `mt9`, `mvf`, `msc`, seed 2, set-up `cp44`, `CORE_UTILIZATION=60`:
+
+| | `co57` (55 %) | **`co59` (60 %)** |
+|---|---|---|
+| Setup, typical corner, 160 MHz | +0.18 ns | **+0.19** |
+| Die | 16.75 mm² | **15.52** |
+| Cells and macros | 8.89 mm² | 8.77 |
+| Routing violations | 0 | 0 |
+| Antenna violations | 1 | **0** |
+| Hold: typical, fast, slow corner | +0.30, +0.18, +0.56 ns | +0.37, +0.22, +0.46 |
+| Hold, the least at the hardened blocks' pins | +0.24 ns | +0.19 (the decoder's input, fast) |
+| Setup, slow corner | −3.36 ns | −3.39 |
+| Power: 54 Mb/s | 136.3 mW | 136.0 |
+| 6 Mb/s | 94.8 mW | 93.9 |
+| noise | 54.6 mW | 53.7 |
+| clock only | 17.1 mW | 16.3 |
+| IR drop, 54 Mb/s | 0.11 % | 0.11 % |
+
+- The powers are from recorded switching, 48 000 to 86 000 output values checked in each mode, 0 wrong (`ctsx/wp63`).
+- The flow's electrical limits are not all met: 36 nets over their maximum capacitance and 56 over the flow's fan-out limit, none over the slew. `co57` has 24, 65 and 5. The worst nets carry 0.39 pF where the library allows 0.30; to be mended before a fab, with a stronger cell or a buffer.
+- After global routing the path report said −0.22 ns. As in `co57`, it did not say how it would end.
+- The slowest path is the search's greatest energy into the decision's (+0.19), then detector A's products (+0.23).
+
+**Another placement at 60 % does not route: `co58`** (netlist `gd30`, seed 1, otherwise the same blocks) was stopped with 6 violations, three of them shorts, after 52 iterations of the detailed router; from the 50th on the number did not change. All are at the upper right corner of detector A's SRAM (`u_front.u_det.u_mem`, its edge at 278, 2288 µm), on Metal4, where the search ring's next SRAM stands 40 µm above it. `co59` has the same gap there, so the corner is tight and the seed decides. If later placements stick there, the ring's two upper SRAMs can go up: some 100 µm are free above them in `co58`. Not tried.
