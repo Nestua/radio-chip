@@ -45,8 +45,10 @@ proc row {y top o names widths heights x0 x1 g} {
   }
 }
 # The bottom row is 4.28 mm wide. In a core too narrow for it (R0-19: the whole at 55 %, 4.06 mm) the
-# channel's gains, one macro, stand over the channel's first store at the row's left end, twice the gap
-# above it for the wires of the store's pins. The right edge is not free: the hardened blocks' column.
+# channel's gains, one macro, stand over the channel's second store, the row's second place, twice the gap
+# above it for the wires of the store's pins. Not over the first: the strip left between the gains and the
+# left column can come out too narrow for a supply strap (co55). The right edge is not free: the hardened
+# blocks' column.
 set ug {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m}
 set bn [list \
   {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} $ug \
@@ -57,7 +59,7 @@ set wb [expr {6 * $g}]
 foreach w $bw { set wb [expr {$wb + $w}] }
 if {$wb + 2 * $e > $x1 - $x0} {
   set bn [lreplace $bn 2 2]; set bw [lreplace $bw 2 2]; set wb [expr {$wb - $w22 - $g}]
-  pm $ug [expr {($x0 + $x1 - $wb) / 2.0}] [expr {$y0 + $e + $h + 2 * $g}] MX
+  pm $ug [expr {($x0 + $x1 - $wb) / 2.0 + $w22 + $g}] [expr {$y0 + $e + $h + 2 * $g}] MX
 }
 row [expr {$y0 + $e}] 0 MX $bn $bw [lrepeat [llength $bw] $h] $x0 $x1 $g
 row [expr {$y1 - $e}] 1 R0 [list \
