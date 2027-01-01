@@ -223,7 +223,12 @@ fn fixed_point_meets_the_g2_budget_on_frames() {
 /// 8 bits (`BEFORE`). Each front decodes from its own start with its own frequency word; a
 /// frame it does not acquire is a lost one. Few frames come out differently, and chance alone
 /// decides which, so the frames lost anew may outnumber the ones gained by three standard
-/// deviations of such a count: ten lost and none gained of the 4000 are refused, nine are not.
+/// deviations of such a count: ten lost and none gained of the 4000 are refused, nine are not,
+/// and where frames also flip the other way it takes more (25 lost and 8 gained pass).
+///
+/// A fault both widths share cancels in that comparison, so the front is also held to the float
+/// one: another start in one frame of a hundred at most, and at most nine frames missed that
+/// the float front acquires.
 ///
 /// The first half holds here too, but the float front is at its own limit and can be the one
 /// that is wrong: in one frame of TGn B at 5 dB it starts 67 samples early and the integer one
@@ -232,9 +237,9 @@ fn fixed_point_meets_the_g2_budget_on_frames() {
 #[test]
 fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
     const BEFORE: u32 = 8;
-    // Frames acquired, starts other than before, starts that are wrong, frames lost anew,
-    // frames gained.
-    let point = |number: u64, model: TgnModel, rate: Rate, snr: f64| -> [usize; 5] {
+    // Frames acquired, other than before, starts that are wrong, frames lost anew, frames
+    // gained; against the float front: both acquired, other starts, missed.
+    let point = |number: u64, model: TgnModel, rate: Rate, snr: f64| -> [usize; 8] {
         let (fs, carrier) = (20e6, 5.8e9);
         let cfg = RxConfig::new(fs);
         let fx = FixedRxConfig::default();
@@ -248,7 +253,7 @@ fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
         let taps = tgn_taps(model, false);
         let ratio = clock_ratio(fs, carrier).unwrap();
         let mut rng = Rng::new(0x0747_0000 + number);
-        let mut n = [0usize; 5];
+        let mut n = [0usize; 8];
         for _ in 0..500 {
             let psdu: Vec<u8> = (0..100).map(|_| (rng.next_u64() & 0xff) as u8).collect();
             let f: Vec<C> = build_ppdu(&psdu, rate, 0x5d, &tx)
@@ -272,7 +277,11 @@ fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
             };
             let (now, then) = (at(&fx), at(&before));
             n[0] += usize::from(now.is_some());
-            if let (Some((b, _)), Some(a)) = (now, acquire(&as_f64(&adc), 0, &cfg)) {
+            let float = acquire(&as_f64(&adc), 0, &cfg);
+            n[7] += usize::from(now.is_none() && float.is_some());
+            if let (Some((b, _)), Some(a)) = (now, float) {
+                n[5] += 1;
+                n[6] += usize::from(a.fft_start != b);
                 n[2] += usize::from(
                     a.fft_start.abs_diff(b) > START_WITHIN
                         && b.abs_diff(500 + T1 - 4) > START_WITHIN,
@@ -307,7 +316,7 @@ fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
         (TgnModel::E, Rate::R54, 27.0),
     ];
     let point = &point;
-    let parts: Vec<[usize; 5]> = std::thread::scope(|s| {
+    let parts: Vec<[usize; 8]> = std::thread::scope(|s| {
         let runs: Vec<_> = (0u64..8)
             .zip(points.iter().cycle())
             .map(|(k, &(model, rate, snr))| s.spawn(move || point(k, model, rate, snr)))
@@ -316,6 +325,7 @@ fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
     });
     let sum = |i: usize| parts.iter().map(|p| p[i]).sum::<usize>();
     let (frames, moved, wrong, anew, gained) = (sum(0), sum(1), sum(2), sum(3), sum(4));
+    let (both, other, missed) = (sum(5), sum(6), sum(7));
     println!(
         "{frames} of 4000 frames acquired, {moved} with another start than with {BEFORE}-bit taps, \
          {wrong} starts wrong, {anew} frames lost anew, {gained} gained"
@@ -325,6 +335,12 @@ fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
     assert!(
         anew <= gained || (anew - gained).pow(2) <= 9 * (anew + gained),
         "{anew} frames lost anew, {gained} gained"
+    );
+    println!("against the float front: {other} other starts of {both}, {missed} frames missed");
+    assert!(other * 100 <= both, "{other} of {both} starts differ");
+    assert!(
+        missed <= 9,
+        "{missed} frames the float front acquires are missed"
     );
 }
 

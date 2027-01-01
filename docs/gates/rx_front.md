@@ -8644,17 +8644,22 @@ ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its 
 
 **Where it is checked**
 - `fixed_point_meets_the_g2_budget_on_frames` and `rxfront g2joint`: every start within two samples, on the scenes of the G2 budget. `g2joint 3000` at 6 bits: 21 of 11 995 starts differ, all by one sample; passes.
-- `the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits` (new, `crates/radio-phy/tests/g2_rx_front.rs`): 4 000 whole frames at four points of TGn B, D and E near the decoder's limit, the front as it is against the same front with taps of 8 bits. A frame not acquired is a lost one.
+- `the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits` (new, `crates/radio-phy/tests/g2_rx_front.rs`): 4 000 whole frames at four points of TGn B, D and E near the decoder's limit, the front as it is against the same front with taps of 8 bits. A frame not acquired is a lost one. Against the float front besides: another start in one frame of a hundred at most, nine frames missed at most.
 
-| The front | frames acquired | other start than 8 bits | lost anew | gained | |
-|---|---|---|---|---|---|
-| 6 bits | 3 907 | 6 | 0 | 0 | passes |
-| 3 bits | 3 904 | 50 | 1 | 0 | passes |
-| 2 bits | 3 875 | 382 | 6 | 2 | refused: five starts wrong |
-| 6 bits, every start two samples late | 3 907 | 3 907 | 22 | 15 | refused: four starts wrong |
-| 6 bits, one frame in twenty not acquired | 3 701 | 211 | 190 | 0 | refused: frames lost |
+`cargo test -p radio-phy --test g2_rx_front -- --nocapture the_fixed_front_loses`:
 
-**What the test can see.** It allows three standard deviations of the frames that come out differently: ten lost and none gained are refused, nine are not, so it sees a loss of some 0.25 % of the frames near the limit and no smaller one. It does not refuse 3 bits; the long run does that (`rxper taps 3000`, the entry above). The test's first form compared single frames with the float receiver's start and refused or passed by one frame, with other noise also the 6 bits; an independent review found that.
+| The front | acquired | other than with 8 bits | lost anew / gained | other start than float | missed | |
+|---|---|---|---|---|---|---|
+| 6 bits | 3 907 | 6 | 0 / 0 | 6 | 0 | passes |
+| 3 bits | 3 904 | 50 | 1 / 0 | 49 | 3 | refused: starts |
+| both widths two samples early | 3 907 | 6 | 0 / 0 | 3 893 | 0 | refused: starts |
+| both widths miss one frame in twenty | 3 701 | 5 | 0 / 0 | 5 | 205 | refused: missed |
+
+Before the two bounds against the float front were added: 2 bits lost 6 and gained 2, five starts wrong, refused; 6 bits two samples late (8 bits as they are) lost 22 and gained 15, four starts wrong, refused; 6 bits missing one frame in twenty lost 190, refused.
+
+**What the test can see.** The frames lost anew may outnumber the gained ones by three standard deviations of their sum: ten lost and none gained are refused, nine are not. Where frames also flip the other way it takes more: 25 lost and 8 gained pass (the start one sample late, run by the reviewer). So a loss of about 0.5 % of the frames near the limit is caught reliably only when few flip. A fault both widths share cancels there; the two bounds against the float front are for that.
+
+An independent review found the test's first form decided by one frame, and its second blind to what both widths share. `rxper taps 3000` is the larger measurement and only prints: 6 bits lost none of 36 000.
 
 **An exception to the two samples, where the float receiver is the one in error.** TGn B at 5 dB, one frame: the float front starts 67 samples early, the integer one does not; the same with taps of 6, 8 and 10 bits. So on these harder frames a start further than two samples from the float one has to lie within two samples of the true beginning. On the scenes of the budget there is no such exception.
 
@@ -8662,7 +8667,7 @@ ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its 
 
 **RTL:** the widths follow `TAP_BITS`; the product by the taps' energy in `rx_decide` takes its width from the constant now, 15 bits instead of 20; `decide` and lint pass.
 
-**ADR 0011:** the correlators' products are 14 × 6 and 13 × 6 bits now, under the width from which a module is a duty. They stay `smul_alone`, because the blocks are written for any `TAP_BITS` and from 8 bits on the rule asks for it. No path was measured without them.
+**ADR 0011:** the correlators' products are 14 × 6 and 13 × 6 bits now, under the width from which a module is a duty. They stay `smul_alone`, because the blocks are written for any `TAP_BITS` and from 8 bits on the rule asks for it. No path was measured without them, and that is not a reason the ADR names (its amendment of 2026-12-05 asks for a failed path): it goes to the founder with the merge.
 
-The area runs of the entry above are of `245eb30`, which was squashed into the branch of this change.
+The area runs of the entry above are of `245eb30`, in main as `5848b25` (#311). The front's RTL has changed since (#314, #317), so the 0.24 mm² is a difference measured there.
 
