@@ -190,7 +190,7 @@ module rx_decide
     // word >= keep in eight parts of the bits: a macro's word comes late in its clock, and
     // what the parts say together opens t1x's clock gate, whose clock comes early. So the
     // parts are compared before the register and put together behind it. Four parts left the
-    // word's side the receiver's slowest path and 2.6 ns behind the register unused
+    // word's side the receiver's slowest path and 2.6 ns or more behind the register unused
     // (silicon_probe.md, 2027-01-01, co51 and co54).
     localparam int KP = 8;
     localparam int KP_W = (E_W + KP - 1) / KP;

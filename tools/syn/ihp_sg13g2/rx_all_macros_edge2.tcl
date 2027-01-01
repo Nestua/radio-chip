@@ -48,7 +48,7 @@ proc row {y top o names widths heights x0 x1 g} {
 # channel's gains, one macro, stand over the channel's second store, the row's second place, twice the gap
 # above it for the wires of the store's pins. Not over the first: the strip left between the gains and the
 # left column can come out too narrow for a supply strap (co55). The right edge is not free: the hardened
-# blocks' column.
+# blocks' column. Not checked here: below a core of about 3.9 mm the row meets the left column.
 set ug {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m}
 set bn [list \
   {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} $ug \
