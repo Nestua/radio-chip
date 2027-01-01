@@ -187,10 +187,12 @@ module rx_decide
     // ---- the grid
     logic [GW-1:0]    gi;                         // reads issued after the strobe's own
     logic             g_run, gd_v, g_done;
-    // word >= keep in four parts of the bits: a macro's word comes late in its clock, and
+    // word >= keep in eight parts of the bits: a macro's word comes late in its clock, and
     // what the parts say together opens t1x's clock gate, whose clock comes early. So the
-    // parts are compared before the register and put together behind it.
-    localparam int KP = 4;
+    // parts are compared before the register and put together behind it. Four parts left the
+    // word's side the receiver's slowest path and 2.6 ns behind the register unused
+    // (silicon_probe.md, 2027-01-01, co51 and co54).
+    localparam int KP = 8;
     localparam int KP_W = (E_W + KP - 1) / KP;
     logic [KP*KP_W-1:0] gd_e, gd_t;
     logic [KP-1:0]    gq_gt, gq_eq;
