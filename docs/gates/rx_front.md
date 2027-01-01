@@ -8681,4 +8681,10 @@ The area runs of the entry above are of `245eb30`, in main as `5848b25` (#311). 
 
 **The decision.** A latch's request now falls on the decision's own at the default back-off (w = 12) in an even stream: the decision then takes 369 clocks instead of 368, of 460. The model's schedule has the 5 clocks as `latch_latency`; `g2_rx_decision` passes.
 
-**Gates:** `latch`, `search`, `front`, `handoff` 0 mismatches. **`decide` is not green:** with the committed vectors 6 cycles differ by one (the result's values agree), as the vectors hold the old schedule. With the vectors' first part made anew, 17 segments at w = 12, 0 mismatches. The generator stops there: with the idle clocks the testbench puts between samples a coarse request at w = 12 cannot meet a latch's any more (they would have to be 128 clocks apart, and 15 samples take 125 to 127, 16 at least 133). To take the change, `tb_idle` and the testbenches' `feed` need another pattern and all of `decide.txt` is made anew.
+**Gates:** `latch`, `search`, `front`, `handoff`, `decide` 0 mismatches. The first `decide` run, on vectors of the old schedule, differed in 6 cycles by one, the results' values agreeing; with the schedule in the model the vectors were made anew.
+
+**The rhythm of `tb_decide` changed.** With idle clocks all along the segment a coarse request at w = 12 could not meet a latch's any more: they have to be 128 clocks apart, and 15 samples take 125 to 127, 16 at least 133. So every other 128 samples come evenly now (`decide_idle` in `rvec`, the same in the bench), and the gate asks for the meeting as before.
+
+**Mutants, both refused by `latch` and by `decide`:** the older word read one sample off; the request a clock early.
+
+**The netlist** of the whole with it (`gd33`, source `798c05a`): `rx_top` 0 mismatches on 92 816 samples, 10.908 mm² by synthesis against `gd32`'s 10.970, which is main.
