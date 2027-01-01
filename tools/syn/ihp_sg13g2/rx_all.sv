@@ -61,16 +61,22 @@ module rx_all
     logic [10:0]              sig_symbols;
     logic [15:0]              age;
 
-    logic rst_q;
-    always_ff @(posedge clk) rst_q <= rst_n;
+    // One register of the reset for each part: a single one drove 525 pins over the whole core, and the
+    // nets behind it were co57's slowest after global routing (silicon_probe.md, 2027-01-01). As the
+    // library's cells: the synthesis merges three registers of the same input into one, `keep` on the
+    // signals or not (gd31). All three fall and rise in the same cycle.
+    wire rst_f, rst_h, rst_d;
+    (* keep *) sg13g2_dfrbpq_1 u_rst_f (.CLK(clk), .RESET_B(1'b1), .D(rst_n), .Q(rst_f));
+    (* keep *) sg13g2_dfrbpq_1 u_rst_h (.CLK(clk), .RESET_B(1'b1), .D(rst_n), .Q(rst_h));
+    (* keep *) sg13g2_dfrbpq_1 u_rst_d (.CLK(clk), .RESET_B(1'b1), .D(rst_n), .Q(rst_d));
 
     rx_front u_front (
-        .clk, .rst_n(rst_q), .in_valid, .in_re, .in_im, .search_en, .theta, .search_b_en, .theta_b,
+        .clk, .rst_n(rst_f), .in_valid, .in_re, .in_im, .search_en, .theta, .search_b_en, .theta_b,
         .acq_valid, .acq_fft, .acq_t1, .acq_cfo, .acq_coarse, .acq_fine
     );
 
     rx_handoff u_ho (
-        .clk, .rst_n(rst_q), .in_valid, .in_re, .in_im, .acq_valid, .acq_fft, .acq_cfo,
+        .clk, .rst_n(rst_h), .in_valid, .in_re, .in_im, .acq_valid, .acq_fft, .acq_cfo,
         .sig_valid, .sig_tag, .sig_fail, .sig_symbols, .sig_patient,
         .out_ready(s_ready), .out_valid(s_valid), .out_end(s_end), .out_kind(s_kind),
         .out_first(s_first), .out_re(s_re), .out_im(s_im), .out_cfo(s_cfo), .out_tag(s_tag),
@@ -78,7 +84,7 @@ module rx_all
     );
 
     rx_data u_data (
-        .clk, .rst_n(rst_q), .ratio,
+        .clk, .rst_n(rst_d), .ratio,
         .in_valid(s_valid), .in_ready(s_ready), .in_end(s_end), .in_kind(s_kind),
         .in_first(s_first), .in_re(s_re), .in_im(s_im), .in_cfo(s_cfo), .in_tag(s_tag),
         .age,

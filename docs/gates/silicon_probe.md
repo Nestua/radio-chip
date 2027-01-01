@@ -5769,6 +5769,31 @@ The powers are from recorded switching, 48 000 to 86 000 output values checked i
 
 Two registers fail and nothing else: `gq_eq[1]` and `gq_gt[1]` of `rx_decide`, −0.26 and −0.21 ns, from the search ring's SRAM. The next group of paths has +0.24. It is the worst path of `co51` too. The SRAM's word takes 3.1 ns of the clock, the choice between the ring's macros and a quarter of the comparison the rest; no delay cell of the hold repair stands in it here, unlike in `co51`. Weak gates on long wires do: the exclusive-or behind the SRAM drives 0.17 pF and takes 1.0 ns, the four-input gate after it 1.3. Behind the register, where the quarters are put together for the clock gate of `t1x`, 2.65 ns are unused (`co51`: 3.20).
 
-**Eight parts instead of four, to shorten it** (`rx_decide.sv`, `KP`). No clock more, so ADR 0008's 8·w + 272 stands. At commit `9e4e463`, `make -C hw lint decide decide_t1 front`: 0 mismatches. Three mutants, each stopped by `decide_t1` and by `decide`: equality of all parts counted as less, the lowest part left out, the equality of part 5 (of 0 to 7) always true. An independent check: the comparison against `>=` over every pair at widths 1 to 12 and over every pattern of the parts at 44 bits, the old and the new `rx_decide` side by side for some 9.8 million clocks at each of six W, 0 differences. `scripts/check.sh` green at `ba9ed69`. The netlist (`gd30`, 278 gates, 22 012 flip-flops against 22 004): 0 mismatches on 92 816 samples, refused with its gates held open. **Not measured yet:** a layout with it (`co57`, `co54`'s set-up, runs).
+**Eight parts instead of four, to shorten it** (`rx_decide.sv`, `KP`). No clock more, so ADR 0008's 8·w + 272 stands. At commit `9e4e463`, `make -C hw lint decide decide_t1 front`: 0 mismatches. Three mutants, each stopped by `decide_t1` and by `decide`: equality of all parts counted as less, the lowest part left out, the equality of part 5 (of 0 to 7) always true. An independent check: the comparison against `>=` over every pair at widths 1 to 12 and over every pattern of the parts at 44 bits, the old and the new `rx_decide` side by side for some 9.8 million clocks at each of six W, 0 differences. `scripts/check.sh` green at `ba9ed69`. The netlist (`gd30`, 278 gates, 22 012 flip-flops against 22 004): 0 mismatches on 92 816 samples, refused with its gates held open. The layout with it is `co57`, below.
+
+**With it the whole closes at 55 %: `co57`.** The netlist `gd30` (`src-sp7`, commit `9e4e463`), the blocks and the seed of `co54`, set-up `cp40`:
+
+| | `co51` | `co54` | **`co57`** |
+|---|---|---|---|
+| Setup, typical corner, 160 MHz | +0.01 ns | −0.26 | **+0.18** |
+| Die | 23.74 mm² | 16.79 | **16.75** |
+| Cells and macros | 9.21 mm² | 8.91 | **8.89** |
+| Routing violations | 0 | 0 | 0 |
+| Antenna violations | 0 | 0 | **1** |
+| Hold: typical, fast, slow corner | +0.34, +0.18, +0.57 ns | +0.19, +0.04, +0.46 | +0.30, +0.18, +0.56 |
+| Hold, the least at the hardened blocks' pins | +0.14 ns | +0.26 | +0.24 |
+| Setup, slow corner | −4.00 ns | −4.70 | −3.36 |
+| Power: 54 Mb/s | 137.0 mW | 135.9 | 136.3 |
+| 6 Mb/s | 95.5 mW | 94.5 | 94.8 |
+| noise | 55.7 mW | 54.1 | 54.6 |
+| clock only | 18.0 mW | 16.7 | 17.1 |
+| IR drop, 54 Mb/s | 0.08 % | 0.12 % | 0.11 % |
+
+- The powers are from recorded switching, 48 000 to 86 000 output values checked in each mode, 0 wrong, in both.
+- The comparison is no longer among the worst paths: the slowest is the FFT's multiplier (+0.18), then detector B's sums (+0.33).
+- **One antenna violation is left**, so `co57` is not clean for a fab as it is: Metal2 at the D pin of `u_front.u_latch.l_im[1]`, 256 of the gate's area against 200 allowed. Ten rounds of the router's own repair put a diode in each time and the router brought it back. One net, to be mended by hand; not tried.
+- After global routing the flow's own figure was −0.35 ns and the path report's −0.07. Neither said how it would end.
+
+**The reset's net.** That −0.07 was a path from the wrapper's one reset register, 525 pins over the whole core, through two delay cells of the hold repair. `rx_all.sv` has one register for each of the three parts now. Written as three registers with `keep` on the signals they came out of the synthesis as one (`gd31`: 1, 1 and 525 pins); as three library cells they stay (`gd32`: 469, 55 and 13 pins, 280 clock gates, 22 021 flip-flops, 0 mismatches on 92 816 samples). In no finished layout yet.
 
 **The supply grid sets a limit to where the raised SRAM stands.** `co55` (`co54` with `mvf` for `mvc` and seed 3; a slightly smaller core, 4.03 mm) stopped at the grid: between the channel's gains, raised over the row's first place, and the left column the cuts of the cell rows left a strip of 4 µm, too narrow for a strap. The gains stand over the row's second place now (`rx_all_macros_edge2.tcl`), and the grid of `co56`, the same run with that, is connected. In a large core all 18 places the script names are the same. Below a core of about 3.9 mm the bottom row meets the left column: 60 % utilisation needs another arrangement.
