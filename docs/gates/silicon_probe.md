@@ -5742,9 +5742,9 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 | Die | 27.87 mm² | **23.74** |
 | Routing and antenna violations | 0 | 0 |
 | Hold at three corners, the hardened blocks' pins too | met | met, the least +0.14 ns (fast, into the tracker) |
-| Setup, slow corner | −3.40 | −4.00 |
+| Setup, slow corner | −3.32 | −4.00 |
 | Power: 54 Mb/s, 6 Mb/s, noise, clock only | 137.3, 96.8, 55.5, 19.4 mW | 137.0, 95.5, 55.7, 18.0 |
-| IR drop, VDD, 54 Mb/s | 0.24 % | 0.08 % |
+| IR drop, 54 Mb/s | 0.24 % | 0.08 % |
 
 The powers are from recorded switching, 48 000 to 86 000 output values checked in each mode, 0 wrong. They do not fall with the area: the same cells work, and only the empty place between them went.
 
