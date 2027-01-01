@@ -7,7 +7,7 @@
 // the model takes the angle of Σ x(k)·conj(x(k+16)) over the COARSE_LEN products whose later
 // sample is n − 119 … n − 24. det_a's C(m) covers the later samples m − 47 … m, so that sum is
 // exactly C(n − 24) + C(n − 72): a delay line of C (one ram_1w1r, a word a component: the
-// four words of a sample's sum are read in turn before the sample comes) and one adder. Both
+// four words of an event's sum are read in turn once it is there) and one adder. Both
 // C are full windows for n ≥ 135 (n − 72 ≥ 63); the model skips earlier events (checked_sub),
 // and so does the gate here. CORDIC → angle (2π/2^A) → step per sample: angle·2^(P−A−S),
 // S = log2 STF_PERIOD (the model's per_sample, whose rounding is exact since P − A ≥ S).
@@ -23,12 +23,12 @@
 // a_valid with a_angle, in the order of its requests.
 //
 // Contract: a latch result must be back before its sample is emitted. From the sample's x edge
-// the result is usable CORDIC_ITERS + 10 = 26 clocks later (x to det_a's input: 1; det_a's
-// event, in whose cycle the request is made: 6, its squares take two clocks; the arbiter's
+// the result is usable CORDIC_ITERS + 15 = 31 clocks later (x to det_a's input: 1; det_a's
+// event: 6, its squares take two clocks; the sum's four words read and added: 5; the arbiter's
 // register: 1; the CORDIC: 17; the FIFO write: 1), and the sample is emitted D_SAMPLES
-// samples after it: the D_SAMPLES sample periods in between must add up to 26 clocks, so with
-// R clocks per sample at least, D_SAMPLES·R ≥ 26: 4 at R = 7
-// (the fewest det_a takes), 3 at R = 9; the decision's schedule runs D_SAMPLES = 4 at R = 8.
+// samples after it: the D_SAMPLES sample periods in between must add up to 31 clocks, so with
+// R clocks per sample at least, D_SAMPLES·R ≥ 31: 5 at R = 7
+// (the fewest det_a takes), 3 at R = 11; the decision's schedule runs D_SAMPLES = 4 at R = 8.
 // CHECK_TIMING = 1 stops simulation when the contract is broken; hardware has no
 // such guard: a late result is applied one sample late, and one that arrives after its
 // sample was emitted blocks later latches until the 8-bit tag comes round. Pick D_SAMPLES
@@ -100,11 +100,12 @@ module rx_latch
     end
 
     // ---- C delay line in one memory of C_W-bit words, {sample's number, part}: C(n) is written
-    // in two clocks from c_valid on (det_a holds it); the four words of the next sample's latch
-    // sum, C(n + 1 − 24) and C(n + 1 − 72), are read in four from d_valid on, all of samples
-    // n − 23 or older, so nothing is read that is just written.
+    // in two clocks from c_valid on (det_a holds it); the four words of an event's latch sum,
+    // C(n − 24) and C(n − 72), are read in four from the event at n on, and at no other time:
+    // a read costs the memory as much as a write.
     logic [AW-1:0]       wa;                       // the number of the next C
     logic                wv;                       // the second write clock
+    logic                issue;                    // an event the latch takes
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             wa <= '0;
@@ -121,38 +122,36 @@ module rx_latch
     logic signed [C_W-1:0] rd;
     always_ff @(posedge clk) begin
         if (!rst_n) rs <= '0;
-        else        rs <= {rs[2:1], d_valid};
+        else        rs <= {rs[2:1], issue};
     end
-    assign re   = d_valid || (rs != '0);
-    assign back = (rs[1] || rs[3]) ? AW'(DEPTH - 1) : AW'(LATCH_LAG);
-    assign ra   = {wa - back, rs[2] || rs[3]};     // C(−24) re, C(−72) re, then im
+    assign re   = issue || (rs != '0);
+    assign back = (rs[1] || rs[3]) ? AW'(DEPTH) : AW'(LATCH_LAG + 1);
+    assign ra   = {wa - back, rs[2] || rs[3]};     // C(−24) re, C(−72) re, then im; wa is n + 1
     ram_1w1r #(.W(C_W), .DEPTH(2 << AW)) u_cline (
         .clk,
         .we(c_valid || wv), .waddr({wa, wv}), .wdata(wv ? c_im : c_re),
         .re, .raddr(ra), .rdata(rd)
     );
 
-    // ---- the latch sum: of use from the 6th clock after the last sample's d_valid to the next
-    // one's. Both words stand in registers before the adder: a macro's word comes too late in
+    // ---- the latch sum: the real part in its register and the imaginary one at the adder in
+    // the 5th clock after the event, the request's. Both words stand in registers before the adder: a macro's word comes too late in
     // its clock for logic behind it.
     logic                  rh, ro_re, ro_im;       // rd is a C(−24); a C(−72), re and im
     logic                  rl_re, rl_im;           // both words of re, of im are registered
     logic signed [C_W-1:0] held, old;
-    logic signed [L_W-1:0] l_re, l_im, l_n;
+    logic signed [L_W-1:0] l_re, l_n;
     assign l_n = L_W'(held) + L_W'(old);
     always_ff @(posedge clk) begin
         if (!rst_n) {rh, ro_re, ro_im, rl_re, rl_im} <= '0;
-        else        {rh, ro_re, ro_im, rl_re, rl_im} <= {d_valid || rs[2], rs[1], rs[3], ro_re, ro_im};
+        else        {rh, ro_re, ro_im, rl_re, rl_im} <= {issue || rs[2], rs[1], rs[3], ro_re, ro_im};
         if (rh)             held <= rd;
         if (ro_re || ro_im) old  <= rd;
         if (rl_re)          l_re <= l_n;
-        if (rl_im)          l_im <= l_n;
     end
 
     // ---- counter of det_a's outputs (saturating at GATE − 1) and tag
     logic [$clog2(GATE)-1:0] nd;
     logic [TW-1:0]           td;
-    logic                    issue;
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             nd <= '0;
@@ -165,9 +164,9 @@ module rx_latch
     assign issue = d_valid && event_i && int'(nd) >= GATE - 1;
 
     // ---- the request to the CORDIC (the angle of the latch sum)
-    assign rq_valid = issue;
+    assign rq_valid = rl_im;
     assign rq_re    = CORDIC_IN_BITS'(l_re);
-    assign rq_im    = CORDIC_IN_BITS'(l_im);
+    assign rq_im    = CORDIC_IN_BITS'(l_n);
 
     // ---- per_sample: angle (A bits) → step (P bits). The model rounds (angle·2^UP + 2^(S−1))
     // >> S; with UP ≥ S (checked above) the low S bits are zero and it is the exact shift.
@@ -250,8 +249,8 @@ module rx_latch
                 $error("rx_latch: a latch result was skipped");
             if (emit && $signed(td - te) <= 0)
                 $error("rx_latch: the event flag of sample tag %0d is not back before its emission", te);
-            if ((d_valid || wv) && (rs[1] || rs[2]) || d_valid && (rs[3] || ro_im || rl_im))
-                $error("rx_latch: samples too close for the delay line's reads");
+            if (wv && (rs[1] || rs[2]) || issue && (rs != '0 || ro_im || rl_im))
+                $error("rx_latch: samples or events too close for the delay line's reads");
             if (issue && wp - rp == (FAW+1)'(FD))
                 $error("rx_latch: result FIFO overflow");
         end
