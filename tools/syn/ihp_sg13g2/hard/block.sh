@@ -10,7 +10,7 @@
 #                                            asic-<tag>_<module>/views for rx_all.sh's HARD
 #
 # The block is closed as the blocks alone were (constraint: inputs and outputs at 0.2 of the
-# period, as rx_all's own; 40 % utilisation), with two changes for the whole above it: the
+# period, as rx_all's own), with two changes for the whole above it: the
 # signals route up to Metal4 only and the supply is a Metal4/Metal5 ring and stripes with its
 # pins there (block_pdn.tcl), so the whole's grid and wires pass over it on the top metals.
 #
@@ -24,6 +24,9 @@
 # input stage (4 ns) in the whole; mh7, whose tracker had 0.5, failed there.
 # CTS_BUF (default sg13g2_buf_8, as mt6, mv5 and msa): the clock tree's buffer; CTS_BUF="" leaves the
 # choice to the flow, which takes sg13g2_buf_16 (as the blocks before them).
+# UTIL (default 55): the core's utilisation in percent, the cells after synthesis over the core; the
+# placement's density is set 0.13 above it. The blocks of the whole up to co50 had 40 (density 0.60), and
+# more than half of their place was empty (silicon_probe.md, 2027-01-01).
 set -euo pipefail
 R=${PROBE_ROOT:-/data/radio-chip}; D=$(cd "$(dirname "$0")" && pwd)
 die() { echo "block: $*" >&2; exit 1; }
@@ -54,6 +57,8 @@ case ${1:-} in
 start)
     [ $# -eq 4 ] || die "start <tag> <src> <module>"
     tag=$2; src=$(realpath "$3"); m=$4; name=${tag}_$m
+    util=${UTIL:-55}
+    [[ $util =~ ^[0-9]+$ ]] && [ "$util" -ge 20 ] && [ "$util" -le 80 ] || die "UTIL: a whole number, 20 to 80"
     srcs=$(files "$m")   # here, not in the heredoc, where a failure would not stop the script
     tp=$R/asic-tpl_$name; rm -rf "$tp"; mkdir -p "$tp/$m"
     cp "$D/block_pdn.tcl" "$tp/$m/pdn.tcl"
@@ -64,8 +69,8 @@ export PLATFORM = ihp-sg13g2
 export SYNTH_HDL_FRONTEND = slang
 export VERILOG_FILES = $srcs
 export SDC_FILE = /work/$m/constraint.sdc
-export CORE_UTILIZATION = 40
-export PLACE_DENSITY ?= 0.60
+export CORE_UTILIZATION = $util
+export PLACE_DENSITY ?= 0.$((util + 13))
 export TNS_END_PERCENT = 100
 export SYNTH_MEMORY_MAX_BITS = 16384
 export HOLD_SLACK_MARGIN = 0.3

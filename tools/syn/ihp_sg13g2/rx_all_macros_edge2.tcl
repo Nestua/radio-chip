@@ -5,7 +5,7 @@
 # 0.03 ns of it in all four (silicon_probe.md, 2026-12-08).
 #   top:    rx_decide's two histories, rx_handoff's history, rx_symbol's two slots, pins
 #           down (R0)
-#   bottom: rx_chan's three and the deinterleaver's four, pins up (MX)
+#   bottom: rx_chan's three and the deinterleaver's four, pins up (MX) ; one of them above the row in a narrow core
 #   left:   detector A's one and rx_latch's one, between the four of rx_search's ring, pins
 #           right (R90)
 set block [ord::get_db_block]
@@ -44,12 +44,22 @@ proc row {y top o names widths heights x0 x1 g} {
     pm $n $x [expr {$top ? $y - $hi : $y}] $o; set x [expr {$x + $wi + $g}]
   }
 }
-row [expr {$y0 + $e}] 0 MX [list \
-  {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} \
-  {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m} \
+# The bottom row is 4.28 mm wide. In a core too narrow for it (R0-19: the whole at 55 %, 4.06 mm) the
+# channel's gains, one macro, stand over the channel's first store at the row's left end, twice the gap
+# above it for the wires of the store's pins. The right edge is not free: the hardened blocks' column.
+set ug {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m}
+set bn [list \
+  {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} $ug \
   {u_data.u_n.u_deint.u_bank0.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank0.g_macros.g22\[0\].u_m} \
-  {u_data.u_n.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank1.g_macros.g22\[0\].u_m}] \
-  [list $w22 $w22 $w22 $w32 $w22 $w32 $w22] [list $h $h $h $h $h $h $h] $x0 $x1 $g
+  {u_data.u_n.u_deint.u_bank1.g_macros.g32\[0\].u_m} {u_data.u_n.u_deint.u_bank1.g_macros.g22\[0\].u_m}]
+set bw [list $w22 $w22 $w22 $w32 $w22 $w32 $w22]
+set wb [expr {6 * $g}]
+foreach w $bw { set wb [expr {$wb + $w}] }
+if {$wb + 2 * $e > $x1 - $x0} {
+  set bn [lreplace $bn 2 2]; set bw [lreplace $bw 2 2]; set wb [expr {$wb - $w22 - $g}]
+  pm $ug [expr {($x0 + $x1 - $wb) / 2.0}] [expr {$y0 + $e + $h + 2 * $g}] MX
+}
+row [expr {$y0 + $e}] 0 MX $bn $bw [lrepeat [llength $bw] $h] $x0 $x1 $g
 row [expr {$y1 - $e}] 1 R0 [list \
   {u_front.u_decide.u_hist.g_two.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.g_two.u_b.g_macro512.u_m} \
   {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} \
