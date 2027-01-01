@@ -61,11 +61,14 @@ module rx_all
     logic [10:0]              sig_symbols;
     logic [15:0]              age;
 
-    // One register of the reset for each part, kept apart from the synthesis's merging: a single one
-    // drove 525 pins over the whole core, and the nets behind it were co57's slowest after global
-    // routing (silicon_probe.md, 2027-01-01). All three fall and rise in the same cycle.
-    (* keep *) logic rst_f, rst_h, rst_d;
-    always_ff @(posedge clk) {rst_f, rst_h, rst_d} <= {3{rst_n}};
+    // One register of the reset for each part: a single one drove 525 pins over the whole core, and the
+    // nets behind it were co57's slowest after global routing (silicon_probe.md, 2027-01-01). As the
+    // library's cells: the synthesis merges three registers of the same input into one, `keep` on the
+    // signals or not (gd31). All three fall and rise in the same cycle.
+    wire rst_f, rst_h, rst_d;
+    (* keep *) sg13g2_dfrbpq_1 u_rst_f (.CLK(clk), .RESET_B(1'b1), .D(rst_n), .Q(rst_f));
+    (* keep *) sg13g2_dfrbpq_1 u_rst_h (.CLK(clk), .RESET_B(1'b1), .D(rst_n), .Q(rst_h));
+    (* keep *) sg13g2_dfrbpq_1 u_rst_d (.CLK(clk), .RESET_B(1'b1), .D(rst_n), .Q(rst_d));
 
     rx_front u_front (
         .clk, .rst_n(rst_f), .in_valid, .in_re, .in_im, .search_en, .theta, .search_b_en, .theta_b,
