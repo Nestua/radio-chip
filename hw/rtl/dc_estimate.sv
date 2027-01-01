@@ -8,20 +8,29 @@
 // saturated to the ADC's 12 bits; zero when 256·|d|² < A² (the CFO turns the field too
 // little in 64 samples to tell the offset from the signal).
 //
-// In: start for a cycle with the two sums (18 bits a component), which stay until done; the
-// CFO word, valid from the cycle before start at the latest and until done; pre, high in the
-// cycle before start (and in others at will, the CFO word valid in them). Out: done for a
-// cycle, 17 cycles after start's, with the offset, which then stays. In cycles after start:
-//   + 1, + 2   A·Σ₂ and the four products of e·Σ₁, then S, their sum (31 bits kept)
-//   + 3, + 4   the four products of S·d*, then the numerator (41 bits; 45 are kept)
-//              (each product as two halves, put together in the sum behind it)
-//   + 5        the two magnitudes in two restoring dividers side by side: the upper bits
+// In: first for a cycle with Σ₁ (18 bits a component), which stays for the 5 cycles behind it,
+// and with the CFO word; start for a cycle with Σ₂, PREP = 9 cycles after first's or later. Out:
+// done for a cycle, 17 cycles after start's, with the offset, which then stays. The hand-off has
+// Σ₁ 64 cycles before Σ₂, so what needs Σ₁ alone is done in between and costs no time.
+//
+// The arithmetic is three complex products X·K, made one after the other by the same four
+// multipliers (each product of a component of X, 31 bits in two halves, by one of K's), a job of
+// four cycles j, j + 1 …:
+//   j          X's real part to op, its imaginary part to op_b, K to k
+//   j + 1      op's products by k registered; op_b to op, k turned by a quarter (K·i)
+//   j + 2      the first products taken as acc, the second ones registered
+//   j + 3      the second added: acc = X·K from j + 4 on
+//   first + 1  d*·d: its real part is |d|², kept as d2
+//   first + 5  Σ₁·e
+//   start      S·d*, with S = A·Σ₂ − Σ₁·e made in this cycle from acc
+// In cycles after start:
+//   + 4        the two magnitudes in two restoring dividers side by side: the upper bits
 //              against the divisor (a quotient of 2^11 or more: a rail of the ADC's range
 //              whatever the rest, and what keeps the remainder below the divisor), the
 //              remainder register of the divisor's 28 bits
-//   + 16       11 quotient bits each, a bit a cycle
-//   + 17       the offset: half to even from the remainder, the sign, the range
-// A start before done abandons the estimate in flight.
+//   + 15       11 quotient bits each, a bit a cycle
+//   + 16       the offset, registered: half to even from the remainder, the sign, the range
+// A first before done abandons the estimate in flight; the next start is behind the next first.
 
 `default_nettype none
 
@@ -36,7 +45,7 @@ module dc_estimate
 ) (
     input  wire logic                  clk,
     input  wire logic                  rst_n,         // synchronous, active low
-    input  wire logic                  pre,
+    input  wire logic                  first,
     input  wire logic                  start,
     input  wire logic signed [P-1:0]   cfo,
     input  wire logic signed [S_W-1:0] s1_re,
@@ -49,13 +58,16 @@ module dc_estimate
 );
     localparam int STEPS = X_W - 1;                   // the dividers' quotient bits: 11
     localparam int AMP   = (1 << (Q - 1)) - 1;        // A: 1023
-    localparam int PA_W  = S_W + Q + 1;               // 30
-    localparam int SS_W  = PA_W + 1;                  // 31
+    localparam int SS_W  = S_W + Q + 2;               // 31
     localparam int N_W   = SS_W + Q + 3;              // 45
     localparam int DEN_W = 2 * Q + 6;                 // 28
 
-    // The estimate's clock: 1 in the cycle after start, 0 when idle.
+    localparam int PREP  = 9;                         // cycles from first to start at least
+
+    // The estimate's clock: 1 in the cycle after start, 0 when idle; before it the preparation's,
+    // 1 in the cycle after first.
     logic [4:0] cnt;
+    logic [3:0] pc;
     logic       load, step, finish;
     assign load   = cnt == 5'd4;
     assign step   = cnt >= 5'd5 && cnt < 5'(5 + STEPS);
@@ -63,145 +75,105 @@ module dc_estimate
     always_ff @(posedge clk) begin
         if (!rst_n) begin
             cnt  <= '0;
+            pc   <= '0;
             done <= 1'b0;
         end else begin
-            done <= finish && !start;
-            if (start)        cnt <= 5'd1;
-            else if (finish)  cnt <= '0;
+            done <= finish && !start && !first;
+            if (first)          cnt <= '0;
+            else if (start)     cnt <= 5'd1;
+            else if (finish)    cnt <= '0;
             else if (cnt != '0) cnt <= cnt + 1'b1;
+            if (first)                    pc <= 4'd1;
+            else if (pc == 4'(PREP - 1))  pc <= '0;
+            else if (pc != '0)            pc <= pc + 1'b1;
         end
     end
 
-    // e, d = A − e, 64·|d|² and the skipped division's test: from the CFO word alone.
+    // e from the CFO word, with first; d = A − e; 64·|d|² and the skipped division's test.
     logic [P-1:0]        e_ph;
     logic signed [Q-1:0] e_tc, e_ts, e_re, e_im;
-    logic signed [Q+1:0] d_re, d_im;                  // |d| < 2^Q
+    logic signed [Q+1:0] d_re;                        // |d| < 2^Q
     logic [2*Q+1:0]      d2;
     logic                skip;
-    // The two squares of |d|², each a module the synthesis tool maps by itself
-    // (lib/smul_alone.sv, ADR 0011); |d| < 2^Q, so their sum's low 2Q + 2 bits hold it.
-    wire signed [2*Q+3:0] dq_re_w, dq_im_w;
-    smul_alone #(.AW(Q + 2), .BW(Q + 2)) u_dq_re (.a(d_re), .b(d_re), .y(dq_re_w));
-    smul_alone #(.AW(Q + 2), .BW(Q + 2)) u_dq_im (.a(d_im), .b(d_im), .y(dq_im_w));
     assign e_ph = {cfo[P-7:0], 6'b0} + (P'(1) << (P - L - 1));
     assign e_tc = nco_cos(int'(e_ph[P-3 -: L-2]));
     assign e_ts = nco_sin(int'(e_ph[P-3 -: L-2]));
-    // e with pre, the rest from start + 1 (d is not read before start + 2); at rest they hold, so
-    // that the synthesis can stop their clock (ADR 0004).
-    always_ff @(posedge clk) if (pre || cnt != '0) begin
+    assign d_re = (Q+2)'(AMP) - (Q+2)'(e_re);
+    always_ff @(posedge clk) if (first) begin
         unique case (e_ph[P-1 -: 2])
             2'd0: begin e_re <= e_tc;  e_im <= e_ts;  end
             2'd1: begin e_re <= -e_ts; e_im <= e_tc;  end
             2'd2: begin e_re <= -e_tc; e_im <= -e_ts; end
             default: begin e_re <= e_ts; e_im <= -e_tc; end
         endcase
-        d_re <= (Q+2)'(AMP) - (Q+2)'(e_re);
-        d_im <= -(Q+2)'(e_im);
-        d2   <= (2*Q+2)'(dq_re_w) + (2*Q+2)'(dq_im_w);
-        skip <= {d2, 8'b0} < (2*Q+10)'(AMP * AMP);
     end
 
-    // S = A·Σ₂ − e·Σ₁ and the numerator S·d*: registers that follow their inputs from start
-    // until the estimate is out; the dividers take the numerator when it has settled.
-    //
-    // Every product here is made in two halves of its wider operand (the low half as a
-    // number without a sign, the high half with the operand's), each half a module the
-    // synthesis tool maps by itself (lib/smul_alone.sv, ADR 0011) and a register of its own;
-    // the halves are put together in the sum that takes the product a cycle on
-    // (lib/sum_alone.sv), where one add was. Nothing is a cycle later and every register
-    // that was here holds what it held, but for the products', which are now pairs. Whole,
-    // these products were the receiver's least path in three runs of the whole, each time by
-    // load or the clock's skew and not by depth (silicon_probe.md, 2026-11-30, 12-01, 12-02:
-    // e·Σ₁ −0.22 and −0.33 ns, S·d* −0.32 ns).
-    localparam int H1  = S_W / 2;                     // Σ₁'s low half: 9 bits
-    localparam int H2  = (SS_W + 1) / 2;              // S's low half: 16 bits
-    localparam int EL_W = Q + H1 + 1;                 // e × a low half of Σ₁
-    localparam int EH_W = Q + S_W - H1;               // e × a high half of Σ₁
-    localparam int ML_W = H2 + 1 + Q + 2;             // a low half of S × d
-    localparam int MH_W = SS_W - H2 + Q + 2;          // a high half of S × d
-    logic signed [PA_W-1:0] pa_re, pa_im;
-    logic signed [SS_W-1:0] ss_re, ss_im;
-    logic signed [N_W-1:0]  num_re, num_im;
+    // The jobs' cycles: jd, je, start are their first ones, j1 … j3 those behind them.
+    logic jd, je, j0, j1, j2, j3;
+    assign jd = pc == 4'd1;
+    assign je = pc == 4'd5;
+    assign j0 = jd || je || start;
+    always_ff @(posedge clk) begin
+        if (!rst_n) {j1, j2, j3} <= '0;
+        else        {j1, j2, j3} <= {j0, j1, j2};
+    end
 
-    // A·Σ₂ with A = 2^(Q−1) − 1: Σ₂ shifted, less Σ₂, in a module (as a product by a
-    // constant in this body it drew 47 buffers of the timing repair in series in one run:
-    // silicon_probe.md, 2026-12-02, −0.07 ns).
-    logic [PA_W-1:0] pa_re_n, pa_im_n;
-    sum_alone #(.W(PA_W), .NA(1), .NB(1)) u_pa_re
-        (.a(PA_W'(s2_re) << (Q - 1)), .b(PA_W'(s2_re)), .y(pa_re_n));
-    sum_alone #(.W(PA_W), .NA(1), .NB(1)) u_pa_im
-        (.a(PA_W'(s2_im) << (Q - 1)), .b(PA_W'(s2_im)), .y(pa_im_n));
+    // S = A·Σ₂ − Σ₁·e with A = 2^(Q−1) − 1: Σ₂ shifted, less Σ₂, less the preparation's sum.
+    // Every sum and product here is a module the synthesis tool maps by itself (lib/sum_alone.sv,
+    // lib/smul_alone.sv, ADR 0011).
+    localparam int H2   = (SS_W + 1) / 2;             // op's low half: 16 bits
+    localparam int ML_W = H2 + 1 + Q + 2;             // a low half by k
+    localparam int MH_W = SS_W - H2 + Q + 2;          // a high half by k
+    logic signed [N_W-1:0]  acc_re, acc_im;
+    logic [SS_W-1:0]        ss_re_n, ss_im_n;
+    sum_alone #(.W(SS_W), .NA(1), .NB(2)) u_ss_re
+        (.a(SS_W'(s2_re) << (Q - 1)), .b({SS_W'(s2_re), acc_re[SS_W-1:0]}), .y(ss_re_n));
+    sum_alone #(.W(SS_W), .NA(1), .NB(2)) u_ss_im
+        (.a(SS_W'(s2_im) << (Q - 1)), .b({SS_W'(s2_im), acc_im[SS_W-1:0]}), .y(ss_im_n));
 
-    // The four products of e·Σ₁, a pair each: e_xy is e's x part by Σ₁'s y part.
-    wire signed [H1:0]       s1l_re = {1'b0, s1_re[H1-1:0]};
-    wire signed [H1:0]       s1l_im = {1'b0, s1_im[H1-1:0]};
-    wire signed [S_W-H1-1:0] s1h_re = s1_re[S_W-1:H1];
-    wire signed [S_W-H1-1:0] s1h_im = s1_im[S_W-1:H1];
-    wire signed [EL_W-1:0]   e_rr_lw, e_ii_lw, e_ri_lw, e_ir_lw;
-    wire signed [EH_W-1:0]   e_rr_hw, e_ii_hw, e_ri_hw, e_ir_hw;
-    logic signed [EL_W-1:0]  e_rr_l, e_ii_l, e_ri_l, e_ir_l;
-    logic signed [EH_W-1:0]  e_rr_h, e_ii_h, e_ri_h, e_ir_h;
-    smul_alone #(.AW(Q), .BW(H1 + 1))   u_e_rr_l (.a(e_re), .b(s1l_re), .y(e_rr_lw));
-    smul_alone #(.AW(Q), .BW(S_W - H1)) u_e_rr_h (.a(e_re), .b(s1h_re), .y(e_rr_hw));
-    smul_alone #(.AW(Q), .BW(H1 + 1))   u_e_ii_l (.a(e_im), .b(s1l_im), .y(e_ii_lw));
-    smul_alone #(.AW(Q), .BW(S_W - H1)) u_e_ii_h (.a(e_im), .b(s1h_im), .y(e_ii_hw));
-    smul_alone #(.AW(Q), .BW(H1 + 1))   u_e_ri_l (.a(e_re), .b(s1l_im), .y(e_ri_lw));
-    smul_alone #(.AW(Q), .BW(S_W - H1)) u_e_ri_h (.a(e_re), .b(s1h_im), .y(e_ri_hw));
-    smul_alone #(.AW(Q), .BW(H1 + 1))   u_e_ir_l (.a(e_im), .b(s1l_re), .y(e_ir_lw));
-    smul_alone #(.AW(Q), .BW(S_W - H1)) u_e_ir_h (.a(e_im), .b(s1h_re), .y(e_ir_hw));
-    // S: A·Σ₂ − (e_rr − e_ii) and A·Σ₂ − (e_ri + e_ir), each product its two halves.
-    logic [SS_W-1:0] ss_re_n, ss_im_n;
-    sum_alone #(.W(SS_W), .NA(3), .NB(2)) u_ss_re
-        (.a({SS_W'(e_ii_h) << H1, SS_W'(e_ii_l), SS_W'(pa_re)}),
-         .b({SS_W'(e_rr_h) << H1, SS_W'(e_rr_l)}), .y(ss_re_n));
-    sum_alone #(.W(SS_W), .NA(1), .NB(4)) u_ss_im
-        (.a(SS_W'(pa_im)),
-         .b({SS_W'(e_ir_h) << H1, SS_W'(e_ir_l), SS_W'(e_ri_h) << H1, SS_W'(e_ri_l)}),
-         .y(ss_im_n));
+    // The operands: X and K of a job. d* = (A − e_re) + i·e_im, and d = d_re − i·e_im.
+    logic signed [SS_W-1:0] op, op_b;
+    logic signed [Q+1:0]    k_re, k_im;
+    always_ff @(posedge clk) begin
+        if (j0) begin
+            op   <= jd ? SS_W'(d_re)         : je ? SS_W'(s1_re) : signed'(ss_re_n);
+            op_b <= jd ? -SS_W'(e_im)        : je ? SS_W'(s1_im) : signed'(ss_im_n);
+            k_re <= je ? (Q+2)'(e_re) : d_re;
+            k_im <= (Q+2)'(e_im);
+        end else if (j1) begin
+            op   <= op_b;
+            k_re <= -k_im;
+            k_im <= k_re;
+        end
+    end
 
-    // The four products of S·d*, a pair each: m_xy is S's x part by d's y part.
-    wire signed [H2:0]        ssl_re = {1'b0, ss_re[H2-1:0]};
-    wire signed [H2:0]        ssl_im = {1'b0, ss_im[H2-1:0]};
-    wire signed [SS_W-H2-1:0] ssh_re = ss_re[SS_W-1:H2];
-    wire signed [SS_W-H2-1:0] ssh_im = ss_im[SS_W-1:H2];
-    wire signed [ML_W-1:0]    m_rr_lw, m_ii_lw, m_ir_lw, m_ri_lw;
-    wire signed [MH_W-1:0]    m_rr_hw, m_ii_hw, m_ir_hw, m_ri_hw;
-    logic signed [ML_W-1:0]   m_rr_l, m_ii_l, m_ir_l, m_ri_l;
-    logic signed [MH_W-1:0]   m_rr_h, m_ii_h, m_ir_h, m_ri_h;
-    smul_alone #(.AW(H2 + 1), .BW(Q + 2))    u_m_rr_l (.a(ssl_re), .b(d_re), .y(m_rr_lw));
-    smul_alone #(.AW(SS_W - H2), .BW(Q + 2)) u_m_rr_h (.a(ssh_re), .b(d_re), .y(m_rr_hw));
-    smul_alone #(.AW(H2 + 1), .BW(Q + 2))    u_m_ii_l (.a(ssl_im), .b(d_im), .y(m_ii_lw));
-    smul_alone #(.AW(SS_W - H2), .BW(Q + 2)) u_m_ii_h (.a(ssh_im), .b(d_im), .y(m_ii_hw));
-    smul_alone #(.AW(H2 + 1), .BW(Q + 2))    u_m_ir_l (.a(ssl_im), .b(d_re), .y(m_ir_lw));
-    smul_alone #(.AW(SS_W - H2), .BW(Q + 2)) u_m_ir_h (.a(ssh_im), .b(d_re), .y(m_ir_hw));
-    smul_alone #(.AW(H2 + 1), .BW(Q + 2))    u_m_ri_l (.a(ssl_re), .b(d_im), .y(m_ri_lw));
-    smul_alone #(.AW(SS_W - H2), .BW(Q + 2)) u_m_ri_h (.a(ssh_re), .b(d_im), .y(m_ri_hw));
-    // The numerator: m_rr + m_ii and m_ir − m_ri.
-    logic [N_W-1:0] num_re_n, num_im_n;
-    sum_alone #(.W(N_W), .NA(4), .NB(0)) u_num_re
-        (.a({N_W'(m_ii_h) << H2, N_W'(m_ii_l), N_W'(m_rr_h) << H2, N_W'(m_rr_l)}),
-         .b('0), .y(num_re_n));
-    sum_alone #(.W(N_W), .NA(2), .NB(2)) u_num_im
-        (.a({N_W'(m_ir_h) << H2, N_W'(m_ir_l)}),
-         .b({N_W'(m_ri_h) << H2, N_W'(m_ri_l)}), .y(num_im_n));
-
-    // They move from start until the estimate is out and hold in between, so the clock gates the
-    // synthesis inserts (ADR 0004) stop them; e and d above follow the CFO word, before start.
-    always_ff @(posedge clk) if (start || cnt != '0) begin
-        pa_re  <= signed'(pa_re_n);
-        pa_im  <= signed'(pa_im_n);
-        e_rr_l <= e_rr_lw;  e_rr_h <= e_rr_hw;
-        e_ii_l <= e_ii_lw;  e_ii_h <= e_ii_hw;
-        e_ri_l <= e_ri_lw;  e_ri_h <= e_ri_hw;
-        e_ir_l <= e_ir_lw;  e_ir_h <= e_ir_hw;
-        ss_re  <= signed'(ss_re_n);
-        ss_im  <= signed'(ss_im_n);
-        m_rr_l <= m_rr_lw;  m_rr_h <= m_rr_hw;
-        m_ii_l <= m_ii_lw;  m_ii_h <= m_ii_hw;
-        m_ir_l <= m_ir_lw;  m_ir_h <= m_ir_hw;
-        m_ri_l <= m_ri_lw;  m_ri_h <= m_ri_hw;
-        num_re <= signed'(num_re_n);
-        num_im <= signed'(num_im_n);
+    // The four multipliers and the sums behind them.
+    wire signed [H2:0]        opl = {1'b0, op[H2-1:0]};
+    wire signed [SS_W-H2-1:0] oph = op[SS_W-1:H2];
+    wire signed [ML_W-1:0]    p_re_lw, p_im_lw;
+    wire signed [MH_W-1:0]    p_re_hw, p_im_hw;
+    logic signed [ML_W-1:0]   p_re_l, p_im_l;
+    logic signed [MH_W-1:0]   p_re_h, p_im_h;
+    smul_alone #(.AW(H2 + 1), .BW(Q + 2))    u_p_re_l (.a(opl), .b(k_re), .y(p_re_lw));
+    smul_alone #(.AW(SS_W - H2), .BW(Q + 2)) u_p_re_h (.a(oph), .b(k_re), .y(p_re_hw));
+    smul_alone #(.AW(H2 + 1), .BW(Q + 2))    u_p_im_l (.a(opl), .b(k_im), .y(p_im_lw));
+    smul_alone #(.AW(SS_W - H2), .BW(Q + 2)) u_p_im_h (.a(oph), .b(k_im), .y(p_im_hw));
+    logic [N_W-1:0] acc_re_n, acc_im_n;
+    sum_alone #(.W(N_W), .NA(3), .NB(0)) u_acc_re
+        (.a({acc_re & {N_W{!j2}}, N_W'(p_re_h) << H2, N_W'(p_re_l)}), .b('0), .y(acc_re_n));
+    sum_alone #(.W(N_W), .NA(3), .NB(0)) u_acc_im
+        (.a({acc_im & {N_W{!j2}}, N_W'(p_im_h) << H2, N_W'(p_im_l)}), .b('0), .y(acc_im_n));
+    always_ff @(posedge clk) begin
+        if (j1 || j2) begin
+            p_re_l <= p_re_lw;  p_re_h <= p_re_hw;
+            p_im_l <= p_im_lw;  p_im_h <= p_im_hw;
+        end
+        if (j2 || j3) begin
+            acc_re <= signed'(acc_re_n);
+            acc_im <= signed'(acc_im_n);
+        end
+        if (je)   d2   <= acc_re[2*Q+1:0];            // |d|² < 2^(2Q)
+        if (load) skip <= {d2, 8'b0} < (2*Q+10)'(AMP * AMP);
     end
 
     logic [DEN_W-1:0] den;
@@ -217,7 +189,7 @@ module dc_estimate
         logic [STEPS-1:0]      lo, quo;
         logic [STEPS:0]        qr;
         logic signed [X_W-1:0] val;
-        assign num = g == 0 ? num_re : num_im;
+        assign num = g == 0 ? acc_re : acc_im;
         assign mag = num[N_W-1] ? N_W'(-num) : N_W'(num);
         assign r2  = {rem, lo[STEPS-1]};
         assign ge  = r2 >= {1'b0, den};
@@ -248,16 +220,27 @@ module dc_estimate
         end
     end
     always_ff @(posedge clk) begin
-        if (finish && !start) begin
+        if (finish && !start && !first) begin
             dc_re <= skip ? '0 : q_re;
             dc_im <= skip ? '0 : q_im;
         end
     end
 
+`ifndef SYNTHESIS
+    // The contract: start PREP cycles after first or later, and one start for a first (behind
+    // it acc no longer holds Σ₁·e).
+    logic prepared;
+    always_ff @(posedge clk) begin
+        if (!rst_n || first || start)    prepared <= 1'b0;
+        else if (pc == 4'(PREP - 1))     prepared <= 1'b1;
+        if (rst_n && start && (first || !prepared))
+            $error("dc_estimate: start without a first %0d cycles before it", PREP);
+    end
+`endif
+
     // Bits that only feed a table address or a comparison elsewhere.
     logic unused;
-    assign unused = &{1'b0, e_ph[P-L-1:0], d2[2*Q+1:2*Q], cfo[P-1:P-6],
-                      dq_re_w[2*Q+3:2*Q+2], dq_im_w[2*Q+3:2*Q+2]};
+    assign unused = &{1'b0, e_ph[P-L-1:0], d2[2*Q+1:2*Q], cfo[P-1:P-6]};
 endmodule
 
 `default_nettype wire
