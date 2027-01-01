@@ -5710,3 +5710,24 @@ Two flags now follow the count: `sig_done` (`idx_q` > 2) and `sig_last` (`idx_q`
 - **The synthesised whole** (`gd29`, source tree `src-sp6` = 83c0ff6, set-up `cp32`; ded5ab5 changes only the simulation's check and comments after it): 0 mismatches on 92 816 samples, the four netlists with a clock gate held open refused. 22 004 flip-flops, 278 clock gates.
 
 **Looked at and left: the two correlators** (`ltf_corr` 0.58 mm², `ltf_corr1` 0.65, by module). They cannot be one: the shadow search runs during a decision (ADR 0006). `ltf_corr1`'s products over 8 clocks instead of 4 would take 96 clocks more at w = 12, and the decision has 92 to spare (368 of 460, ADR 0008).
+
+## 2027-01-01 — R0-19: the hardened blocks placed denser
+
+**More than half of the three hardened blocks' place was empty.** They stand in the whole with 5.01 mm² of footprint, which the figure "cells and macros" counts in full, and hold 2.0 mm² of cells and SRAMs: they were placed at 40 % of their core, the setting of the first probe. The same netlists at higher settings (`CORE_UTILIZATION`; the placement's density 0.13 above it, 0.11 at 75 %), nothing else changed:
+
+| Block, run | Setting | Footprint | Setup, typical | Hold, typical | Power, default activity |
+|---|---|---|---|---|---|
+| Tracker `mt6` (in the whole) | 40 % | 0.683 mm² | +0.08 ns | +0.27 | 21.6 mW |
+| `mt7` | 55 % | 0.504 | +0.07 | +0.28 | 22.1 |
+| `mt8` | 65 % | 0.430 | +0.07 | +0.30 | 21.5 |
+| `mt9` | 75 % | **0.376** | +0.08 | +0.30 | 21.7 |
+| Symbol block `msa` (in the whole) | 40 % | 2.092 | +0.15 | +0.42 | 5.6 |
+| `msb` | 55 % | 1.534 | +0.06 | +0.43 | 5.5 |
+| `msc` | 65 % | **1.305** | +0.10 | +0.46 | 5.5 |
+| Decoder `mvb` (in the whole) | 40 % | 2.238 | +0.47 | +0.29 | 62.9 |
+| `mvc` | 55 % | **1.641** | +0.21 | +0.26 | 65.1 |
+| `mvd` | 65 % | 1.4 | not routed | | |
+
+- No routing or antenna violations in any but `mvd`. That one stood between 300 and 500 routing violations for twenty iterations, 299 at the 34th, and was stopped.
+- **Hold between flip-flops** is met at three corners in `mt8`, `mt9`, `msb`, `msc` and `mvc`, the least +0.15 ns (`mvc`, fast). `msb` and `msc` alone show −0.23 and −0.26 ns at the slow corner on their inputs, as `msa` does (−0.24): the assumed arrival does not scale with the corner.
+- `hard/block.sh` takes the setting as `UTIL`, 55 unless given.
