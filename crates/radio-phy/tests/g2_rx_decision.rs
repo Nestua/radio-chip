@@ -272,8 +272,14 @@ fn each_way_out_of_a_decision_is_taken() {
                 }
             };
             seen[way] += 1;
-            // A decision that ends early is still given its whole schedule.
-            assert_eq!((r.done, r.budget), (368, 460));
+            // A decision that ends early is still given its whole schedule, one
+            // cycle longer where the coarse request meets a latch.
+            assert!(
+                r.coarse_wait <= 1,
+                "{} cycles behind latches",
+                r.coarse_wait
+            );
+            assert_eq!((r.done, r.budget), (368 + r.coarse_wait, 460));
         }
         seen
     };
@@ -370,11 +376,11 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
         .count();
     assert!((1..=fits.len()).contains(&late), "{late}");
     // The stream's own latches: under a tone the detector's events go on while decisions
-    // are made. An event's latch asks 6 cycles after its sample, in the event's own cycle
+    // are made. An event's latch asks 11 cycles after its sample, 5 after the event
     // (`rx_latch` behind `det_a`). A decision's requests come
-    // 23 + w + 104 and 23 + w + 280 cycles after a sample's: 6 more than a multiple of 8 at
-    // w = 15 (a back-off of 50 ns), where both meet the latch; with no back-off, at 100 ns
-    // and with the default neither does.
+    // 23 + w + 104 and 23 + w + 280 cycles after a sample's: 3 more than a multiple of 8 at
+    // w = 12 (the default back-off of 200 ns), where both meet the latch; with no back-off, at
+    // 50 and at 100 ns neither does.
     let tone = tone_scene(0x5c);
     let own = |backoff: f64| {
         let runs = run(&tone, &with_backoff(backoff), &t);
@@ -387,9 +393,9 @@ fn the_latch_goes_first_at_the_cordic_and_costs_a_clock() {
             runs.iter().map(|r| r.fine_wait).sum::<usize>(),
         )
     };
-    let (met, none, missed, more) = (own(50.0), own(0.0), own(200.0), own(100.0));
+    let (met, none, missed, more) = (own(200.0), own(0.0), own(50.0), own(100.0));
     println!(
-        "own latches met: {met:?} at 50 ns, {none:?} without back-off, {missed:?} at 200 ns, \
+        "own latches met: {met:?} at 200 ns, {none:?} without back-off, {missed:?} at 50 ns, \
          {more:?} at 100 ns"
     );
     assert!(met.0 > 0 && met.1 > 0, "{met:?}");

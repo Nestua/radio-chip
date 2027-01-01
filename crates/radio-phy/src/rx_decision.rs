@@ -105,8 +105,8 @@ const TAIL: usize = 1 + 3 + 1 + 2;
 
 /// What the schedule is laid out against: the clock, the path delays of the blocks around
 /// the decision, and the memories' depths. The defaults are the front as built and decided
-/// on 2026-11-22: 160 MHz at 20 MS/s, D = 4 (the latch's contract D·R ≥ 26, and
-/// 6 clocks to spare), a fold of 4 (ADR 0008 decision 4).
+/// on 2026-11-22: 160 MHz at 20 MS/s, D = 4 (the latch's contract D·R ≥ 31, and
+/// 1 clock to spare), a fold of 4 (ADR 0008 decision 4).
 /// Latencies are from cycle to cycle (see the module's text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DecisionTiming {
@@ -127,9 +127,11 @@ pub struct DecisionTiming {
     /// energy's running sum, the comparison with the maximum (an allowance for step 2: 3).
     pub search_latency: usize,
     /// Cycles from a sample at detector A's input to its event (`det_a`: 6 since its squares
-    /// take two clocks). A latch asks the CORDIC in the event's own cycle (`rx_latch`'s request is
-    /// combinational on it).
+    /// take two clocks).
     pub det_latency: usize,
+    /// Cycles from an event to its latch's request of the CORDIC (`rx_latch`: 5, the four words
+    /// of its sum read from the delay line and added).
+    pub latch_latency: usize,
     /// Cycles from a sample at detector A's input to the cycle `det_a` takes the run
     /// counter's clear with it (3, the second clock of its squares); the decision's result is due then.
     pub clear_latency: usize,
@@ -149,6 +151,7 @@ impl Default for DecisionTiming {
             corr_latency: 15,
             search_latency: 3,
             det_latency: 6,
+            latch_latency: 5,
             clear_latency: 3,
             history_depth: HISTORY,
             ring_depth: LTF_SYMBOL_LEN + GI_LEN + 1,
@@ -361,7 +364,7 @@ fn granted(
 /// `idle(n)` is the number of idle clocks before sample n beyond the R − 1 of
 /// `t.clocks_per_sample`. `latch(clock)` says whether a latch asks for the CORDIC in that
 /// cycle besides those of the stream's own detection events (which ask
-/// `t.det_latency` cycles after their sample: the event's own cycle).
+/// `t.det_latency + t.latch_latency` cycles after their sample).
 ///
 /// # Errors
 /// The first thing that cannot be built: a word read when the memory no longer or not yet
@@ -416,7 +419,10 @@ pub fn run_schedule(
         .map_while(|j| y_clock.get(energy_at(j) + t.delay_samples))
         .map(|c| c + to_strobe - 1)
         .collect();
-    let own: BTreeSet<usize> = events.iter().map(|&e| y_clock[e] + t.det_latency).collect();
+    let own: BTreeSet<usize> = events
+        .iter()
+        .map(|&e| y_clock[e] + t.det_latency + t.latch_latency)
+        .collect();
     let asked = |c: usize| own.contains(&c) || latch(c);
 
     let taps = ltf_taps(fx);

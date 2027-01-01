@@ -8673,3 +8673,12 @@ An independent review found the test's first form decided by one frame, and its 
 
 The area runs of the entry above are of `245eb30`, in main as `5848b25` (#311). The front's RTL has changed since (#314, #317), so the 0.24 mm² is a difference measured there.
 
+## 2027-01-01 — A trial: the latch's delay line read at an event only (R0-19, Q48; branch `r0-19-latch-event`, not to be merged without the founder's word)
+
+**What:** `rx_latch` read its memory four times every sample, for a sum that only a detection event uses. Here the four reads begin at the event. The request to the CORDIC goes out 5 clocks after the event instead of in its cycle.
+
+**The contract, D·R ≥ 31 instead of 26.** `make -C hw latch`: 0 mismatches at 31/3 clocks a sample with D = 3 and at 31/4 with D = 4; at 30/3 and 30/4 the contract's check stops the simulation. The schedule in use, D = 4 at R = 8, keeps 1 clock of 32, where it had 6.
+
+**The decision.** A latch's request now falls on the decision's own at the default back-off (w = 12) in an even stream: the decision then takes 369 clocks instead of 368, of 460. The model's schedule has the 5 clocks as `latch_latency`; `g2_rx_decision` passes.
+
+**Gates:** `latch`, `search`, `front`, `handoff` 0 mismatches. **`decide` is not green:** with the committed vectors 6 cycles differ by one (the result's values agree), as the vectors hold the old schedule. With the vectors' first part made anew, 17 segments at w = 12, 0 mismatches. The generator stops there: with the idle clocks the testbench puts between samples a coarse request at w = 12 cannot meet a latch's any more (they would have to be 128 clocks apart, and 15 samples take 125 to 127, 16 at least 133). To take the change, `tb_idle` and the testbenches' `feed` need another pattern and all of `decide.txt` is made anew.
