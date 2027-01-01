@@ -48,7 +48,7 @@ proc row {y top o names widths heights x0 x1 g} {
 # channel's gains, one macro, stand over the channel's second store, the row's second place, twice the gap
 # above it for the wires of the store's pins. Not over the first: the strip left between the gains and the
 # left column can come out too narrow for a supply strap (co55). The right edge is not free: the hardened
-# blocks' column. Not checked here: below a core of about 3.9 mm the row meets the left column.
+# blocks' column.
 set ug {u_data.u_n.u_chan.u_g.g_macros.g22\[0\].u_m}
 set bn [list \
   {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[0\].u_m} {u_data.u_n.u_chan.g_slice\[0\].u_slice.u_hs.g_macros.g22\[1\].u_m} $ug \
@@ -82,8 +82,19 @@ foreach {n w} [list {u_front.u_search.u_ring.g_banks.g_bank\[0\].u_b.g_macros.g2
   if {[$block findInst [string map {\\ {}} $n]] eq "NULL" && [$block findInst $n] eq "NULL"} continue
   lappend col $n $w
 }
-set hc [expr {-$g}]
-foreach {n w} $col { set hc [expr {$hc + $w + $g}] }
+proc colh {col g} { set t [expr {-$g}]; foreach {n w} $col { set t [expr {$t + $w + $g}] }; return $t }
+# In a core too low for the column and the bottom row in one corner (R0-19: the whole at 60 %, 3.9 mm)
+# the latch's line goes from the column to the top edge, left of the three histories.
+if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
+  set cl {u_front.u_latch.u_cline.g_macro512.u_m}
+  set i [lsearch -exact $col $cl]
+  if {$i >= 0} {
+    set col [lreplace $col $i [expr {$i + 1}]]
+    pm $cl [expr {($x0 + $x1 - 3 * $w512 - 2 * $g) / 2.0 - $g - $w512}] [expr {$y1 - $e - $h512}] R0
+  }
+}
+set hc [colh $col $g]
+if {$hc + 2 * ($e + $h + $g) > $y1 - $y0} { error "the core is too low for the left column of SRAMs" }
 set yc [expr {($y0 + $y1 - $hc) / 2.0}]
 foreach {n w} $col {
   pm $n [expr {$x0 + $e}] $yc R90
