@@ -219,21 +219,29 @@ fn fixed_point_meets_the_g2_budget_on_frames() {
 }
 
 /// The other half of the rule on the start: on whole frames near the decoder's limit the
-/// integer front's own start loses no more of them than the float front's start does, the
-/// samples, the frequency word and the decoder being the same. Where the starts agree the two
-/// decode alike, so only the others are decoded; some have to differ, or nothing was compared.
-/// Here the float front is at its own limit and can be the one that is wrong: in one frame of
-/// TGn B at 5 dB it starts 67 samples early and the integer one does not, with taps of 6, 8
-/// and 10 bits alike. So a start further than `START_WITHIN` from the float model's has to be
-/// the nearer of the two to where the frame begins.
+/// integer front loses no more of them than it did before the rule was changed, with taps of
+/// 8 bits (`BEFORE`). Each front decodes from its own start with its own frequency word; a
+/// frame it does not acquire is a lost one. Few frames come out differently, and chance alone
+/// decides which, so the frames lost anew may outnumber the ones gained by three standard
+/// deviations of such a count: ten lost and none gained of the 4000 are refused, nine are not.
+///
+/// The first half holds here too, but the float front is at its own limit and can be the one
+/// that is wrong: in one frame of TGn B at 5 dB it starts 67 samples early and the integer one
+/// does not, with taps of 6, 8 and 10 bits alike. So a start further than `START_WITHIN` from
+/// the float model's has to lie within `START_WITHIN` of where the frame begins.
 #[test]
-fn the_fixed_start_loses_no_more_frames_than_the_float_one() {
-    // Frames, other starts, starts far from the float one and no nearer to the frame's, frames
-    // lost with the fixed and with the float start.
+fn the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits() {
+    const BEFORE: u32 = 8;
+    // Frames acquired, starts other than before, starts that are wrong, frames lost anew,
+    // frames gained.
     let point = |number: u64, model: TgnModel, rate: Rate, snr: f64| -> [usize; 5] {
         let (fs, carrier) = (20e6, 5.8e9);
         let cfg = RxConfig::new(fs);
         let fx = FixedRxConfig::default();
+        let before = FixedRxConfig {
+            tap_bits: BEFORE,
+            ..fx
+        };
         let fo = FixedOfdmConfig::default();
         let tx = IfftConfig::tx_default();
         let scale = 1.0 / f64::from(1u32 << tx.data.frac_bits());
@@ -259,26 +267,35 @@ fn the_fixed_start_loses_no_more_frames_than_the_float_one() {
             let x = awgn(&x, snr, p, &mut rng);
             let gain = f64::from(ADC_FULL_SCALE) * 10f64.powf(PACKET_DBFS / 20.0) / p.sqrt();
             let adc = to_adc(&x, gain);
-            let a = acquire(&as_f64(&adc), 0, &cfg);
-            let (Some(a), Some(b)) = (a, acquire_fixed(&adc, &cfg, &fx)) else {
-                continue;
+            let at = |fx: &FixedRxConfig| {
+                acquire_fixed(&adc, &cfg, fx).map(|a| (a.fft_start, a.cfo_phase))
             };
-            n[0] += 1;
-            if a.fft_start == b.fft_start {
+            let (now, then) = (at(&fx), at(&before));
+            n[0] += usize::from(now.is_some());
+            if let (Some((b, _)), Some(a)) = (now, acquire(&as_f64(&adc), 0, &cfg)) {
+                n[2] += usize::from(
+                    a.fft_start.abs_diff(b) > START_WITHIN
+                        && b.abs_diff(500 + T1 - 4) > START_WITHIN,
+                );
+            }
+            if now == then {
                 continue;
             }
             n[1] += 1;
-            let off = |start: usize| start.abs_diff(500 + T1 - 4);
-            let far = a.fft_start.abs_diff(b.fft_start) > START_WITHIN;
-            n[2] += usize::from(far && off(b.fft_start) >= off(a.fft_start));
-            let lost = |start: usize| {
-                let z = handoff_fixed(&adc, start, b.cfo_phase, &fx).unwrap();
-                let track = FixedTracking::from_cfo_word(b.cfo_phase, ratio, &fo);
+            let lost = |at: Option<(usize, i64)>| {
+                let Some((start, word)) = at else {
+                    return true;
+                };
+                let z = handoff_fixed(&adc, start, word, &fx).unwrap();
+                let track = FixedTracking::from_cfo_word(word, ratio, &fo);
                 !decode_ppdu_fixed(&z, start, &RxOfdmConfig::default(), &fo, track)
                     .is_ok_and(|d| d.psdu == psdu)
             };
-            n[3] += usize::from(lost(b.fft_start));
-            n[4] += usize::from(lost(a.fft_start));
+            match (lost(now), lost(then)) {
+                (true, false) => n[3] += 1,
+                (false, true) => n[4] += 1,
+                _ => {}
+            }
         }
         n
     };
@@ -298,17 +315,16 @@ fn the_fixed_start_loses_no_more_frames_than_the_float_one() {
         runs.into_iter().map(|r| r.join().unwrap()).collect()
     });
     let sum = |i: usize| parts.iter().map(|p| p[i]).sum::<usize>();
-    let (frames, moved, wrong) = (sum(0), sum(1), sum(2));
-    let (lost_fixed, lost_float) = (sum(3), sum(4));
+    let (frames, moved, wrong, anew, gained) = (sum(0), sum(1), sum(2), sum(3), sum(4));
     println!(
-        "{frames} frames, another start in {moved} ({wrong} of them wrong by more than {START_WITHIN}), \
-         of these lost {lost_fixed} with the fixed start, {lost_float} with the float one"
+        "{frames} of 4000 frames acquired, {moved} with another start than with {BEFORE}-bit taps, \
+         {wrong} starts wrong, {anew} frames lost anew, {gained} gained"
     );
     assert!(moved > 0, "no start differs: nothing was compared");
-    assert_eq!(wrong, 0, "a start the float front has right");
+    assert_eq!(wrong, 0, "a start more than {START_WITHIN} samples off");
     assert!(
-        lost_fixed <= lost_float,
-        "{lost_fixed} against {lost_float}"
+        anew <= gained || (anew - gained).pow(2) <= 9 * (anew + gained),
+        "{anew} frames lost anew, {gained} gained"
     );
 }
 

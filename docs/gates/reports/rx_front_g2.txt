@@ -1,5 +1,7 @@
 # R0-08b part 2 — G2 of the fixed-point receiver front (rxfront g2 300; g2joint 3000; tailfx 200)
 # crates/radio-tools/src/bin/rxfront.rs, 10 threads, macOS arm64; one-at-a-time sweep around the chosen widths
+# SUPERSEDED 2027-01-01 in two points (docs/gates/rx_front.md): the taps have 6 bits, and the start is allowed two
+# samples instead of being the same in 99.9 %; the runs below are of 8 bits and the old rule, not rerun
 # g2 and g2joint rerun 2026-11-19 with the fine CFO estimate as the output (ADR 0007); tailfx (detector only) not rerun
 
 # rxfront g2: fixed-point receiver front vs float on 1200 paired frames

@@ -1020,7 +1020,8 @@ fn taps(frames: usize) {
     }
 }
 
-/// `tapsfa`: false acquisitions against the taps' width, on streams that open a search.
+/// `tapsfa`: false acquisitions against the taps' width, on streams that open a search. The
+/// widths see the same streams, so against 8 bits the streams only one of the two declares count.
 fn taps_false(streams: usize) {
     const BITS: [u32; 6] = [8, 7, 6, 5, 4, 3];
     const KINDS: [&str; 4] = [
@@ -1031,13 +1032,13 @@ fn taps_false(streams: usize) {
     ];
     println!(
         "\n## acquisitions declared with no packet there, {streams} streams a row, the same for every width of the taps {BITS:?}.\n\
-         # 4000 samples of noise at −40 dBFS; from the second row on ten short training symbols at 10 dB behind the first 400, then what the row says for the time of the long ones"
+         # 4000 samples of noise at −40 dBFS; from the second row on ten short training symbols at 10 dB behind the first 400, then what the row says for the time of the long ones; in brackets the streams declared with this width and not with 8 bits, and the other way round"
     );
     let rx = RxConfig::new(FS);
     for (kind, label) in KINDS.iter().enumerate() {
         let n = threads();
         let parts = par(|t| {
-            let mut count = [0usize; BITS.len()];
+            let mut count = [[0usize; 3]; BITS.len()];
             for number in (t..streams).step_by(n) {
                 let mut rng = Rng::new(mix(77_000 + kind as u64, number as u64));
                 let mut x = vec![(0.0, 0.0); 4000];
@@ -1074,7 +1075,8 @@ fn taps_false(streams: usize) {
                 let gain =
                     f64::from(ADC_FULL_SCALE) * (10f64.powf(-4.0) / mean_power(&x[1000..])).sqrt();
                 let adc = to_adc(&x, gain);
-                for (c, &tap_bits) in count.iter_mut().zip(&BITS) {
+                let mut widest = false;
+                for (i, (c, &tap_bits)) in count.iter_mut().zip(&BITS).enumerate() {
                     let mut front = FixedRxConfig {
                         tap_bits,
                         ..FixedRxConfig::default()
@@ -1082,13 +1084,22 @@ fn taps_false(streams: usize) {
                     if kind == 0 {
                         front.theta_num /= 4;
                     }
-                    *c += usize::from(acquire_fixed(&adc, &rx, &front).is_some());
+                    let declared = acquire_fixed(&adc, &rx, &front).is_some();
+                    if i == 0 {
+                        widest = declared;
+                    }
+                    c[0] += usize::from(declared);
+                    c[1] += usize::from(declared && !widest);
+                    c[2] += usize::from(!declared && widest);
                 }
             }
             count
         });
         let sum: Vec<String> = (0..BITS.len())
-            .map(|i| format!("{:>6}", parts.iter().map(|p| p[i]).sum::<usize>()))
+            .map(|i| {
+                let of = |k: usize| parts.iter().map(|p| p[i][k]).sum::<usize>();
+                format!("{:>5} (+{} −{})", of(0), of(1), of(2))
+            })
             .collect();
         println!("{label:<38} | {}", sum.join(" "));
     }

@@ -85,7 +85,7 @@ these, unbiased, at 6–25 dB; also not below the Cramér–Rao bound.
 ### Fixed point (R0-08b, after the float reference passes G1)
 Correlators, the product comparison, a CORDIC for ∠, an NCO, the sign-quantised filters. Budget:
 Pd/Pfa unchanged within Monte-Carlo noise, CFO RMS within +10 % of float, the start of the packet
-within two samples of float's and no more frames lost by it (the founder, 2027-01-01, Q47; until
+within two samples of float's and no more frames lost than with taps of 8 bits (the founder, 2027-01-01, Q47; until
 then: identical in ≥ 99.9 % of frames).
 
 ### Gates
@@ -444,8 +444,8 @@ The fixed-point model `RxFrontFixed` (`crates/radio-phy/src/rx_front_fixed.rs`) 
 ### G2 budget (from the G0 entry) and method
 Pd within Monte-Carlo noise of the float model; false alarms: zero in 6·10⁷ noise samples at
 several input levels, plus a 10⁹-sample tail for the chosen widths; CFO RMS ≤ +10 % of the
-float model's; timing (fft_start) within two samples in every frame both acquire, no more frames lost by it
-(since 2027-01-01, Q47; before: identical in ≥ 99.9 %). Frames: the
+float model's; timing (fft_start) within two samples in every frame both acquire, no more frames
+lost than with taps of 8 bits (since 2027-01-01, Q47; before: identical in ≥ 99.9 %). Frames: the
 R0-08a scenes scaled so the packet's RMS sits at −15 dBFS (AGC settled; PAPR headroom ≈ 15 dB),
 AWGN 4/10/25 dB and TGn D 9 dB, CFO ±235 kHz, fractional delay. Each width is swept with the
 others generous, the smallest meeting the budget taken, then the joint set verified by the gate
@@ -468,7 +468,7 @@ the fix.
 | Detector A | full 13-bit y (D = 13), exact sums, exact comparison 2^16·\|C\|² ≥ 21668·P₁P₂ (θ_eff 0.575002) | D 8–12 false-alarm; D 6–7 pass only because the five sampled levels miss their sparse level (finding 2) |
 | CORDIC | N = 16 micro-rotations, input normalised to W_c − 3 magnitude bits so x/y fit W_c = 18-bit registers (modelled as wrapping), angles A = 16 bits | N ≥ 10, W_c ≥ 14, A ≥ 12 |
 | NCO | phase P = 22 bits (CFO step 4.8 Hz at 20 MHz), quarter-wave table L = 9 address bits, Q = 11-bit amplitude | P 22 is the floor tried, L ≥ 7, Q ≥ 6 |
-| Search correlator | z Z = 12 bits, taps T = 8 bits, output K = 20 bits before \|c\|² | Z ≥ 10, T ≥ 6, K ≥ 15 |
+| Search correlator | z Z = 12 bits, taps T = 8 bits (6 since 2027-01-01), output K = 20 bits before \|c\|² | Z ≥ 10, T ≥ 6, K ≥ 15 |
 | Coarse/fine CFO | E = 12-bit inputs to the lag-16/lag-64 sums | E ≥ 9 (+6 % at 25 dB); 11: +1.6 %, 12: +0.7 % |
 | Combination | (49·d + 32) >> 6 = 0.765625·d, rounded | — |
 The joint set sits above the one-at-a-time minima on the angle path (A/N/W_c) and the
@@ -565,7 +565,8 @@ after them, on the final model.)
     sums are exact, so both are bit-exact with the model. The detector's exact comparison
     needs 33-bit squares/products (or per-term normalisation, modelled first).
 12. The 128-tap complex correlator (12 × 8-bit products) is the largest block; 4-bit taps cost
-    6/1200 timing disagreements alone — revisit with an area estimate.
+    6/1200 timing disagreements alone — revisit with an area estimate. Answered 2026-12-31 and
+    2027-01-01: 6 bits.
 
 ## 2026-11-18 · G3 · R0-08b part 3a: LTF search correlator RTL (open question 12)
 
@@ -8639,19 +8640,29 @@ ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its 
 
 ## 2027-01-01 — The G2 rule on the start changed, taps of 6 bits (R0-19; the founder's yes to Q47)
 
-**The rule now:** the start within two samples of the float receiver's, and no more frames lost by it. It was: the same start in 99.9 % of the frames. The old rule counted shifts of one sample, which cost nothing behind a guard interval of 16; the new one counts what they do.
+**The rule now:** the start within two samples of the float receiver's, and no more frames lost than before the change, with taps of 8 bits. It was: the same start in 99.9 % of the frames. The old rule counted shifts of one sample, which cost nothing behind a guard interval of 16; the new one counts what they do.
 
 **Where it is checked**
-- `fixed_point_meets_the_g2_budget_on_frames` and `rxfront g2joint`: every start within two samples, on the scenes of the G2 budget.
-- `the_fixed_start_loses_no_more_frames_than_the_float_one` (new): 4 000 whole frames at four points of TGn B, D and E near the decoder's limit, the same samples decoded from the integer front's start and from the float one's wherever they differ.
+- `fixed_point_meets_the_g2_budget_on_frames` and `rxfront g2joint`: every start within two samples, on the scenes of the G2 budget. `g2joint 3000` at 6 bits: 21 of 11 995 starts differ, all by one sample; passes.
+- `the_fixed_front_loses_no_more_frames_than_with_taps_of_eight_bits` (new, `crates/radio-phy/tests/g2_rx_front.rs`): 4 000 whole frames at four points of TGn B, D and E near the decoder's limit, the front as it is against the same front with taps of 8 bits. A frame not acquired is a lost one.
 
-| Taps | frames both acquire | other start | lost, integer start | lost, float start | |
+| The front | frames acquired | other start than 8 bits | lost anew | gained | |
 |---|---|---|---|---|---|
-| 6 bits | 3 893 | 6 | 1 | 1 | passes |
-| 3 bits | 3 890 | 49 | 15 | 14 | refused |
-| 2 bits | 3 867 | 347 | 71 | 68 | refused, five starts also wrong by more than two samples |
+| 6 bits | 3 907 | 6 | 0 | 0 | passes |
+| 3 bits | 3 904 | 50 | 1 | 0 | passes |
+| 2 bits | 3 875 | 382 | 6 | 2 | refused: five starts wrong |
+| 6 bits, every start two samples late | 3 907 | 3 907 | 22 | 15 | refused: four starts wrong |
+| 6 bits, one frame in twenty not acquired | 3 701 | 211 | 190 | 0 | refused: frames lost |
 
-**One frame breaks the two samples, and the float receiver is the one in error.** TGn B at 5 dB: the float front starts 67 samples early, the integer one does not; the same with taps of 6, 8 and 10 bits. So on these harder frames a start further off than two samples is allowed only where the integer one is the nearer to the true beginning. On the scenes of the budget there is no such exception.
+**What the test can see.** It allows three standard deviations of the frames that come out differently: ten lost and none gained are refused, nine are not, so it sees a loss of some 0.25 % of the frames near the limit and no smaller one. It does not refuse 3 bits; the long run does that (`rxper taps 3000`, the entry above). The test's first form compared single frames with the float receiver's start and refused or passed by one frame, with other noise also the 6 bits; an independent review found that.
 
-**The price:** with a tone behind the short symbols 242 false acquisitions of 40 000 instead of 213 (table above); the difference is 1.4 of its own standard deviations.
+**An exception to the two samples, where the float receiver is the one in error.** TGn B at 5 dB, one frame: the float front starts 67 samples early, the integer one does not; the same with taps of 6, 8 and 10 bits. So on these harder frames a start further than two samples from the float one has to lie within two samples of the true beginning. On the scenes of the budget there is no such exception.
+
+**The price: more false acquisitions on a tone.** `rxper tapsfa 40000`, short training symbols with a tone behind them: 242 with 6 bits against 213 with 8. The streams are the same, 53 are declared only with 6 bits and 24 only with 8, 3.3 standard deviations: a real rise, by a seventh. On noise and on a random symbol sent twice there are none at either width.
+
+**RTL:** the widths follow `TAP_BITS`; the product by the taps' energy in `rx_decide` takes its width from the constant now, 15 bits instead of 20; `decide` and lint pass.
+
+**ADR 0011:** the correlators' products are 14 × 6 and 13 × 6 bits now, under the width from which a module is a duty. They stay `smul_alone`, because the blocks are written for any `TAP_BITS` and from 8 bits on the rule asks for it. No path was measured without them.
+
+The area runs of the entry above are of `245eb30`, which was squashed into the branch of this change.
 

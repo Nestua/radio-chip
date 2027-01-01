@@ -117,6 +117,7 @@ module rx_decide
     localparam int ROT    = 2 * LTF_SYMBOL_LEN + W - 1;      // rotated samples: 127 + w
     localparam int FREADS = 2 * FINE_LEN;
     localparam int GW     = $clog2(GI_LEN + 2);
+    localparam int TE_W   = $clog2(LTF_TAP_ENERGY + 1);   // the taps' energy, a constant
     localparam int MW     = $clog2(ROT + 1);
     localparam int OW     = (W > 1) ? $clog2(W) : 1;      // a first-symbol correlation's index
 
@@ -125,9 +126,6 @@ module rx_decide
     end
     if (P != A + 6 || STF_PERIOD != 16 || LTF_SYMBOL_LEN != 64) begin : g_bad_step
         $error("rx_decide: the steps are exact shifts only for P = A + 6, lags 16 and 64");
-    end
-    if (LTF_TAP_ENERGY >= (1 << 20)) begin : g_bad_taps
-        $error("rx_decide: the taps' energy does not fit the rule's 20 bits");
     end
     // The fine request follows the coarse grant by FREADS cycles, less the one a latch can
     // hold the grant; cordic_arb's unit takes CORDIC_ITERS + 2 (ADR 0012, decision 2).
@@ -343,13 +341,13 @@ module rx_decide
     assign en_a[1] = N_W'(ez_re);
     assign en_a[2] = N_W'(ez_im);
     sum_alone #(.W(N_W), .NA(3), .NB(0)) u_en (.a(en_a), .b('0), .y(en_next));
-    logic [N_W+19:0]        rhs;
+    logic [N_W+TE_W-1:0]    rhs;
     // E_L·energy, the product by the constant, in a module (lib/mul_alone.sv): ADR 0011
     // exempts a product by a constant, and this one was the worst path of the receiver
     // whole in two runs, as 40 cells of logic and behind 39 buffers of the timing repair
     // (docs/gates/silicon_probe.md, 2026-12-04, r1 and r2).
-    logic [N_W+19:0]        rhs_n;
-    mul_alone #(.AW(N_W), .BW(20)) u_rhs (.a(en), .b(20'(LTF_TAP_ENERGY)), .y(rhs_n));
+    logic [N_W+TE_W-1:0]    rhs_n;
+    mul_alone #(.AW(N_W), .BW(TE_W)) u_rhs (.a(en), .b(TE_W'(LTF_TAP_ENERGY)), .y(rhs_n));
     logic signed [M_W+3:0]  d_conf, d_coh;                // 2·x − E_L·energy
     logic                   ok_conf, ok_coh, en_pos, tail_rdy, fine_rdy, res_done, res_acq;
     logic signed [15:0]     resid;
