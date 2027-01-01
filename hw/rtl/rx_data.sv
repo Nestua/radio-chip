@@ -52,7 +52,7 @@ module rx_data
     import fft64_rom_pkg::*;
 (
     input  wire                              clk,
-    input  wire                              rst_n,       // synchronous, active low
+    input  wire                              rst_n,       // synchronous, active low, two cycles at least
     input  wire        [15:0]                ratio,       // fs/fc (rx_track), the MAC's register
     // the hand-off's stream
     input  wire                              in_valid,

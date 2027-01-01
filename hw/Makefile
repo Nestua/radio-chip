@@ -360,6 +360,10 @@ rx_data_n: vectors/rx_data_n.txt
 			--top-module rx_data_n $(SRC_rx_data) tb/tb_rx_data_n.cpp -o sim && \
 		./obj_dir/rx_data_n/$$n/sim vectors/rx_data_n.txt +verilator+rand+reset+2 || exit 1; \
 	done
+	@# 32 power-up states of a short run: the clock behind the gate may stand still at power-up, and the reset starts it
+	for s in $$(seq 1 32); do ./obj_dir/rx_data_n/2/sim vectors/rx_data_n.txt n2-t1-m1-noise +verilator+rand+reset+2 +verilator+seed+$$s > obj_dir/rx_data_n/seed.log 2>&1 \
+		|| { cat obj_dir/rx_data_n/seed.log; echo "power-up state $$s"; exit 1; }; done; \
+	echo "rx_data_n G3: 32 power-up states, 0 mismatches"
 
 # The receiver whole: the front, the hand-off and the data path joined, the ADC's samples in
 # and the MAC's events out, against the closed loop of the hand-off's and the data path's

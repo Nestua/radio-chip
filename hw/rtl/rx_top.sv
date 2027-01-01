@@ -22,7 +22,7 @@ module rx_top
     parameter int W         = SEARCH_W
 ) (
     input  wire logic                     clk,
-    input  wire logic                     rst_n,       // synchronous, active low
+    input  wire logic                     rst_n,       // synchronous, active low, two cycles at least
     input  wire logic [15:0]              ratio,
     input  wire logic                     search_en,   // detector A's search, with each sample (Q18)
     input  wire logic [THETA_BITS-1:0]    theta,       // detector A's θ² = theta/2^THETA_SHIFT (Q18)
