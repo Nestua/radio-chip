@@ -84,8 +84,9 @@ these, unbiased, at 6–25 dB; also not below the Cramér–Rao bound.
 
 ### Fixed point (R0-08b, after the float reference passes G1)
 Correlators, the product comparison, a CORDIC for ∠, an NCO, the sign-quantised filters. Budget:
-Pd/Pfa unchanged within Monte-Carlo noise, CFO RMS within +10 % of float, timing identical in
-≥ 99.9 % of frames.
+Pd/Pfa unchanged within Monte-Carlo noise, CFO RMS within +10 % of float, the start of the packet
+within two samples of float's and no more frames lost by it (the founder, 2027-01-01, Q47; until
+then: identical in ≥ 99.9 % of frames).
 
 ### Gates
 - **G1 (R0-08a)**, references we did not write:
@@ -443,7 +444,8 @@ The fixed-point model `RxFrontFixed` (`crates/radio-phy/src/rx_front_fixed.rs`) 
 ### G2 budget (from the G0 entry) and method
 Pd within Monte-Carlo noise of the float model; false alarms: zero in 6·10⁷ noise samples at
 several input levels, plus a 10⁹-sample tail for the chosen widths; CFO RMS ≤ +10 % of the
-float model's; timing (fft_start) identical in ≥ 99.9 % of frames both acquire. Frames: the
+float model's; timing (fft_start) within two samples in every frame both acquire, no more frames lost by it
+(since 2027-01-01, Q47; before: identical in ≥ 99.9 %). Frames: the
 R0-08a scenes scaled so the packet's RMS sits at −15 dBFS (AGC settled; PAPR headroom ≈ 15 dB),
 AWGN 4/10/25 dB and TGn D 9 dB, CFO ±235 kHz, fractional delay. Each width is swept with the
 others generous, the smallest meeting the budget taken, then the joint set verified by the gate
@@ -8608,9 +8610,9 @@ ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its 
 
 **Open:** the price goes back to ADR 0013, as its amendment asks (Q45, the founder): 0.76 mm² by count with the products shared, 0.86 as drawn.
 
-## 2026-12-31 — Open question 12: shorter long-training taps, frames and area (R0-19; waits for the founder, Q47)
+## 2026-12-31 — Open question 12: shorter long-training taps, frames and area (R0-19; approved 2027-01-01, Q47)
 
-**With taps of 6 or 4 bits instead of 8 the receiver loses no more frames, and the front is 0.24 or 0.37 mm² smaller. Below 7 bits the G2 rule on the start of a packet is broken**, so the width needs a decision on that rule. This branch holds the change at 6 bits; it is not merged before that.
+**With taps of 6 or 4 bits instead of 8 the receiver loses no more frames, and the front is 0.24 or 0.37 mm² smaller. Below 7 bits the G2 rule on the start of a packet is broken**, so the width needed a decision on that rule: the next entry.
 
 **Frames** (`rxper taps 3000`: twelve points, 36 000 paired frames, AWGN and TGn B, D, E, 6, 18 and 54 Mb/s, 0 to 45 dB):
 
@@ -8634,4 +8636,22 @@ ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its 
 | 4 bits | 3.541 | 0.467 | 0.458 |
 
 **G3 at 6 bits:** `ltf_corr`, `search`, `search_alone`, `decide`, `decide_t1`, `front`, `handoff`, `handoff_n`, `rx_top`, `rx_top_n` 0 mismatches. One scene of `decide.txt` needed a longer search by its generator (a burst's length varies with the seed now).
+
+## 2027-01-01 — The G2 rule on the start changed, taps of 6 bits (R0-19; the founder's yes to Q47)
+
+**The rule now:** the start within two samples of the float receiver's, and no more frames lost by it. It was: the same start in 99.9 % of the frames. The old rule counted shifts of one sample, which cost nothing behind a guard interval of 16; the new one counts what they do.
+
+**Where it is checked**
+- `fixed_point_meets_the_g2_budget_on_frames` and `rxfront g2joint`: every start within two samples, on the scenes of the G2 budget.
+- `the_fixed_start_loses_no_more_frames_than_the_float_one` (new): 4 000 whole frames at four points of TGn B, D and E near the decoder's limit, the same samples decoded from the integer front's start and from the float one's wherever they differ.
+
+| Taps | frames both acquire | other start | lost, integer start | lost, float start | |
+|---|---|---|---|---|---|
+| 6 bits | 3 893 | 6 | 1 | 1 | passes |
+| 3 bits | 3 890 | 49 | 15 | 14 | refused |
+| 2 bits | 3 867 | 347 | 71 | 68 | refused, five starts also wrong by more than two samples |
+
+**One frame breaks the two samples, and the float receiver is the one in error.** TGn B at 5 dB: the float front starts 67 samples early, the integer one does not; the same with taps of 6, 8 and 10 bits. So on these harder frames a start further off than two samples is allowed only where the integer one is the nearer to the true beginning. On the scenes of the budget there is no such exception.
+
+**The price:** with a tone behind the short symbols 242 false acquisitions of 40 000 instead of 213 (table above); the difference is 1.4 of its own standard deviations.
 
