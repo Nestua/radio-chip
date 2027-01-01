@@ -8640,6 +8640,8 @@ ADR 0013 (2026-12-22) put the second searching chain at about 0.45 mm² and its 
 
 ## 2027-01-01 — The G2 rule on the start changed, taps of 6 bits (R0-19; the founder's yes to Q47)
 
+**Approved by the founder with its exception, its tolerance and its price, as they stand below (2027-01-01, PR #319).**
+
 **The rule now:** the start within two samples of the float receiver's, and no more frames lost than before the change, with taps of 8 bits. It was: the same start in 99.9 % of the frames. The old rule counted shifts of one sample, which cost nothing behind a guard interval of 16; the new one counts what they do.
 
 **Where it is checked**
@@ -8667,7 +8669,7 @@ An independent review found the test's first form decided by one frame, and its 
 
 **RTL:** the widths follow `TAP_BITS`; the product by the taps' energy in `rx_decide` takes its width from the constant now, 15 bits instead of 20; `decide` and lint pass.
 
-**ADR 0011:** the correlators' products are 14 × 6 and 13 × 6 bits now, under the width from which a module is a duty. They stay `smul_alone`, because the blocks are written for any `TAP_BITS` and from 8 bits on the rule asks for it. No path was measured without them, and that is not a reason the ADR names (its amendment of 2026-12-05 asks for a failed path): it goes to the founder with the merge.
+**ADR 0011:** the correlators' products are 14 × 6 and 13 × 6 bits now, under the width from which a module is a duty. They stay `smul_alone`, because the blocks are written for any `TAP_BITS` and from 8 bits on the rule asks for it. No path was measured without them, so the ADR has an amendment of this date for it, approved by the founder.
 
 The area runs of the entry above are of `245eb30`, in main as `5848b25` (#311). The front's RTL has changed since (#314, #317), so the 0.24 mm² is a difference measured there.
 
