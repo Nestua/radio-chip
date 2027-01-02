@@ -85,6 +85,7 @@ foreach {n w} [list {u_front.u_search.u_ring.g_banks.g_bank\[0\].u_b.g_macros.g2
 proc colh {col g} { set t [expr {-$g}]; foreach {n w} $col { set t [expr {$t + $w + $g}] }; return $t }
 # In a core too low for the column and the bottom row in one corner (R0-19: the whole at 60 %, 3.9 mm)
 # the latch's line goes from the column to the top edge, left of the three histories.
+set gd 0.0
 if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
   set cl {u_front.u_latch.u_cline.g_macro512.u_m}
   set i [lsearch -exact $col $cl]
@@ -92,11 +93,15 @@ if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
     set col [lreplace $col $i [expr {$i + 1}]]
     pm $cl [expr {($x0 + $x1 - 3 * $w512 - 2 * $g) / 2.0 - $g - $w512}] [expr {$y1 - $e - $h512}] R0
   }
+  # Detector A's memory 100 um further from its neighbours, as far as there is room: at 40 um the router
+  # left its last violations at the memory's upper edge in co58 and co61.
+  set gd [expr {min(100.0, ($y1 - $y0 - [colh $col $g] - 2 * ($e + $h + $g)) / 2.0)}]
 }
-set hc [colh $col $g]
+set hc [expr {[colh $col $g] + 2 * $gd}]
 if {$hc + 2 * ($e + $h + $g) > $y1 - $y0} { error "the core is too low for the left column of SRAMs" }
 set yc [expr {($y0 + $y1 - $hc) / 2.0}]
 foreach {n w} $col {
-  pm $n [expr {$x0 + $e}] $yc R90
-  set yc [expr {$yc + $w + $g}]
+  set d [expr {$n eq {u_front.u_det.u_mem.g_macro512.u_m} ? $gd : 0.0}]
+  pm $n [expr {$x0 + $e}] [expr {$yc + $d}] R90
+  set yc [expr {$yc + $w + $g + 2 * $d}]
 }
