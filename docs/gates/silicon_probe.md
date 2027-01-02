@@ -5868,3 +5868,20 @@ Two registers fail and nothing else: `gq_eq[1]` and `gq_gt[1]` of `rx_decide`, �
 | Power: 54 Mb/s, 6 Mb/s, noise, clock only | 135.4, 93.6, 53.1, 15.9 mW | 135.4, 93.4, 53.4, 15.9 |
 
 0 wrong outputs (`ctsx/wp69`). It costs nothing measurable, so `rx_all.sh` now sets 25 unless told otherwise. For a fab: a little more than 25, and the same kind of margin for the slew (`SLEW_MARGIN`), not tried.
+
+**At 65 % with the margin: `co66` closes, +0.18 ns, a die of 13.92 mm².** `co64` again (`gd34`, `cp51`, seed 2) with `CAP_MARGIN=25` and nothing else changed:
+
+| | `co65` (60 %) | `co64` (65 %) | **`co66` (65 %, the margin)** |
+|---|---|---|---|
+| Setup, typical corner, 160 MHz | +0.22 ns | −0.06 | **+0.18** |
+| Die | 15.07 mm² | 13.92 | **13.92** |
+| Cells and macros | 8.55 mm² | 8.55 | 8.56 |
+| Routing, antenna violations | 0, 0 | 0, 0 | **0, 0** |
+| Nets over their maximum capacitance; pins over the slew | 3; 3 | 35; 9 | 9; 7 |
+| Hold: typical, fast, slow corner | +0.29, +0.15, +0.47 ns | +0.38, +0.24, +0.59 | +0.39, +0.25, +0.52 |
+| Hold, the least at the blocks' pins | +0.19 ns | +0.20 | +0.18 |
+| Setup, slow corner | −3.27 ns | −3.75 | −3.43 |
+| Power: 54 Mb/s, 6 Mb/s, noise, clock only | 135.4, 93.4, 53.4, 15.9 mW | 134.9, 93.0, 52.7, 15.7 | 135.0, 93.2, 53.0, 15.9 |
+| IR drop, 54 Mb/s | 0.13 % | 0.17 % | 0.10 % |
+
+0 wrong outputs (`ctsx/wp70`). One pair of runs: how much of the 0.24 ns is the margin's and how much another placement's is not known. The slowest paths are detector A's products (+0.18) and the search's greatest energy into the decision (+0.19).
