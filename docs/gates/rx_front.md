@@ -8687,4 +8687,21 @@ The area runs of the entry above are of `245eb30`, in main as `5848b25` (#311). 
 
 **Mutants, both refused by `latch` and by `decide`:** the older word read one sample off; the request a clock early.
 
-**The netlist** of the whole with it (`gd33`, source `798c05a`): `rx_top` 0 mismatches on 92 816 samples, 10.908 mm² by synthesis against `gd32`'s 10.970, which is main.
+**The netlist** of the whole with it (`gd33`, source `798c05a`): `rx_top` 0 mismatches on 92 816 samples, 10.908 mm² by synthesis against `gd32`'s 10.970, which was main before the taps of 6 bits.
+
+**Power, measured on a layout: some 3 mW less whenever samples come.** `co60` is `co57`'s set-up, blocks and seed with this netlist (`cp46`, 55 %); powers from recorded switching, 0 wrong outputs in both (`ctsx/wp61`, `ctsx/wp64`):
+
+| | `co57` | `co60` | |
+|---|---|---|---|
+| The latch's memory, samples coming | 4.32 mW | 1.44 | **−2.88** |
+| All SRAMs of the top: 54 Mb/s, 6 Mb/s, noise | 19.8, 17.2, 14.6 mW | 16.9, 14.3, 11.7 | −2.9 |
+| The whole, 54 Mb/s | 136.3 mW | 132.3 | −4.0 |
+| The whole, 6 Mb/s | 94.8 mW | 90.9 | −3.9 |
+| The whole, noise | 54.6 mW | 51.3 | −3.3 |
+| The whole, clock only | 17.1 mW | 17.5 | +0.4 |
+| Setup, typical corner | +0.18 ns | +0.35 | |
+| Die | 16.75 mm² | 17.04 | |
+
+The memory's 2.88 mW is the change's own: 4.3 mW for two writes and four reads a sample, 1.4 for the writes. The rest of the difference and the clock tree's 0.4 mW the other way are also of another placement. The die follows the netlist's area by synthesis, 10.746 mm² for `co57`'s and 10.908 for this; between `gd32` and this one, which differ in the latch alone, it is 0.06 mm² the other way. `co60` has no routing violation, one antenna left, hold +0.38, +0.24, +0.55 ns (typical, fast, slow).
+
+**After the rebase onto the taps of 6 bits** (`r0-19-latch-event`): the vectors made anew, `decide` and `latch` 0 mismatches.
