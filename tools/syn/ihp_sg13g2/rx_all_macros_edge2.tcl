@@ -59,7 +59,13 @@ set wb [expr {6 * $g}]
 foreach w $bw { set wb [expr {$wb + $w}] }
 if {$wb + 2 * $e > $x1 - $x0} {
   set bn [lreplace $bn 2 2]; set bw [lreplace $bw 2 2]; set wb [expr {$wb - $w22 - $g}]
-  pm $ug [expr {($x0 + $x1 - $wb) / 2.0 + $w22 + $g}] [expr {$y0 + $e + $h + 2 * $g}] MX
+  # Narrower still (at 65 %, 3.7 mm): the small one of the deinterleaver's first bank over its large one.
+  set ub {u_data.u_n.u_deint.u_bank0.g_macros.g22\[0\].u_m}
+  set two [expr {$wb + 2 * $e > $x1 - $x0}]
+  if {$two} { set bn [lreplace $bn 3 3]; set bw [lreplace $bw 3 3]; set wb [expr {$wb - $w22 - $g}] }
+  set xb [expr {($x0 + $x1 - $wb) / 2.0}]
+  pm $ug [expr {$xb + $w22 + $g}] [expr {$y0 + $e + $h + 2 * $g}] MX
+  if {$two} { pm $ub [expr {$xb + 2 * ($w22 + $g)}] [expr {$y0 + $e + $h + 2 * $g}] MX }
 }
 row [expr {$y0 + $e}] 0 MX $bn $bw [lrepeat [llength $bw] $h] $x0 $x1 $g
 row [expr {$y1 - $e}] 1 R0 [list \
