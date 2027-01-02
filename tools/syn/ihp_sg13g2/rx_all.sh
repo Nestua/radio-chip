@@ -18,6 +18,10 @@
 # the whole and the 512-word history macro's short before (silicon_probe.md, 2026-11-30 and
 # 12-02). HOLD_SLACK_MARGIN=<ns> in the environment gives another.
 #
+# CAP_MARGIN=<percent> (25 unless given): how far under the capacitance limit the repair of the
+# nets aims. It works on estimates, and the extracted wires are up to 27 % heavier: without it
+# the whole ended with 33 nets over their limit, with it with 3 (silicon_probe.md, 2027-01-02).
+#
 # Rows are cut 20.5 um to either side of every macro, so that the 40 um between two macros
 # of a row holds none. The grid serves the rails of such a gap by a stripe in it, and where
 # a stripe of the regular pitch only grazes the gap's edge no via is made and none is added:
@@ -156,6 +160,8 @@ sed -e 's/rx_handoff_data/rx_all/g' -e "s|/work/rx_all.sv|$front /work/rx_all.sv
     "$M/rx_handoff_data/config.mk" > "$t/rx_all/config.mk"
 echo 'cut_rows -halo_width_x 20.5' > "$t/rx_all/tapcell.tcl"
 echo 'export TAPCELL_TCL = /work/rx_all/tapcell.tcl' >> "$t/rx_all/config.mk"
+sed -i '/^export CAP_MARGIN/d' "$t/rx_all/config.mk"
+echo "export CAP_MARGIN = ${CAP_MARGIN:-25}" >> "$t/rx_all/config.mk"
 if [ -n "$SETUP_SLACK_MARGIN" ]; then
     sed -i '/^export SETUP_SLACK_MARGIN/d' "$t/rx_all/config.mk"
     echo "export SETUP_SLACK_MARGIN = $SETUP_SLACK_MARGIN" >> "$t/rx_all/config.mk"

@@ -5824,3 +5824,47 @@ Two registers fail and nothing else: `gq_eq[1]` and `gq_gt[1]` of `rx_decide`, �
 - The slowest path is the search's greatest energy into the decision's (+0.19), then detector A's products (+0.23).
 
 **Another placement at 60 % does not route: `co58`** (netlist `gd30`, seed 1, otherwise the same blocks) was stopped with 6 violations, three of them shorts, after 52 iterations of the detailed router; from the 50th on the number did not change. All are at the upper right corner of detector A's SRAM (`u_front.u_det.u_mem`, its edge at 278, 2288 µm), on Metal4, where the search ring's next SRAM stands 40 µm above it. `co59` has the same gap there, so the corner is tight and the seed decides. If later placements stick there, the ring's two upper SRAMs can go up: some 100 µm are free above them in `co58`. Not tried.
+
+## 2027-01-02 — The whole with taps of 6 bits at 60 %: a die of 15.07 mm² (R0-19)
+
+**`co62`: +0.18 ns, a die of 15.07 mm² against `co59`'s 15.52, no routing violation, one antenna left.** The netlist `gd34` (`src-sp11`, main as of #319; `rx_top` on it 0 mismatches over 92 816 samples; 10.702 mm² by synthesis against `gd32`'s 10.970), the same blocks, seed and settings as `co59`, the placement of `c3263d6` (set-up `cp49`):
+
+| | `co59` (8 bits) | **`co62` (6 bits)** | `co61` (6 bits, `co59`'s placement) |
+|---|---|---|---|
+| Setup, typical corner, 160 MHz | +0.19 ns | **+0.18** | +0.18 |
+| Die | 15.52 mm² | **15.07** | 15.07 |
+| Cells and macros | 8.77 mm² | 8.55 | 8.55 |
+| Routing violations | 0 | **0** | 10 |
+| Antenna violations | 0 | 1 | 0 |
+| Hold: typical, fast, slow corner | +0.37, +0.22, +0.46 ns | +0.30, +0.22, +0.42 | +0.37, +0.24, +0.47 |
+| Hold, the least at the hardened blocks' pins | +0.19 ns | +0.16 | |
+| Setup, slow corner | −3.39 ns | −3.40 | −3.33 |
+| Power: 54 Mb/s | 136.0 mW | 135.4 | 134.2 |
+| 6 Mb/s | 93.9 mW | 93.6 | 92.3 |
+| noise | 53.7 mW | 53.1 | 52.5 |
+| clock only | 16.3 mW | 15.9 | 15.3 |
+| IR drop, 54 Mb/s | 0.11 % | 0.13 % | 0.12 % |
+
+- Powers from recorded switching, 0 wrong outputs in every mode (`ctsx/wp65`, `ctsx/wp66`). `co61` and `co62` are the same netlist: the 0.6 to 1.3 mW between them are the placement's, as large as what the shorter taps save.
+- **The corner of detector A's SRAM, cured by room.** `co61` ended with 10 violations at that memory's upper edge, on Metal4, as `co58` did. In `co62` the search ring's SRAMs stand 100 µm further from it: the router reached 0. `rx_all_macros_edge2.tcl` gives the room in a core too low for the whole column and leaves wider cores as they were (compared for cores of 4.06 and 4.80 mm).
+- Left to mend before a fab: the antenna (284 against 200 allowed), 33 nets over their maximum capacitance, 64 over the flow's fan-out limit; none over the slew.
+
+**At 65 %, `co64`: a die of 13.92 mm² that routes clean and misses by 0.06 ns.** As `co62` with `CORE_UTILIZATION=65` and the placement of `413b0a5` (set-up `cp51`), a core of 3.69 mm: 0 routing and 0 antenna violations, setup −0.06 ns with 5 endpoints below zero, all in detector A's products (`p2` to `pph3` and `ppl3`; the next block is at +0.21), hold +0.38, +0.24, +0.59 ns, the least at the blocks' pins +0.20; 134.9, 93.0, 52.7 and 15.7 mW, 0 wrong outputs (`ctsx/wp68`), IR drop 0.17 %; 35 nets over their maximum capacitance, 9 over the slew.
+
+- The bottom row no longer fits: the deinterleaver's small memory of the first bank stands over its large one, as the channel's gains already did at 60 %.
+- A first start at 65 % (`co63`) was stopped: the left column ended 12 µm under the pins of the top edge's memory. The column's room now counts that memory's height; the script gives the same places as before for cores of 3.85 mm and more.
+
+**The nets over their capacitance limit: 33 to 3, by a margin in the repair (`co65`).** In `co62` the flow's own count was 3 after global routing and 33 in the finished layout: the repair works on estimated wires, and the extracted ones were heavier, the worst 27 % over the limit (0.38 pF of 0.30). `co65` is `co62` with `CAP_MARGIN=25`, which makes the repair aim 25 % under the limit, and nothing else changed:
+
+| | `co62` | **`co65`** |
+|---|---|---|
+| Nets over their maximum capacitance | 33 | **3** (the worst 0.31 of 0.30 pF) |
+| Pins over the maximum slew | 0 | 3 (0.52 of 0.48 ns at the most, at memories' inputs) |
+| Setup, typical corner | +0.18 ns | **+0.22** |
+| Routing, antenna violations | 0, 1 | **0, 0** |
+| Hold: typical, fast, slow corner | +0.30, +0.22, +0.42 ns | +0.29, +0.15, +0.47 |
+| Hold, the least at the blocks' pins | +0.16 ns | +0.19 |
+| Die; cells and macros | 15.07; 8.55 mm² | 15.07; 8.55 |
+| Power: 54 Mb/s, 6 Mb/s, noise, clock only | 135.4, 93.6, 53.1, 15.9 mW | 135.4, 93.4, 53.4, 15.9 |
+
+0 wrong outputs (`ctsx/wp69`). It costs nothing measurable, so `rx_all.sh` now sets 25 unless told otherwise. For a fab: a little more than 25, and the same kind of margin for the slew (`SLEW_MARGIN`), not tried.

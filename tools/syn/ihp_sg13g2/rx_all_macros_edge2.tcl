@@ -59,7 +59,13 @@ set wb [expr {6 * $g}]
 foreach w $bw { set wb [expr {$wb + $w}] }
 if {$wb + 2 * $e > $x1 - $x0} {
   set bn [lreplace $bn 2 2]; set bw [lreplace $bw 2 2]; set wb [expr {$wb - $w22 - $g}]
-  pm $ug [expr {($x0 + $x1 - $wb) / 2.0 + $w22 + $g}] [expr {$y0 + $e + $h + 2 * $g}] MX
+  # Narrower still (at 65 %, 3.7 mm): the small one of the deinterleaver's first bank over its large one.
+  set ub {u_data.u_n.u_deint.u_bank0.g_macros.g22\[0\].u_m}
+  set two [expr {$wb + 2 * $e > $x1 - $x0}]
+  if {$two} { set bn [lreplace $bn 3 3]; set bw [lreplace $bw 3 3]; set wb [expr {$wb - $w22 - $g}] }
+  set xb [expr {($x0 + $x1 - $wb) / 2.0}]
+  pm $ug [expr {$xb + $w22 + $g}] [expr {$y0 + $e + $h + 2 * $g}] MX
+  if {$two} { pm $ub [expr {$xb + 2 * ($w22 + $g)}] [expr {$y0 + $e + $h + 2 * $g}] MX }
 }
 row [expr {$y0 + $e}] 0 MX $bn $bw [lrepeat [llength $bw] $h] $x0 $x1 $g
 row [expr {$y1 - $e}] 1 R0 [list \
@@ -85,6 +91,7 @@ foreach {n w} [list {u_front.u_search.u_ring.g_banks.g_bank\[0\].u_b.g_macros.g2
 proc colh {col g} { set t [expr {-$g}]; foreach {n w} $col { set t [expr {$t + $w + $g}] }; return $t }
 # In a core too low for the column and the bottom row in one corner (R0-19: the whole at 60 %, 3.9 mm)
 # the latch's line goes from the column to the top edge, left of the three histories.
+set gd 0.0
 if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
   set cl {u_front.u_latch.u_cline.g_macro512.u_m}
   set i [lsearch -exact $col $cl]
@@ -92,11 +99,17 @@ if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
     set col [lreplace $col $i [expr {$i + 1}]]
     pm $cl [expr {($x0 + $x1 - 3 * $w512 - 2 * $g) / 2.0 - $g - $w512}] [expr {$y1 - $e - $h512}] R0
   }
+  # Detector A's memory 100 um further from its neighbours, as far as there is room: at 40 um the router
+  # left its last violations at the memory's upper edge in co58 and co61
+  # (the top edge's memories are $h512 high, and the line's pins look down on the column: in co63 the column
+  # ended 12 um under them).
+  set gd [expr {max(0.0, min(100.0, ($y1 - $y0 - [colh $col $g] - 2 * ($e + $h512 + $g)) / 2.0))}]
 }
-set hc [colh $col $g]
+set hc [expr {[colh $col $g] + 2 * $gd}]
 if {$hc + 2 * ($e + $h + $g) > $y1 - $y0} { error "the core is too low for the left column of SRAMs" }
 set yc [expr {($y0 + $y1 - $hc) / 2.0}]
 foreach {n w} $col {
-  pm $n [expr {$x0 + $e}] $yc R90
-  set yc [expr {$yc + $w + $g}]
+  set d [expr {$n eq {u_front.u_det.u_mem.g_macro512.u_m} ? $gd : 0.0}]
+  pm $n [expr {$x0 + $e}] [expr {$yc + $d}] R90
+  set yc [expr {$yc + $w + $g + 2 * $d}]
 }
