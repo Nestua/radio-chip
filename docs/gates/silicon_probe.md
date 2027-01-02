@@ -5885,3 +5885,16 @@ Two registers fail and nothing else: `gq_eq[1]` and `gq_gt[1]` of `rx_decide`, �
 | IR drop, 54 Mb/s | 0.13 % | 0.17 % | 0.10 % |
 
 0 wrong outputs (`ctsx/wp70`). One pair of runs: how much of the 0.24 ns is the margin's and how much another placement's is not known. The slowest paths are detector A's products (+0.18) and the search's greatest energy into the decision (+0.19).
+
+**Detector A's operands in registers of their own; `co67` misses by one path, and not by this one.** The slowest path of `co64` and `co66` starts at the multiplexers in front of detector A's shared multipliers. `det_a.sv` now chooses the operands a clock earlier and registers them (`cx`, `px`); no cycle moves, and the multipliers' inputs change twice a sample instead of three times.
+
+- G3: `make -C hw det latch search front` 0 mismatches; three mutants of the choice refused by `det` (998, 7 166 and 1 599 mismatches). Netlist `gd35` (`src-sp12`): `rx_top` 0 mismatches over 92 816 samples, 10.736 mm² by synthesis against `gd34`'s 10.702.
+- `co67` is `co64`'s set-up with that netlist (65 %, seed 2, without the margin): 0 routing and 0 antenna violations, hold +0.37, +0.22, +0.45 ns, the least at the blocks' pins +0.19, 0 wrong outputs (`ctsx/wp71`), **setup −0.38 ns with one endpoint below zero**: the channel estimate's square (`rx_chan_slice`, `s2_re` to `s3_pr`), where the repair of the timing after global routing left more than forty buffers in series. The next path is at +0.28 ns, detector A's products (`co64`: −0.06).
+- No power saved: 135.6, 93.6, 53.0 and 16.4 mW against `co64`'s 134.9, 93.0, 52.7 and 15.7, a difference within the placement's. The registers stay for the timing alone, on the evidence of one pair of runs.
+- 39 nets over their maximum capacitance (`co64`: 35), as expected without the margin.
+
+**At 70 %, the same chains of buffers in the hand-off: two placements stopped.** With `gd34` and the margin, the repair put more than fifty buffers in series into the hand-off's comparisons of sums (`tkn` to `mark_v`, `rx_handoff_n.sv`). `co68` (seed 2) stood at −3.57 ns after the clock tree and −5.5 after the repair that follows global routing; `co69` (seed 1) at −2.43 ns and about −3.4, in the same block. Both were stopped there; neither is a finished layout.
+
+- The comparisons (the reader at the stream's end, and the reader overrun) are now two instances of `sumge_alone`, as ADR 0011 asks of wide sums. The same function: no sum there passes the counters' bits.
+- G3: `make -C hw handoff handoff_n handoff_forced lint` 0 mismatches in all twelve runs; two mutants (each constant off by one) refused by `handoff` (6 and 31 317 mismatches). `handoff_forced` does not see either.
+- Netlist `gd36` (`src-sp13`, `9bca2f3`, with both changes): `rx_top` 0 mismatches over 92 816 samples, 10.693 mm² by synthesis.
