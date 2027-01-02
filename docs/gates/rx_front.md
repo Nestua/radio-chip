@@ -8707,3 +8707,5 @@ The memory's 2.88 mW is the change's own: 4.3 mW for two writes and four reads a
 **After the rebase onto the taps of 6 bits** (`4ba0db9`): the vectors made anew, `decide` and `latch` 0 mismatches.
 
 **A hole in the gate, found by the independent review (2027-01-02) and closed.** The request now comes out of the read's own registers, so their reset matters. `tb_latch` reset the chain 15 clocks or more after an event, when the read is over: with the reset of `rs` taken out, or that of the flags behind it, `latch` and `decide` passed. The bench now runs the start of each segment with an event again behind a reset at each of the 32 clocks after that event's sample. `make -C hw latch`: 0 mismatches in all seven runs; at R = 31/3, D = 3, the first, the mutant without `rs`'s reset gives 2 071 and the one without the flags' 1 014. The review found no fault in the block or the schedule.
+
+`scripts/check.sh` at `da2046d`: all gates green.
