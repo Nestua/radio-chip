@@ -5853,3 +5853,18 @@ Two registers fail and nothing else: `gq_eq[1]` and `gq_gt[1]` of `rx_decide`, �
 
 - The bottom row no longer fits: the deinterleaver's small memory of the first bank stands over its large one, as the channel's gains already did at 60 %.
 - A first start at 65 % (`co63`) was stopped: the left column ended 12 µm under the pins of the top edge's memory. The column's room now counts that memory's height; the script gives the same places as before for cores of 3.85 mm and more.
+
+**The nets over their capacitance limit: 33 to 3, by a margin in the repair (`co65`).** In `co62` the flow's own count was 3 after global routing and 33 in the finished layout: the repair works on estimated wires, and the extracted ones were heavier, the worst 27 % over the limit (0.38 pF of 0.30). `co65` is `co62` with `CAP_MARGIN=25`, which makes the repair aim 25 % under the limit, and nothing else changed:
+
+| | `co62` | **`co65`** |
+|---|---|---|
+| Nets over their maximum capacitance | 33 | **3** (the worst 0.31 of 0.30 pF) |
+| Pins over the maximum slew | 0 | 3 (0.52 of 0.48 ns at the most, at memories' inputs) |
+| Setup, typical corner | +0.18 ns | **+0.22** |
+| Routing, antenna violations | 0, 1 | **0, 0** |
+| Hold: typical, fast, slow corner | +0.30, +0.22, +0.42 ns | +0.29, +0.15, +0.47 |
+| Hold, the least at the blocks' pins | +0.16 ns | +0.19 |
+| Die; cells and macros | 15.07; 8.55 mm² | 15.07; 8.55 |
+| Power: 54 Mb/s, 6 Mb/s, noise, clock only | 135.4, 93.6, 53.1, 15.9 mW | 135.4, 93.4, 53.4, 15.9 |
+
+0 wrong outputs (`ctsx/wp69`). It costs nothing measurable, so `rx_all.sh` now sets 25 unless told otherwise. For a fab: a little more than 25, and the same kind of margin for the slew (`SLEW_MARGIN`), not tried.
