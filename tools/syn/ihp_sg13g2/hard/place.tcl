@@ -20,8 +20,9 @@ if {[info exists ::env(HARD_PLACE)] && $::env(HARD_PLACE) eq "column"} {
     set w [expr {[[$inst getMaster] getWidth] / double($dbu)}]
     set hh [expr {[[$inst getMaster] getHeight] / double($dbu)}]
     if {$y + $hh > $y1 - $e} {
-      # No room over the last one (the three are 3.56 mm with their gaps: the whole at 70 %): beside it,
-      # on the side of the core, their middles at one height.
+      # No room over the last one (the three are 3.56 mm with gaps of 160: the whole at 70 %): beside it,
+      # on the side of the core, their middles at one height. (The room is counted to the top edge, not
+      # to the memories on it: with the gap of 80 in that core the last one overlaps one of them.)
       set px [expr {$px - $gh - $w}]
       pm [$inst getName] $px [expr {$py - $hh / 2.0}] R0
       continue

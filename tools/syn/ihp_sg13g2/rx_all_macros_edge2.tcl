@@ -95,7 +95,7 @@ if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
     set col [lreplace $col $i [expr {$i + 1}]]
     # (in a core narrower than some 3.67 mm the four stand that much right of the middle)
     set xcl [expr {($x0 + $x1 - 3 * $w512 - 2 * $g) / 2.0 - $g - $w512}]
-    if {$xcl < $x0} { set ts [expr {$x0 + $e - $xcl}] }
+    if {$xcl < $x0 + $e} { set ts [expr {$x0 + $e - $xcl}] }
     pm $cl [expr {$xcl + $ts}] [expr {$y1 - $e - $h512}] R0
   }
   # Detector A's memory 100 um further from its neighbours, as far as there is room: at 40 um the router
