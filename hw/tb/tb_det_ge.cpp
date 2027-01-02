@@ -2,9 +2,9 @@
 // 2^THETA_SHIFT·(c_re² + c_im²) ≥ theta·P1·P2, as stages 3 and 4 make it (each square as
 // three half-width products with an offset, P1·P2 gated by each bit of the register theta
 // (Q18), summed in lib/sumge_alone.sv), against exact
-// 128-bit arithmetic. The registers of stage 2 (c_re, c_im, p1, p2) are written from here and
-// the comparison's output read two clocks on, with no sample going in: stage 2's valid is
-// written with them.
+// 128-bit arithmetic. The registers of stage 2 (c_re, c_im, p1, p2, and the multipliers' first
+// operands cx, px) are written from here and the comparison's output read two clocks on, with
+// no sample going in: stage 2's valid is written with them.
 // Why it exists: det's vectors come through a 12-bit ADC and keep |C| under 2^29, so the upper
 // bits of each half and the equality are in no vector; three mutants of the recombination
 // passed every other gate (docs/gates/rx_front.md, 2026-11-30, the review).
@@ -34,6 +34,7 @@ using i128 = __int128;
 constexpr int THETA_BITS = 10;
 constexpr int THETA_SHIFT = 10;
 constexpr uint32_t P_MAX = 0x7fffffffu;  // P_W = 31 bits
+constexpr int PL = 16;                   // det_a's lower half of P2
 
 std::mt19937_64 rng(0x5063e002);
 Vdet_a* dut;
@@ -71,6 +72,10 @@ void check(int32_t cr, int32_t ci, uint32_t p1, uint32_t p2) {
     r->det_a__DOT__c_im = static_cast<uint32_t>(ci);
     r->det_a__DOT__p1 = p1;
     r->det_a__DOT__p2 = p2;
+    // The operands of stage 3's first clock, which stage 1 loads together with c_re and p2 (that
+    // loading is det's to check); the second clock's, c_im and p2's upper half, det_a loads here.
+    r->det_a__DOT__cx = static_cast<uint32_t>(cr);
+    r->det_a__DOT__px = p2 & ((1u << PL) - 1);
     r->det_a__DOT__v2 = 1;  // stage 3 takes stage 2's registers with their valid only
     dut->theta = static_cast<uint32_t>(theta);
     tick();

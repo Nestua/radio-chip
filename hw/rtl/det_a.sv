@@ -362,6 +362,10 @@ module det_a
     // The two components, and the two halves of P2 below, go through one set of multipliers
     // in two clocks (v2, v3): a sample comes once in 7 at the fewest, and c, p1 and p2 hold.
     // Each in a module of its own (lib/smul_alone.sv, mul_alone.sv; ADR 0011), exact.
+    // Each clock's operand stands in a register of its own (cx, px), loaded a clock ahead: the
+    // choice by v3 before the multipliers was the whole's slowest path at 65 % of its core
+    // (silicon_probe.md, 2027-01-02). They hold after the second clock, so the multipliers'
+    // inputs change twice a sample and not three times.
     logic [C_W-1:0]         cx;                    // the component of this clock
     logic signed [H-1:0]    ch;
     logic [H-1:0]           cl;
@@ -376,10 +380,17 @@ module det_a
     localparam int PH = P_W - PL;
     logic [PL-1:0]          px;                    // the half of P2 of this clock
     logic [P_W+PL-1:0]      pp;                    // P1 · that half
-    assign cx = v3 ? c_im : c_re;
     assign ch = cx[C_W-1:H];
     assign cl = cx[H-1:0];
-    assign px = v3 ? PL'(p2[P_W-1:PL]) : p2[PL-1:0];
+    always_ff @(posedge clk) begin
+        if (v1) begin                              // for v2: what c_re and p2 take in this clock
+            cx <= add1 ? c_re_n : unsigned'(c_re);
+            px <= add1 ? p2_n[PL-1:0] : p2[PL-1:0];
+        end else if (v2) begin                     // for v3
+            cx <= unsigned'(c_im);
+            px <= PL'(p2[P_W-1:PL]);
+        end
+    end
     smul_alone #(.AW(H), .BW(H))     u_hh (.a(ch), .b(ch), .y(hh));
     mul_alone  #(.AW(H), .BW(H))     u_ll (.a(cl), .b(cl), .y(ll));
     smul_alone #(.AW(H), .BW(H + 1)) u_hl (.a(ch), .b(signed'({1'b0, cl})), .y(hl));

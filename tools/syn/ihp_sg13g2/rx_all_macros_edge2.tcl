@@ -68,11 +68,6 @@ if {$wb + 2 * $e > $x1 - $x0} {
   if {$two} { pm $ub [expr {$xb + 2 * ($w22 + $g)}] [expr {$y0 + $e + $h + 2 * $g}] MX }
 }
 row [expr {$y0 + $e}] 0 MX $bn $bw [lrepeat [llength $bw] $h] $x0 $x1 $g
-row [expr {$y1 - $e}] 1 R0 [list \
-  {u_front.u_decide.u_hist.g_two.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.g_two.u_b.g_macro512.u_m} \
-  {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} \
-  {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m}] \
-  [list $w512 $w512 $w512 $w32 $w32] [list $h512 $h512 $h512 $h $h] $x0 $x1 $g
 # Detector A's windows (R0-19: the products, the powers and the sums S in one memory of
 # 512 x 32) have no room in either row (the top one is 3.6 mm of the core's 4.8, the bottom
 # one 4.3): the macro stands on the left edge, pins towards the core (R90 turns the pins
@@ -92,12 +87,16 @@ proc colh {col g} { set t [expr {-$g}]; foreach {n w} $col { set t [expr {$t + $
 # In a core too low for the column and the bottom row in one corner (R0-19: the whole at 60 %, 3.9 mm)
 # the latch's line goes from the column to the top edge, left of the three histories.
 set gd 0.0
+set ts 0.0
 if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
   set cl {u_front.u_latch.u_cline.g_macro512.u_m}
   set i [lsearch -exact $col $cl]
   if {$i >= 0} {
     set col [lreplace $col $i [expr {$i + 1}]]
-    pm $cl [expr {($x0 + $x1 - 3 * $w512 - 2 * $g) / 2.0 - $g - $w512}] [expr {$y1 - $e - $h512}] R0
+    # (in a core narrower than some 3.67 mm the four stand that much right of the middle)
+    set xcl [expr {($x0 + $x1 - 3 * $w512 - 2 * $g) / 2.0 - $g - $w512}]
+    if {$xcl < $x0 + $e} { set ts [expr {$x0 + $e - $xcl}] }
+    pm $cl [expr {$xcl + $ts}] [expr {$y1 - $e - $h512}] R0
   }
   # Detector A's memory 100 um further from its neighbours, as far as there is room: at 40 um the router
   # left its last violations at the memory's upper edge in co58 and co61
@@ -105,6 +104,11 @@ if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
   # ended 12 um under them).
   set gd [expr {max(0.0, min(100.0, ($y1 - $y0 - [colh $col $g] - 2 * ($e + $h512 + $g)) / 2.0))}]
 }
+row [expr {$y1 - $e}] 1 R0 [list \
+  {u_front.u_decide.u_hist.g_two.u_a.g_macro512.u_m} {u_front.u_decide.u_hist.g_two.u_b.g_macro512.u_m} \
+  {u_ho.u_n.g_slice\[0\].u_slice.u_hist.g_macro512.u_m} \
+  {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[0\].u_slot.g_macros.g32\[0\].u_m} {u_data.u_n.u_sym.g_slice\[0\].u_slice.g_slot\[1\].u_slot.g_macros.g32\[0\].u_m}] \
+  [list $w512 $w512 $w512 $w32 $w32] [list $h512 $h512 $h512 $h $h] [expr {$x0 + $ts}] [expr {$x1 + $ts}] $g
 set hc [expr {[colh $col $g] + 2 * $gd}]
 if {$hc + 2 * ($e + $h + $g) > $y1 - $y0} { error "the core is too low for the left column of SRAMs" }
 set yc [expr {($y0 + $y1 - $hc) / 2.0}]
