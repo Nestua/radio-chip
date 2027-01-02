@@ -210,6 +210,8 @@ module rx_handoff_n
     logic [5:0]          c32_n;
     logic [2:0]          c4_n;
     logic                pat_now, give_up, overrun, declare, flush;
+    logic                tkn_last;      // tkn_n ≥ lastr1: the stream's last sample is taken
+    logic                wr_past;       // wr_off ≥ tkn_n + HISTORY: the reader's next word is overwritten
     assign open_e   = open && !x_end;
     assign mark_e   = mark_v && !x_mark;
     assign tkn_n    = tkn + C_W'(x_smp);
@@ -231,7 +233,15 @@ module rx_handoff_n
     assign c4_n     = 3'(rails_n[0]) + 3'(rails_n[1]) + 3'(rails_n[2]) + 3'(rails_n[3]);
     assign give_up  = pat_now ? c32_n >= 6'(PAT_COUNT) : c4_n >= 3'(CLIP_COUNT);
     // (At a declaration the new packet's registers win whatever this says.)
-    assign overrun  = open1 && tkn_n < lastr1 && tkn_n + C_W'(HISTORY) <= wr_off;
+    // The two sums compared, each a module of its own (lib/sumge_alone.sv, ADR 0011): left in this
+    // body, the layout's repair put more than fifty buffers in series into them in one
+    // placement of the whole (co68, -5.5 ns; docs/gates/silicon_probe.md, 2027-01-02). No sum
+    // here passes C_W bits (wr_off's bound above), so the exact sums compare as these did.
+    sumge_alone #(.W(C_W), .NA(2), .NB(1), .KB(C_W'(TAIL))) u_tkn_last
+        (.a({tkn, C_W'(x_smp)}), .b(hend1), .y(tkn_last));
+    sumge_alone #(.W(C_W), .NA(1), .NB(2), .KB(C_W'(HISTORY))) u_wr_past
+        (.a(wr_off), .b({tkn, C_W'(x_smp)}), .y(wr_past));
+    assign overrun  = open1 && !tkn_last && wr_past;
     // The window's first sample is at most 285 samples old (rx_front.sv): the newest
     // sample written is wr_cnt − 1.
     assign age0_w   = wr_cnt - POS_W'(1) - acq_fft_q;
@@ -315,7 +325,7 @@ module rx_handoff_n
                     // The declaration: the open stream's mark (a packet's if its last
                     // sample was taken), then the new packet.
                     mark_v    <= mark1_v || open1;
-                    mark_k    <= mark1_v ? mark1_k : tkn_n >= lastr1 ? K_PACKET : K_ACQ;
+                    mark_k    <= mark1_v ? mark1_k : tkn_last ? K_PACKET : K_ACQ;
                     open      <= 1'b1;
                     vd        <= 1'b0;
                     hold_q    <= !give_up;
