@@ -20,7 +20,7 @@
 // usage: sim_decide <vectors.txt> <R> <D> <W>   (R at least 8: ltf_corr)
 //
 // Samples come every R clocks, with one more idle clock after every 5th and two after every
-// 13th (idle inputs carry garbage); D flush samples follow a segment. Before each segment the
+// 13th in every other 128 samples, evenly in the rest (idle inputs carry garbage); D flush samples follow a segment. Before each segment the
 // chain is reset four times in the middle of a decision or at its delivery (the segment up to
 // its first acceptance and up to 71 samples and 7 clocks more, a one-clock reset): nothing
 // may come out after it, and nothing of it may reach the run that follows. Before each of
@@ -250,6 +250,7 @@ struct Gate {
         int idle = R - 1;
         if (k % 5 == 4) idle += 1;
         if (k % 13 == 12) idle += 2;
+        if (k / 128 % 2 == 1) idle = R - 1;   // every other 128 samples evenly (rvec's decide_idle)
         for (int i = 0; i < idle && !halted; ++i) tick();
     }
 

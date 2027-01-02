@@ -431,10 +431,10 @@ det_b: vectors/det_b.txt
 	@# 16 power-up states: the count of its history's banks has one value that only a reset clears
 	for s in $$(seq 1 16); do ./obj_dir/det_b/sim_det_b vectors/det_b.txt +verilator+rand+reset+2 +verilator+seed+$$s || exit 1; done
 
-# Three builds: D_SAMPLES = 3 at R = 26/3 (three samples in 26 clocks), 9 and R = 16 (the 10 MHz mode), D_SAMPLES = 4 at R = 7 and
-# at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 7 and 8.
-# With the arbiter's register, detector A's fifth stage (Q15) and its squares' second clock the contract is
-# D_SAMPLES·R ≥ 26: D = 3 at R = 26/3 meets it with nothing to spare (until 2026-12-31 D = 5 at
+# Three builds: D_SAMPLES = 3 at R = 31/3 (three samples in 31 clocks), 11 and R = 16 (the 10 MHz mode), D_SAMPLES = 4 at
+# R = 31/4 and at R = 8 (the decision's schedule), and D_SAMPLES = 5 at R = 7 and 8.
+# With the arbiter's register, detector A's fifth stage (Q15), its squares' second clock and the latch's sum
+# read at the event the contract is D_SAMPLES·R ≥ 31: the two fractions meet it with nothing to spare (until 2026-12-31 D = 5 at
 # R = 5 did; detector A, its windows in one memory, takes a sample in 7 clocks at the fewest).
 # Registers without a reset and the delay line start from random values (rand+reset+2).
 latch: vectors/latch.txt
@@ -445,10 +445,10 @@ latch: vectors/latch.txt
 		$(SRC_latch) tb/tb_latch.cpp -o sim_latch
 	$(VERILATOR) $(VFLAGS) -GD_SAMPLES=5 --Mdir obj_dir/latch/d5 --top-module latch_chain \
 		$(SRC_latch) tb/tb_latch.cpp -o sim_latch
-	./obj_dir/latch/d3/sim_latch vectors/latch.txt 26/3 3 +verilator+rand+reset+2
-	./obj_dir/latch/d3/sim_latch vectors/latch.txt 9 3 +verilator+rand+reset+2
+	./obj_dir/latch/d3/sim_latch vectors/latch.txt 31/3 3 +verilator+rand+reset+2
+	./obj_dir/latch/d3/sim_latch vectors/latch.txt 11 3 +verilator+rand+reset+2
 	./obj_dir/latch/d3/sim_latch vectors/latch.txt 16 3 +verilator+rand+reset+2
-	./obj_dir/latch/d4/sim_latch vectors/latch.txt 7 4 +verilator+rand+reset+2
+	./obj_dir/latch/d4/sim_latch vectors/latch.txt 31/4 4 +verilator+rand+reset+2
 	./obj_dir/latch/d4/sim_latch vectors/latch.txt 8 4 +verilator+rand+reset+2
 	./obj_dir/latch/d5/sim_latch vectors/latch.txt 7 5 +verilator+rand+reset+2
 	./obj_dir/latch/d5/sim_latch vectors/latch.txt 8 5 +verilator+rand+reset+2
@@ -463,7 +463,7 @@ search: vectors/search.txt
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/search/d$${d}w$$w \
 			--top-module search_chain $(SRC_search) tb/tb_search.cpp -o sim_search; \
 		for r in 8 11 16; do \
-			if [ $$((d * r)) -lt 26 ]; then continue; fi; \
+			if [ $$((d * r)) -lt 31 ]; then continue; fi; \
 			./obj_dir/search/d$${d}w$$w/sim_search vectors/search.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done
@@ -504,21 +504,21 @@ decide: vectors/decide.txt
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/decide/d$${d}w$$w \
 			--top-module decide_chain $(SRC_decide) tb/tb_decide.cpp -o sim_decide; \
 		for r in 8 11 16; do \
-			if [ $$((d * r)) -lt 26 ]; then continue; fi; \
+			if [ $$((d * r)) -lt 31 ]; then continue; fi; \
 			./obj_dir/decide/d$${d}w$$w/sim_decide vectors/decide.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done
 
 # The top level at its pins: only the ADC's samples in, only the acquisitions out, on long
 # streams with nothing reset inside them. The builds and clock rates of `decide`, less those
-# that break the latch's contract D·R ≥ 26 (D = 3 at R = 8).
+# that break the latch's contract D·R ≥ 31 (D = 3 at R = 8).
 front: vectors/front.txt
 	rm -rf obj_dir/front && mkdir -p obj_dir/front
 	set -e; for b in $(DECIDE_BUILDS); do d=$${b%.*}; w=$${b#*.}; \
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/front/d$${d}w$$w \
 			--top-module rx_front $(SRC_front) tb/tb_front.cpp -o sim_front; \
 		for r in 8 11 16; do \
-			if [ $$((d * r)) -lt 26 ]; then continue; fi; \
+			if [ $$((d * r)) -lt 31 ]; then continue; fi; \
 			./obj_dir/front/d$${d}w$$w/sim_front vectors/front.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done

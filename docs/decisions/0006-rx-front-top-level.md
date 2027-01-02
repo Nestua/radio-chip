@@ -144,6 +144,10 @@ RTL, an event is known after `det_a` (4 clocks), then the latch read and add, th
   clocks, its event is a clock later, so the count is 26 and the contract D·R ≥ 26. D = 4 at
   R = 8 keeps 6 clocks; D = 3 at R ≥ 9 and D = 4 at R ≥ 7 still hold; D = 5 at R = 5 no longer
   does, and `det_a` takes no samples closer than 7 clocks. `docs/gates/silicon_probe.md`.)*
+  *(Note, 2027-01-02, proposed, waits for the founder (Q48): the latch reads its sum from the
+  delay line at the event and not every sample, its request goes out 5 clocks later, so the count
+  is 31 and the contract D·R ≥ 31. D = 4 at R = 8 keeps 1 clock; D = 3 needs R ≥ 11, D = 4 R ≥ 8,
+  D = 5 R ≥ 7. 2.9 mW less. `docs/gates/rx_front.md`.)*
 - **Rejected:** changing the model so that the step acts from n + Δ. That is a behaviour change
   with G1/G2 reruns and no benefit.
 

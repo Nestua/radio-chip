@@ -2001,11 +2001,22 @@ fn short_frame() -> io::Result<Vec<(f64, f64)>> {
 }
 
 /// The idle clocks the RTL testbenches put before sample n beyond R − 1: one after every
-/// fifth sample and two after every thirteenth (`tb_decide.cpp`, `feed`).
+/// fifth sample and two after every thirteenth (the benches of the hand-off and of `rx_top`;
+/// `tb_decide.cpp` in part, [`decide_idle`]).
 pub(crate) fn tb_idle(n: usize) -> usize {
     match n.checked_sub(1) {
         Some(k) => usize::from(k % 5 == 4) + 2 * usize::from(k % 13 == 12),
         None => 0,
+    }
+}
+
+/// The idle clocks of `tb_decide.cpp`: [`tb_idle`]'s in every other 128 samples, none in the
+/// rest. The CORDIC's requests of a decision meet a latch's at w = 12 and 4 only when whole
+/// multiples of 8 clocks lie between them, 16 and 37 samples with no idle clock.
+fn decide_idle(n: usize) -> usize {
+    match n.checked_sub(1) {
+        Some(k) if k / 128 % 2 == 1 => 0,
+        _ => tb_idle(n),
     }
 }
 
@@ -2068,7 +2079,7 @@ fn decide_segment(
     let cfg = search_config(w);
     let fx = FixedRxConfig::default();
     let timing = DecisionTiming::default();
-    let runs = run_schedule(x, &cfg, &fx, &timing, &tb_idle, &|_| false)
+    let runs = run_schedule(x, &cfg, &fx, &timing, &decide_idle, &|_| false)
         .map_err(|e| io::Error::other(format!("{label} at w = {w}: {e:?}")))?;
     let tap_energy: i128 = ltf_taps(&fx)
         .iter()

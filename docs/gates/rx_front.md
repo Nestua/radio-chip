@@ -8673,3 +8673,39 @@ An independent review found the test's first form decided by one frame, and its 
 
 The area runs of the entry above are of `245eb30`, in main as `5848b25` (#311). The front's RTL has changed since (#314, #317), so the 0.24 mm² is a difference measured there.
 
+## 2027-01-01 — A trial: the latch's delay line read at an event only (R0-19, Q48; branch `r0-19-latch-event`, not to be merged without the founder's word)
+
+**What:** `rx_latch` read its memory four times every sample, for a sum that only a detection event uses. Here the four reads begin at the event. The request to the CORDIC goes out 5 clocks after the event instead of in its cycle.
+
+**The contract, D·R ≥ 31 instead of 26.** `make -C hw latch`: 0 mismatches at 31/3 clocks a sample with D = 3 and at 31/4 with D = 4; at 30/3 and 30/4 the contract's check stops the simulation. The schedule in use, D = 4 at R = 8, keeps 1 clock of 32, where it had 6.
+
+**The decision.** A latch's request now falls on the decision's own at the default back-off (w = 12) in an even stream: the decision then takes 369 clocks instead of 368, of 460. The model's schedule has the 5 clocks as `latch_latency`; `g2_rx_decision` passes.
+
+**Gates** (at `798c05a`): `latch`, `search`, `front`, `handoff`, `decide` 0 mismatches. The first `decide` run, on vectors of the old schedule, differed in 6 cycles by one, the results' values agreeing; with the schedule in the model the vectors were made anew.
+
+**The rhythm of `tb_decide` changed.** With idle clocks all along the segment a coarse request at w = 12 could not meet a latch's any more: they have to be 128 clocks apart, and 15 samples take 125 to 127, 16 at least 133. So every other 128 samples come evenly now (`decide_idle` in `rvec`, the same in the bench), and the gate asks for the meeting as before.
+
+**Mutants, both refused by `latch` and by `decide`:** the older word read one sample off; the request a clock early.
+
+**The netlist** of the whole with it (`gd33`, source `798c05a`): `rx_top` 0 mismatches on 92 816 samples, 10.908 mm² by synthesis against `gd32`'s 10.970, which was main before the taps of 6 bits.
+
+**Power, measured on a layout: some 3 mW less whenever samples come.** `co60` is `co57`'s set-up, blocks and seed with this netlist (`cp46`, 55 %); powers from recorded switching, 0 wrong outputs in both (`ctsx/wp61`, `ctsx/wp64`):
+
+| | `co57` | `co60` | |
+|---|---|---|---|
+| The latch's memory, samples coming | 4.32 mW | 1.44 | **−2.88** |
+| All SRAMs of the top: 54 Mb/s, 6 Mb/s, noise | 19.8, 17.2, 14.6 mW | 16.9, 14.3, 11.7 | −2.9 |
+| The whole, 54 Mb/s | 136.3 mW | 132.3 | −4.0 |
+| The whole, 6 Mb/s | 94.8 mW | 90.9 | −3.9 |
+| The whole, noise | 54.6 mW | 51.3 | −3.3 |
+| The whole, clock only | 17.1 mW | 17.5 | +0.4 |
+| Setup, typical corner | +0.18 ns | +0.35 | |
+| Die | 16.75 mm² | 17.04 | |
+
+The memory's 2.88 mW is the change's own: 4.3 mW for two writes and four reads a sample, 1.4 for the writes. The whole's differences are not a clean before and after: the two netlists (`gd30` of `9e4e463`, `gd33` of `798c05a`) also differ in the chip's reset registers (`rx_all.sv`: three instead of one) and in the placement script, and the placement came out another. Both are from before the taps of 6 bits; `rx_latch`'s logic is the same after them, so the memory's figure stands. The die follows the netlist's area by synthesis, 10.746 mm² for `co57`'s and 10.908 for this; between `gd32` and this one, which differ in the latch alone, it is 0.06 mm² the other way. `co60` has no routing violation, one antenna left, hold +0.38, +0.24, +0.55 ns (typical, fast, slow), a supply drop of 0.18 %.
+
+**After the rebase onto the taps of 6 bits** (`4ba0db9`): the vectors made anew, `decide` and `latch` 0 mismatches.
+
+**A hole in the gate, found by the independent review (2027-01-02) and closed.** The request now comes out of the read's own registers, so their reset matters. `tb_latch` reset the chain 15 clocks or more after an event, when the read is over: with the reset of `rs` taken out, or that of the flags behind it, `latch` and `decide` passed. The bench now runs the start of each segment with an event again behind a reset at each of the 32 clocks after that event's sample. `make -C hw latch`: 0 mismatches in all seven runs; at R = 31/3, D = 3, the first, the mutant without `rs`'s reset gives 2 071 and the one without the flags' 1 014. The review found no fault in the block or the schedule.
+
+`scripts/check.sh` at `da2046d`: all gates green.
