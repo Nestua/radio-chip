@@ -100,8 +100,10 @@ if {[colh $col $g] + 2 * ($e + $h + $g) > $y1 - $y0} {
     pm $cl [expr {($x0 + $x1 - 3 * $w512 - 2 * $g) / 2.0 - $g - $w512}] [expr {$y1 - $e - $h512}] R0
   }
   # Detector A's memory 100 um further from its neighbours, as far as there is room: at 40 um the router
-  # left its last violations at the memory's upper edge in co58 and co61.
-  set gd [expr {min(100.0, ($y1 - $y0 - [colh $col $g] - 2 * ($e + $h + $g)) / 2.0)}]
+  # left its last violations at the memory's upper edge in co58 and co61
+  # (the top edge's memories are $h512 high, and the line's pins look down on the column: in co63 the column
+  # ended 12 um under them).
+  set gd [expr {max(0.0, min(100.0, ($y1 - $y0 - [colh $col $g] - 2 * ($e + $h512 + $g)) / 2.0))}]
 }
 set hc [expr {[colh $col $g] + 2 * $gd}]
 if {$hc + 2 * ($e + $h + $g) > $y1 - $y0} { error "the core is too low for the left column of SRAMs" }
