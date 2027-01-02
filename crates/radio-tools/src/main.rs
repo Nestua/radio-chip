@@ -2001,7 +2001,8 @@ fn short_frame() -> io::Result<Vec<(f64, f64)>> {
 }
 
 /// The idle clocks the RTL testbenches put before sample n beyond R − 1: one after every
-/// fifth sample and two after every thirteenth (`tb_decide.cpp`, `feed`).
+/// fifth sample and two after every thirteenth (the benches of the hand-off and of `rx_top`;
+/// `tb_decide.cpp` in part, [`decide_idle`]).
 pub(crate) fn tb_idle(n: usize) -> usize {
     match n.checked_sub(1) {
         Some(k) => usize::from(k % 5 == 4) + 2 * usize::from(k % 13 == 12),

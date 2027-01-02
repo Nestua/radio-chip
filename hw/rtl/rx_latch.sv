@@ -134,8 +134,8 @@ module rx_latch
     );
 
     // ---- the latch sum: the real part in its register and the imaginary one at the adder in
-    // the 5th clock after the event, the request's. Both words stand in registers before the adder: a macro's word comes too late in
-    // its clock for logic behind it.
+    // the 5th clock after the event, the request's. Both words stand in registers before the
+    // adder: a macro's word comes too late in its clock for logic behind it.
     logic                  rh, ro_re, ro_im;       // rd is a C(−24); a C(−72), re and im
     logic                  rl_re, rl_im;           // both words of re, of im are registered
     logic signed [C_W-1:0] held, old;
@@ -249,7 +249,7 @@ module rx_latch
                 $error("rx_latch: a latch result was skipped");
             if (emit && $signed(td - te) <= 0)
                 $error("rx_latch: the event flag of sample tag %0d is not back before its emission", te);
-            if (wv && (rs[1] || rs[2]) || issue && (rs != '0 || ro_im || rl_im))
+            if (wv && (issue || rs[1] || rs[2]) || issue && (rs != '0 || ro_im || rl_im))
                 $error("rx_latch: samples or events too close for the delay line's reads");
             if (issue && wp - rp == (FAW+1)'(FD))
                 $error("rx_latch: result FIFO overflow");

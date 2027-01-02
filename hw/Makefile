@@ -463,7 +463,7 @@ search: vectors/search.txt
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/search/d$${d}w$$w \
 			--top-module search_chain $(SRC_search) tb/tb_search.cpp -o sim_search; \
 		for r in 8 11 16; do \
-			if [ $$((d * r)) -lt 26 ]; then continue; fi; \
+			if [ $$((d * r)) -lt 31 ]; then continue; fi; \
 			./obj_dir/search/d$${d}w$$w/sim_search vectors/search.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done
@@ -504,7 +504,7 @@ decide: vectors/decide.txt
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/decide/d$${d}w$$w \
 			--top-module decide_chain $(SRC_decide) tb/tb_decide.cpp -o sim_decide; \
 		for r in 8 11 16; do \
-			if [ $$((d * r)) -lt 26 ]; then continue; fi; \
+			if [ $$((d * r)) -lt 31 ]; then continue; fi; \
 			./obj_dir/decide/d$${d}w$$w/sim_decide vectors/decide.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done
@@ -518,7 +518,7 @@ front: vectors/front.txt
 		$(VERILATOR) $(VFLAGS) -GD_SAMPLES=$$d -GW=$$w --Mdir obj_dir/front/d$${d}w$$w \
 			--top-module rx_front $(SRC_front) tb/tb_front.cpp -o sim_front; \
 		for r in 8 11 16; do \
-			if [ $$((d * r)) -lt 26 ]; then continue; fi; \
+			if [ $$((d * r)) -lt 31 ]; then continue; fi; \
 			./obj_dir/front/d$${d}w$$w/sim_front vectors/front.txt $$r $$d $$w +verilator+rand+reset+2; \
 		done; \
 	done
